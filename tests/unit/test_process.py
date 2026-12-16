@@ -13,6 +13,29 @@ from tests.helpers import XAGENT, Sandbox, force_kill, pid_alive, wait_until
 
 @unittest.skipUnless(os.name == "nt", "Windows-specific process control")
 class WindowsProcessTests(unittest.TestCase):
+    def test_leftover_processes_are_recorded_and_unrelated_ones_survive(self):
+        """Cleanup ends only what the agent CLI started, and says what it ended."""
+        sb = Sandbox(self)
+        unrelated = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"])
+        self.addCleanup(unrelated.wait, timeout=30)   # cleanups run last-in, first-out
+        self.addCleanup(unrelated.kill)
+        r = sb.run(scenario="leave_child")
+        self.assertEqual(r.code, 0, r.stdout)
+        child_pid = int(sb.pid_file.read_text(encoding="utf-8").split()[1])
+        self.addCleanup(force_kill, child_pid)
+        leftover = r.data["leftover_processes"]
+        self.assertEqual([p["pid"] for p in leftover], [child_pid])
+        self.assertTrue(leftover[0]["image"].lower().endswith("python.exe"), leftover)
+        self.assertTrue(any("still running after it finished" in w for w in r.data["warnings"]))
+        self.assertTrue(wait_until(lambda: not pid_alive(child_pid), timeout=10), "leftover not ended")
+        self.assertTrue(pid_alive(unrelated.pid), "an unrelated process was ended")
+
+    def test_normal_run_has_no_leftover_processes(self):
+        sb = Sandbox(self)
+        r = sb.run()
+        self.assertEqual(r.code, 0, r.stdout)
+        self.assertEqual(r.data["leftover_processes"], [])
+
     def test_stopping_the_adapter_stops_the_agent_tree(self):
         """If Claude Code stops a background run, the agent must not keep running."""
         sb = Sandbox(self)

@@ -381,6 +381,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         "usage": data.get("usage"),
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": data.get("duration_seconds"), "num_turns": data.get("num_turns")},
+        "leftover_processes": proc.leftover,
         "versions": {"xagent": XAGENT_VERSION, "agent_cli": cli_version, "charter": charter_meta},
         "warnings": warnings,
     }

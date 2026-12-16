@@ -106,6 +106,13 @@ class _WinJob:
         k32.OpenProcess.restype = wintypes.HANDLE
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
         k32.CloseHandle.restype = wintypes.BOOL
+        k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                  wintypes.DWORD, ctypes.c_void_p]
+        k32.QueryInformationJobObject.restype = wintypes.BOOL
+        k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                   ctypes.POINTER(wintypes.DWORD)]
+        k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        self._wintypes = wintypes
         self._ctypes = ctypes
         self._k32 = k32
         self._handle = k32.CreateJobObjectW(None, None)
@@ -133,6 +140,43 @@ class _WinJob:
         if self._handle and not self._k32.TerminateJobObject(self._handle, 1):
             raise self._ctypes.WinError(self._ctypes.get_last_error())
 
+    def processes(self) -> tuple[list[dict], str | None]:
+        """The processes still in the job: [{"pid", "image"}], and a problem description."""
+        ctypes, wintypes = self._ctypes, self._wintypes
+        if not self._handle:
+            return [], None
+
+        class PID_LIST(ctypes.Structure):  # JOBOBJECT_BASIC_PROCESS_ID_LIST with room for 256
+            _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD),
+                        ("NumberOfProcessIdsInList", wintypes.DWORD),
+                        ("ProcessIdList", ctypes.c_size_t * 256)]
+
+        info = PID_LIST()
+        problem = None
+        if not self._k32.QueryInformationJobObject(self._handle, 3, ctypes.byref(info),
+                                                   ctypes.sizeof(info), None):
+            err = ctypes.get_last_error()
+            if err != 234:  # ERROR_MORE_DATA: the first 256 are still listed
+                return [], f"could not list the agent's remaining processes ({ctypes.WinError(err)})"
+            problem = f"{info.NumberOfAssignedProcesses} processes remained; only 256 are listed"
+        out = []
+        for pid in info.ProcessIdList[:info.NumberOfProcessIdsInList]:
+            out.append({"pid": int(pid), "image": self._image(int(pid))})
+        return out, problem
+
+    def _image(self, pid: int) -> str | None:
+        hproc = self._k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not hproc:
+            return None
+        try:
+            size = self._wintypes.DWORD(1024)
+            buf = self._ctypes.create_unicode_buffer(size.value)
+            if self._k32.QueryFullProcessImageNameW(hproc, 0, buf, self._ctypes.byref(size)):
+                return buf.value
+            return None
+        finally:
+            self._k32.CloseHandle(hproc)
+
     def close(self) -> None:
         if self._handle:
             self._k32.CloseHandle(self._handle)
@@ -147,6 +191,7 @@ class ProcResult:
     timed_out: bool
     wall_s: float
     warnings: list[str] = field(default_factory=list)
+    leftover: list[dict] = field(default_factory=list)  # processes still running when the agent CLI ended
 
 
 def _kill_tree(proc: subprocess.Popen, job: _WinJob | None) -> list[str]:
@@ -230,7 +275,18 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float) -> ProcResult
                 out, err = b"", b""
                 warnings.append("output after the forced stop could not be collected")
     finally:
+        leftover: list[dict] = []
         if job is not None:
-            job.close()  # also ends any process the agent left running
+            # Only processes the agent CLI started are in the job; anything else on the
+            # machine (for example the user's own interactive agent sessions) is not.
+            leftover, problem = job.processes()
+            if problem:
+                warnings.append(problem)
+            job.close()  # ends every process still in the job
+    if leftover and not timed_out:
+        names = ", ".join(sorted({Path(p["image"]).name if p["image"] else f"pid {p['pid']}"
+                                  for p in leftover}))
+        warnings.append(f"{len(leftover)} process(es) started by the agent CLI were still running "
+                        f"after it finished and were ended: {names}")
     return ProcResult(proc.returncode, out or b"", err or b"", timed_out,
-                      round(time.monotonic() - started, 3), warnings)
+                      round(time.monotonic() - started, 3), warnings, leftover)

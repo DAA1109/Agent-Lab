@@ -165,6 +165,11 @@ def main() -> int:
         Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
         time.sleep(120)
         return 0
+    elif scenario == "leave_child":  # a background process that outlives the CLI (pipes not inherited)
+        child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
     elif scenario == "transcript_denied":  # ASSUMED step type and status names
         steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL", "status": "DENIED",
                          "content": "python -m unittest"})
