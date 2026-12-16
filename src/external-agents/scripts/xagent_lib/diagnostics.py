@@ -12,10 +12,11 @@ from typing import Any
 
 AGENT_ERROR_PATTERNS = [  # order matters: first match wins
     ("conversation_not_found", r"conversation\b.{0,80}\bnot found"),
-    ("timeout", r"print[- ]timeout|timed? ?out|deadline exceeded"),
+    ("timeout", r"print[- ]timeout|timed? ?out|deadline[_ ]exceeded"),
     ("auth", r"sign ?in|log ?in\b|logout|unauthenticated|not authenticated|oauth|eligibility|\b401\b"),
     ("quota", r"quota|rate[- ]limit|\b429\b|resource[_ ]exhausted"),
-    ("model", r"unknown model|model\b.{0,60}\b(?:not found|unknown|unsupported|invalid|unavailable)"),
+    ("model", r"unknown model|invalid model|not recognized as a known model|"
+              r"model\b.{0,60}\b(?:not found|unknown|unsupported|invalid|unavailable)"),
     ("network", r"network|connection (?:refused|reset)|\bdns\b|\btls\b|proxy|unreachable|\b50[234]\b"),
 ]
 
@@ -244,6 +245,54 @@ def stderr_findings(stderr_text: str) -> tuple[list[dict], list[str]]:
 OK_STEP_STATUSES = {"DONE"}
 MAX_EVIDENCE_CHARS = 2_000_000
 DENY_STATUS_RE = re.compile(r"DENI|REJECT|BLOCK|PERMISSION|DISALLOW|FORBID", re.I)
+# A failed tool step is a denial only if its error says so; other tool errors ("file does
+# not exist", a failing command) are part of ordinary work and are only counted.
+DENIAL_ERROR_RE = re.compile(r"\bdenied\b|\bnot (?:allowed|permitted)\b|\bpermission\b|\bdisallowed\b|"
+                             r"\bforbidden\b|\b(?:blocked|rejected) by\b|"
+                             r"\brequires? (?:user |explicit )?(?:approval|confirmation)\b", re.I)
+MAX_TOOL_ERROR_SAMPLES = 5
+
+# agy transcript format (observed with agy 1.5.32): the agent's actions are the tool_calls of
+# PLANNER_RESPONSE steps, with every argument value JSON-encoded as a string; tool results
+# are GENERIC steps. Step types not listed here are kept whole as evidence, in case a later
+# agy version records actions differently.
+KNOWN_STEP_TYPES = {"USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE"}
+# Tools that only read: their arguments are no evidence that the agent changed anything.
+READ_ONLY_TOOL_RE = re.compile(r"^(?:read|view|list|grep|find|search|get|fetch|open)(?:_|$)", re.I)
+# Arguments that carry file text rather than a path or a command (write_file Content,
+# edit_file Target and Replacement, ArtifactMetadata). File text often names other files.
+CONTENT_ARG_RE = re.compile(r"content|metadata|replacement|instruction|summary|description|^target$", re.I)
+
+
+def _decode_arg(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def tool_call_evidence(item: dict) -> list[str]:
+    """One line per state-changing tool call of a transcript step: the tool name and its
+    path and command arguments, with file text and read-only tools left out."""
+    lines = []
+    for call in item.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            continue
+        name = str(call.get("name") or "")
+        if READ_ONLY_TOOL_RE.match(name):
+            continue
+        args = call.get("args")
+        args = args if isinstance(args, dict) else {"args": args}
+        parts = []
+        for key, value in args.items():
+            if CONTENT_ARG_RE.search(str(key)):
+                continue
+            value = _decode_arg(value)
+            parts.append(f"{key}={value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}")
+        lines.append(f"{name} " + " ".join(parts))
+    return lines
 
 
 def count_lines(path: Path | None) -> int:
@@ -278,15 +327,21 @@ def read_transcript(path: Path | None, offset: int) -> dict:
         if isinstance(item, dict):
             step = {k: item.get(k) for k in ("step_index", "type", "status", "source", "model")}
             step["content"] = str(item.get("content") or "")[:300]
+            step["error"] = str(item.get("error") or "")[:300]
             steps.append(step)
-            if item.get("type") != "USER_INPUT" and evidence_len < MAX_EVIDENCE_CHARS:
-                # Evidence of what the agent did. Not evidence: the brief (USER_INPUT), the
-                # agent's thinking, and its prose (PLANNER_RESPONSE content), which may ask
-                # Claude to run a command rather than report running it.
-                skip = {"thinking"} | ({"content"} if item.get("type") == "PLANNER_RESPONSE" else set())
-                text = json.dumps({k: v for k, v in item.items() if k not in skip}, ensure_ascii=False)
-                evidence.append(text)
-                evidence_len += len(text)
+            if evidence_len >= MAX_EVIDENCE_CHARS:
+                continue
+            # Evidence of what the agent did: its state-changing tool calls. Not evidence:
+            # the brief, the agent's thinking and prose (which may ask Claude to run a command
+            # rather than report running it), and tool output (git status output, for one,
+            # names files that Claude changed at the same time).
+            new = tool_call_evidence(item)
+            if not new and item.get("type") not in KNOWN_STEP_TYPES:
+                # A format agy 1.5.32 does not write: keep all but the thinking. Too much
+                # evidence errs towards reporting a change as the agent's (a limitation).
+                new = [json.dumps({k: v for k, v in item.items() if k != "thinking"}, ensure_ascii=False)]
+            evidence += new
+            evidence_len += sum(len(t) for t in new)
     return {"available": True, "path": str(path), "steps": steps, "unparsed_lines": unparsed,
             "evidence": "\n".join(evidence)[:MAX_EVIDENCE_CHARS]}
 
@@ -295,16 +350,22 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
     if not transcript.get("available"):
         return [], {"available": False, "reason": transcript.get("reason")}
     steps = transcript["steps"]
-    findings = []
+    findings, tool_errors = [], []
     for step in steps:
         status = str(step.get("status") or "")
         if status in OK_STEP_STATUSES:
             continue
-        kind = "permission" if DENY_STATUS_RE.search(status) else "step_incomplete"
-        findings.append({"kind": kind, "basis": "transcript",
-                         "detail": f"step {step.get('step_index')} ({step.get('type')}) ended with "
-                                   f"status {status or '(none)'}",
-                         "evidence": step.get("content", "")[:200]})
+        error_text = step.get("error") or step.get("content") or ""
+        detail = f"step {step.get('step_index')} ({step.get('type')}) ended with status {status or '(none)'}"
+        if DENY_STATUS_RE.search(status) or DENIAL_ERROR_RE.search(error_text):
+            kind = "permission"
+        elif step.get("type") == "GENERIC" and status == "ERROR":
+            tool_errors.append(f"{detail}: {error_text[:200]}")
+            continue
+        else:
+            kind = "step_incomplete"
+        findings.append({"kind": kind, "basis": "transcript", "detail": detail,
+                         "evidence": error_text[:200]})
     if len(findings) > 20:
         extra = len(findings) - 20
         findings = findings[:20] + [{"kind": "step_incomplete", "basis": "transcript",
@@ -317,6 +378,11 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
                "by_type": dict(Counter(str(s.get("type")) for s in steps)),
                "by_status": dict(Counter(str(s.get("status")) for s in steps)),
                "models": models}
+    if tool_errors:
+        # Tool calls that failed without a sign of denial, such as reading a file that does
+        # not exist. Reported for review, not as limitations.
+        summary["tool_errors"] = len(tool_errors)
+        summary["tool_error_samples"] = tool_errors[:MAX_TOOL_ERROR_SAMPLES]
     if transcript.get("unparsed_lines"):
         summary["unparsed_lines"] = transcript["unparsed_lines"]
     return findings, summary

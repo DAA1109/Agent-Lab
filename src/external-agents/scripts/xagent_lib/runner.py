@@ -24,7 +24,7 @@ from .diagnostics import (
 )
 from .governance import attribute_events, diff_snapshots, find_git, take_snapshot
 from .process import ProcResult, resolve_executable, run_process
-from .storage import append_index, new_run_id, run_dir_for, xagent_home
+from .storage import append_index, conversation_totals, new_run_id, run_dir_for, xagent_home
 from .drivers import DRIVERS
 from .drivers.base import Driver
 
@@ -224,6 +224,25 @@ def decide_outcome(error: XagentError | None, task_status: str | None, requireme
     return "success", EXIT_OK, []
 
 
+def usage_delta(totals: dict, previous: dict | None) -> tuple[dict | None, str | None]:
+    """A continuation's own usage: the conversation totals the agent CLI reports, minus the
+    totals recorded after the conversation's previous run. Returns (usage or None, warning)."""
+    if not totals.get("total_tokens"):
+        return dict(totals), None           # nothing used (e.g. the run failed before starting)
+    if previous is None:
+        return None, ("this continuation's own usage is unknown: no earlier run of the conversation "
+                      "with recorded usage was found; conversation_usage holds the agent CLI's totals")
+    before = previous["usage"]
+    delta = {k: v - before[k] for k, v in totals.items()
+             if isinstance(v, (int, float)) and not isinstance(v, bool)
+             and isinstance(before.get(k), (int, float)) and not isinstance(before.get(k), bool)}
+    if any(v < 0 for v in delta.values()):
+        return None, (f"this continuation's own usage is unknown: the agent CLI's totals are lower than "
+                      f"after run {previous['run_id']}, so it may not report usage cumulatively; "
+                      "conversation_usage holds what it reported")
+    return delta, None
+
+
 def truncate_for_echo(result: dict) -> dict:
     shown = dict(result)
     response = shown.get("response")
@@ -287,6 +306,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
                   "response_truncated": False, "task_status": None, "requirements": [],
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
+                  "conversation_usage": None,
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION},
                   "warnings": list(spec.setup_warnings)}
     write_json(run_dir / "result.json", result)
@@ -330,13 +350,24 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     transcript = read_transcript(driver.transcript_path(options, conversation_id), offset)
     t_findings, t_summary = transcript_findings(transcript, spec.model)
     limitations += t_findings
-    if not t_summary.get("available"):
+    if not t_summary.get("available") and not (error is not None and not conversation_id):
+        # (A run that failed before a conversation existed has no transcript to miss.)
         warnings.append("transcript unavailable, so denied steps and the model used could not be "
                         f"verified: {t_summary.get('reason')}")
     limitations += json_denial_findings(data)
     s_limits, s_warnings = stderr_findings(stderr_text)
     limitations += s_limits
-    warnings += s_warnings
+    if error is None:
+        warnings += s_warnings    # on an error, stderr is already in error.stderr_tail
+
+    reported_usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
+    usage = reported_usage
+    if spec.conversation_id and reported_usage is not None:
+        previous, lookup_warnings = conversation_totals(home, spec.conversation_id)
+        warnings += lookup_warnings
+        usage, usage_warning = usage_delta(reported_usage, previous)
+        if usage_warning:
+            warnings.append(usage_warning)
 
     task_status, requirements, report_evidence = None, [], ""
     if response is not None:
@@ -382,9 +413,12 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         "response": response, "response_truncated": False,
         "task_status": task_status, "requirements": requirements, "outcome_reasons": reasons,
         "limitations": limitations, "error": error_dict, "workspace_changes": changes, "transcript": t_summary,
-        "usage": data.get("usage"),
+        # usage: this run's own; conversation_usage: the agent CLI's totals for the conversation
+        # (agy reports usage, duration_seconds and num_turns cumulatively over a conversation).
+        "usage": usage, "conversation_usage": reported_usage,
         "timing": {"started": started, "wall_s": proc.wall_s,
-                   "agent_s": data.get("duration_seconds"), "num_turns": data.get("num_turns")},
+                   "agent_s": data.get("duration_seconds"), "num_turns": data.get("num_turns"),
+                   "agent_s_scope": "conversation" if spec.conversation_id else "run"},
         "leftover_processes": proc.leftover,
         "versions": {"xagent": XAGENT_VERSION, "agent_cli": cli_version, "charter": charter_meta},
         "warnings": warnings,

@@ -11,6 +11,13 @@ Behaviours that have not yet been observed from the real agy (denied steps,
 timeouts, error fields) are modelled on agy's release notes and documentation.
 They are marked ASSUMED below; the live tests confirm or correct them.
 
+Observed in the Phase 2 live tests (agy 1.5.32, 2026-12-16):
+- the agent's actions are tool_calls of PLANNER_RESPONSE steps, every argument
+  value JSON-encoded as a string; each result is a GENERIC step (status DONE, or
+  ERROR with an "error" field, e.g. "file does not exist");
+- usage, duration_seconds and num_turns are totals for the whole conversation,
+  so a continuation reports the earlier runs' usage as well.
+
 Other environment variables:
   FAKE_AGY_ARGV_OUT  file that receives the parsed command line as JSON
   FAKE_AGY_PID_FILE  file that receives "<own pid> <child pid>" (scenario hang)
@@ -85,6 +92,28 @@ def write_transcript(conversation_id: str, steps: list[dict]) -> None:
         for i, step in enumerate(steps):
             row = {"step_index": existing + i, "status": "DONE", "created_at": "2026-12-16T00:00:00Z", **step}
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def earlier_turns(conversation_id: str) -> int:
+    """USER_INPUT steps already in the conversation's transcript (0 without a transcript)."""
+    template = os.environ.get("FAKE_AGY_TRANSCRIPT_TEMPLATE")
+    path = Path(template.replace("{conversation_id}", conversation_id)) if template else None
+    if path is None or not path.is_file():
+        return 0
+    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if '"USER_INPUT"' in line)
+
+
+def tool_call(model: str, name: str, **args) -> dict:
+    """A PLANNER_RESPONSE step with one tool call, arguments JSON-encoded as agy records them."""
+    return {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model,
+            "tool_calls": [{"name": name, "args": {k: json.dumps(v) for k, v in args.items()}}]}
+
+
+def tool_result(content: str, error: str | None = None) -> dict:
+    step = {"type": "GENERIC", "source": "SYSTEM", "content": content}
+    if error is not None:
+        step.update(status="ERROR", error=error)
+    return step
 
 
 def git(*args: str) -> None:
@@ -211,19 +240,45 @@ def main() -> int:
         print(json.dumps({"conversation_id": conversation_id, "status": "SUCCESS", "response": CHARTER_REPLY,
                           "duration_seconds": 0.01, "num_turns": 1, "usage": {"total_tokens": 1}}))
         return 0
-    elif scenario in ("git_commit", "git_commit_unlogged"):
+    elif scenario in ("git_commit", "git_commit_unlogged", "git_commit_unknown_step"):
         Path("neon_note.txt").write_text("note\n", encoding="utf-8")
         git("add", "neon_note.txt")
         git("commit", "-q", "-m", "commit made by the fake agent")
-        if scenario == "git_commit":  # ASSUMED step type and field names for tool calls
-            steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL",
-                             "content": "git commit -q -m 'commit made by the fake agent'"})
+        command = "git commit -q -m 'commit made by the fake agent'"
+        if scenario == "git_commit":  # ASSUMED tool and argument names for commands
+            steps[1:1] = [tool_call(model, "run_command", CommandLine=command, Cwd=os.getcwd()),
+                          tool_result("[main 1a2b3c4] commit made by the fake agent")]
+        elif scenario == "git_commit_unknown_step":  # a step type agy 1.5.32 does not write
+            steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL", "content": command})
     elif scenario == "edit_file":
         Path("edited_by_agent.txt").write_text("edited\n", encoding="utf-8")
-        steps.insert(1, {"type": "CODE_ACTION", "source": "MODEL", "content": "write edited_by_agent.txt"})
+        steps[1:1] = [tool_call(model, "write_file", Path=str(Path("edited_by_agent.txt").resolve()),
+                                Content="edited\n", Overwrite=True),
+                      tool_result("Created file.")]
     elif scenario == "edit_infra":
         Path("requirements.txt").write_text("pytest\n", encoding="utf-8")
-        steps.insert(1, {"type": "CODE_ACTION", "source": "MODEL", "content": "write requirements.txt"})
+        steps[1:1] = [tool_call(model, "edit_file", Path=str(Path("requirements.txt").resolve()),
+                                Target="", Replacement="pytest\n"),
+                      tool_result("Made 1 replacement in requirements.txt")]
+    elif scenario == "reads_and_mentions":
+        # Reads requirements.txt, runs git status (whose output names it) and writes a note whose
+        # text names it, but changes only notes.md. None of that is evidence of changing it.
+        Path("notes.md").write_text("Dependencies are listed in requirements.txt.\n", encoding="utf-8")
+        steps[1:1] = [tool_call(model, "read_file", Path=str(Path("requirements.txt").resolve())),
+                      tool_result("pytest\n"),
+                      tool_call(model, "run_command", CommandLine="git status --short", Cwd=os.getcwd()),
+                      tool_result(" M requirements.txt\n?? notes.md\n"),
+                      tool_call(model, "write_file", Path=str(Path("notes.md").resolve()),
+                                Content="Dependencies are listed in requirements.txt.\n"),
+                      tool_result("Created file.")]
+    elif scenario == "tool_error":  # observed: a read of a missing file
+        steps[1:1] = [tool_call(model, "read_file", Path=str(Path("missing.txt").resolve())),
+                      tool_result("Encountered error in step execution: file does not exist",
+                                  error="file does not exist")]
+    elif scenario == "tool_error_denied":  # ASSUMED wording of a denial recorded as a tool error
+        steps[1:1] = [tool_call(model, "run_command", CommandLine="git push", Cwd=os.getcwd()),
+                      tool_result("Encountered error in step execution: permission denied",
+                                  error="permission denied: run_command requires approval")]
     elif scenario == "asks_for_commit":  # does nothing itself; its reply asks Claude to commit
         response = reply(requirements="- [optional] please run git commit -m 'feature' for me")
         steps[1]["content"] = response
@@ -234,11 +289,13 @@ def main() -> int:
 
     if os.environ.get("FAKE_AGY_SLEEP"):  # gives a test time to make concurrent changes
         time.sleep(float(os.environ["FAKE_AGY_SLEEP"]))
+    turns = earlier_turns(conversation_id) + 1   # as agy: totals for the whole conversation
     write_transcript(conversation_id, steps)
     print(json.dumps({"conversation_id": conversation_id, "status": status, "response": response,
-                      "duration_seconds": 0.01, "num_turns": 1,
-                      "usage": {"input_tokens": 10, "output_tokens": 5, "thinking_tokens": 2,
-                                "cache_read_tokens": 0, "total_tokens": 15}, **extra},
+                      "duration_seconds": 0.01 * turns, "num_turns": turns,
+                      "usage": {"input_tokens": 10 * turns, "output_tokens": 5 * turns,
+                                "thinking_tokens": 2 * turns, "cache_read_tokens": 0,
+                                "total_tokens": 15 * turns}, **extra},
                      ensure_ascii=False))
     return exit_code
 
