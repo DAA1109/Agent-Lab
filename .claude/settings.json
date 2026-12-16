@@ -3,7 +3,7 @@
   "permissions": {
     "allow": [
       "Skill(external-agents)",
-      "Bash(py -3.13 -I *external-agents/scripts/xagent.py *)"
+      "Bash(py -3.13 -I *external-agents/scripts/xagent.py*)"
     ]
   }
 }

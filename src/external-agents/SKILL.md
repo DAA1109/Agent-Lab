@@ -100,7 +100,7 @@ poll.
 
 **Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
 in which the skill was loaded. A background run that ends after that turn is handled in a new turn,
-where the command needs the settings rule `Bash(py -3.13 -I *external-agents/scripts/xagent.py *)`.
+where the command needs the settings rule `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`.
 If the command is refused there, do not work around it with another shell or command form: tell the
 user that the rule is missing and what is waiting.
 
