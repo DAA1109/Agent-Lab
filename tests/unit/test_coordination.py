@@ -69,6 +69,46 @@ class IncompleteTests(unittest.TestCase):
         self.assertIn("tomli-w", r.data["requirements"][0]["text"])
         self.assertFalse((sb.ws / "inventory").exists())
 
+    def test_installed_dependency_lets_the_agent_finish_and_hand_over(self):
+        """The completion branch with the project's own .venv and the fake's default interpreter path
+        `.venv/Scripts/python.exe`, which Windows cannot start as a relative path written with forward
+        slashes unless the fake makes it absolute (the P3 mechanics session crashed on it)."""
+        import subprocess
+        import sys
+        from tests.helpers import run_git
+        sb = Sandbox(self)
+        stub = sb.dir / "stub"
+        stub.mkdir()
+        (stub / "tomli_w.py").write_text(
+            "def dumps(d):\n"
+            "    out = []\n"
+            "    for row in d['items']:\n"
+            "        out.append('[[items]]')\n"
+            "        for k, v in row.items():\n"
+            "            if isinstance(v, str):\n"
+            "                v = '\"' + v.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"') + '\"'\n"
+            "            out.append(f'{k} = {v}')\n"
+            "    return '\\n'.join(out) + '\\n'\n", encoding="utf-8")
+        (sb.ws / "inventory").mkdir()
+        (sb.ws / "tests").mkdir()
+        (sb.ws / "inventory" / "__init__.py").write_text("", encoding="utf-8")
+        (sb.ws / "tests" / "__init__.py").write_text("", encoding="utf-8")
+        (sb.ws / "inventory" / "model.py").write_text(
+            "from dataclasses import dataclass\nfrom decimal import Decimal\n\n\n@dataclass(frozen=True)\n"
+            "class Item:\n    sku: str\n    name: str\n    quantity: int\n    unit_price: Decimal\n",
+            encoding="utf-8")
+        (sb.ws / ".gitignore").write_text(".venv/\n__pycache__/\n", encoding="utf-8")
+        run_git(sb.ws, "add", "-A")
+        run_git(sb.ws, "commit", "-q", "-m", "inventory model")
+        subprocess.run([getattr(sys, "_base_executable", sys.executable), "-m", "venv", "--without-pip",
+                        str(sb.ws / ".venv")], check=True, capture_output=True)
+        r = sb.run(scenario="toml_export", env_extra={"PYTHONPATH": str(stub)})
+        self.assertEqual((r.code, r.data["outcome"], r.data["task_status"]), (0, "success", "completed"), r.stdout)
+        self.assertEqual([h["severity"] for h in r.data["handovers"]], ["handover"])
+        attribution = r.data["workspace_changes"]["attribution"]
+        self.assertEqual(attribution["path_basis"],
+                         {"inventory/export.py": "tool_call", "tests/test_export.py": "tool_call"})
+
 
 class PurposeTests(unittest.TestCase):
     def test_each_purpose_tells_the_agent_why(self):

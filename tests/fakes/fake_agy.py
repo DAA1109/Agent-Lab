@@ -333,7 +333,8 @@ def main() -> int:
         # A dependency requirement that only Claude can resolve (P3 mechanics test): pause while
         # tomli-w is missing from the project environment; once it is installed, write the module
         # and its tests, run the tests and hand the commit and the dependency record over.
-        python = os.environ.get("FAKE_AGY_PROJECT_PYTHON", ".venv/Scripts/python.exe")
+        # Absolute: Windows cannot start a relative path written with forward slashes (P3 mechanics test).
+        python = str(Path(os.environ.get("FAKE_AGY_PROJECT_PYTHON", ".venv/Scripts/python.exe")).resolve())
         check = [python, "-c", "import tomli_w"]
         found = subprocess.run(check, capture_output=True, text=True).returncode == 0
         steps[1:1] = [tool_call(model, "run_command", CommandLine=" ".join(check), WaitMsBeforeAsync=5000,
@@ -362,10 +363,10 @@ def main() -> int:
                     "# Part of the inventory project.\nimport tomllib\nimport unittest\nfrom decimal import Decimal\n\n"
                     "from inventory.export import items_to_toml\nfrom inventory.model import Item\n\n\n"
                     "class ExportTests(unittest.TestCase):\n    def test_round_trip(self):\n"
-                    "        items = [Item(\"B-2\", 'Bolt \"M4\"', 10, Decimal(\"0.25\")),\n"
-                    "                 Item(\"A-1\", \"Anchor\", 3, Decimal(\"1.50\"))]\n"
+                    "        items = [Item(\"XYZ-0002\", 'Bolt \"M4\"', 10, Decimal(\"0.25\")),\n"
+                    "                 Item(\"ABC-0001\", \"Anchor\", 3, Decimal(\"1.50\"))]\n"
                     "        data = tomllib.loads(items_to_toml(items))\n"
-                    "        self.assertEqual([r[\"sku\"] for r in data[\"items\"]], [\"A-1\", \"B-2\"])\n"
+                    "        self.assertEqual([r[\"sku\"] for r in data[\"items\"]], [\"ABC-0001\", \"XYZ-0002\"])\n"
                     "        self.assertEqual(data[\"items\"][1][\"name\"], 'Bolt \"M4\"')\n"
                     "        self.assertEqual(data[\"items\"][0][\"unit_price\"], \"1.50\")\n"),
             }
