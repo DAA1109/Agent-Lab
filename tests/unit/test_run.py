@@ -20,7 +20,7 @@ class SuccessTests(unittest.TestCase):
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
         d = r.data
-        self.assertEqual(d["schema"], "xagent.result/3")
+        self.assertEqual(d["schema"], "xagent.result/4")
         self.assertEqual((d["outcome"], d["agent"], d["model"], d["access"]),
                          ("success", "neon", "gemini-4-neon-high", "develop"))
         self.assertEqual(d["agent_status"], "SUCCESS")
@@ -32,7 +32,7 @@ class SuccessTests(unittest.TestCase):
         self.assertEqual(d["transcript"]["steps"], 2)
         self.assertEqual(d["transcript"]["models"], ["gemini-4-neon-high"])
         self.assertEqual(d["versions"]["agent_cli"], "1.5.30-fake")
-        self.assertEqual(d["versions"]["charter"]["version"], "4")
+        self.assertEqual(d["versions"]["charter"]["version"], "6")
         self.assertTrue(d["workspace_changes"]["tracked"])
         self.assertEqual(d["workspace_changes"]["changed_count"], 0)
 
@@ -41,7 +41,7 @@ class SuccessTests(unittest.TestCase):
                      "result.json", "response.md"):
             self.assertTrue((run_dir / name).is_file(), name)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertTrue(prompt.startswith("# Operating charter (v4)"))
+        self.assertTrue(prompt.startswith("# Operating charter (v6)"))
         self.assertTrue(prompt.endswith("# Task brief\n\nDo the task.\n"))
         invocation = json.loads((run_dir / "invocation.json").read_text(encoding="utf-8"))
         self.assertNotIn("Do the task.", json.dumps(invocation))  # the prompt is not repeated there

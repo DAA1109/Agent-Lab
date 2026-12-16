@@ -92,11 +92,15 @@ class CommonRulesAndInstructionFilesTests(unittest.TestCase):
         sb = Sandbox(self)
         self.assertIn("Project instruction files: none found", self.environment(sb, sb.run("Fix it.")))
 
-    def test_charter_v4_states_the_three_principles(self):
+    def test_charter_states_the_three_principles(self):
         charter, meta = config.load_charter()
-        self.assertEqual(meta["version"], "4")
+        self.assertEqual(meta["version"], "6")
         self.assertIn("bind every agent equally, Claude included", charter)
-        self.assertIn("Where Claude would need the user's approval", charter)
+        # v6 (P3 end-to-end run 20261216-215953-neon-743c): leaving another agent's files to it,
+        # as the brief divided the work, was reported as a limitation of Neon's own work.
+        self.assertIn("Work that the brief assigns to someone else", charter)
+        self.assertIn("is not a limitation of yours when you leave it to them", charter)
+        self.assertIn("Where the user's rules require approval for an action, report a requirement", charter)
         self.assertIn("do not make Claude's technical judgement superior to yours", charter)
         self.assertIn("What a project delivers is not reserved", charter)
         self.assertIn("subagents", charter)
@@ -111,6 +115,15 @@ class ProviderLimitTests(unittest.TestCase):
             self.assertIn("not a rule of the user", note)
         self.assertIn("Claude can do that step for you", notes[1])
         self.assertNotIn("bypass", " ".join(notes))  # the rule against circumventing is common, in the charter
+
+    def test_plan_mode_note_replaces_the_sandbox_note(self):
+        """Phase 3 L2: in plan mode every terminal command is refused, so the auto-mode sandbox note
+        (commands run, but without network) would mislead."""
+        notes = agy.AgyDriver.environment_notes(["--mode", "plan", "--sandbox"])
+        self.assertEqual(len(notes), 2)
+        self.assertIn("plan mode", notes[1])
+        self.assertIn("Use your file tools", notes[1])
+        self.assertNotIn("no network access", " ".join(notes))
 
 
 if __name__ == "__main__":

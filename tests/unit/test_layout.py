@@ -62,6 +62,9 @@ class PortableSkillFolderTests(unittest.TestCase):
         sb = Sandbox(self)
         copy = self.copy_skill(sb)
         script = copy / "scripts" / "xagent.py"
+        # The copy has its own charter, so its policy state is reviewed through the copy.
+        r = sb.xagent("policy", "accept", "--review-note", "copied skill: consistency reviewed", script=script)
+        self.assertEqual(r.code, 0, r.stdout + r.stderr)
         r = sb.xagent("run", "neon", "--brief-file", str(sb.brief("x")), script=script)
         self.assertEqual(r.code, 0, r.stdout + r.stderr)
         r = sb.xagent("list", script=script)

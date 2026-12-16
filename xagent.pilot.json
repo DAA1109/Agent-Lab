@@ -1,0 +1,5 @@
+{
+  "schema": "xagent.pilot/1",
+  "home": ".runtime",
+  "note": "Pilot marker for the xagent adapter. Any copy of the adapter below this folder (src/external-agents or the project-level skill in .claude/skills) keeps its records, policy baseline and data authorisations in .runtime/ here, unless XAGENT_HOME is set. A copy deployed at user level finds no marker and uses %LOCALAPPDATA%\\xagent."
+}

@@ -83,6 +83,36 @@ def validate_agent(name: str, cfg: Any) -> None:
     spare = cfg.get("spare_background_processes", [])
     if not (isinstance(spare, list) and all(isinstance(m, str) and len(m) >= 3 for m in spare)):
         raise bad("spare_background_processes must be a list of command-line markers (3+ characters)")
+    if not isinstance(cfg.get("provider", ""), str):
+        raise bad("provider must be a string (the AI provider, for data authorisations)")
+    for key in ("validated_cli_versions", "compatibility_checks"):
+        value = cfg.get(key, [])
+        if not (isinstance(value, list) and all(isinstance(v, str) and v for v in value)):
+            raise bad(f"{key} must be a list of strings")
+    coordination = cfg.get("coordination", {})
+    if not (isinstance(coordination, dict)
+            and all(k in COORDINATION_DEFAULTS and isinstance(v, int) and not isinstance(v, bool) and v > 0
+                    for k, v in coordination.items())):
+        raise bad("coordination must map " + ", ".join(COORDINATION_DEFAULTS) + " to positive integers")
+
+
+# Thresholds for coordination alerts over a chain of runs (one task's run and its continuations).
+COORDINATION_DEFAULTS = {
+    "identical_failures": 2,      # the same error kind in this many consecutive runs
+    "repeated_requirement": 2,    # the same requirement in this many consecutive runs
+    "no_progress_runs": 2,        # consecutive runs with no file change and no completed task
+    "chain_runs": 12,             # runs in one chain
+    "chain_tokens": 600_000,      # tokens used by one chain
+}
+
+
+def coordination_limits(cfg: dict) -> dict:
+    return {**COORDINATION_DEFAULTS, **(cfg.get("coordination") or {})}
+
+
+def charter_version(text: str) -> str | None:
+    match = re.search(r"\(v(\d+)\)", first_line(text))
+    return match.group(1) if match else None
 
 
 def load_charter() -> tuple[str, dict]:
@@ -94,5 +124,4 @@ def load_charter() -> tuple[str, dict]:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise XagentError("registry_invalid", f"operating charter is not valid UTF-8: {CHARTER_FILE}: {exc}") from None
-    match = re.search(r"\(v(\d+)\)", first_line(text))
-    return text, {"version": match.group(1) if match else None, "sha256": sha256_bytes(raw)[:16]}
+    return text, {"version": charter_version(text), "sha256": sha256_bytes(raw)[:16]}

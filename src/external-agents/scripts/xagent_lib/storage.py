@@ -1,4 +1,13 @@
-"""Run records: the records folder (XAGENT_HOME), run ids, run folders and runs.jsonl."""
+"""Run records: the records folder (XAGENT_HOME), run ids, run folders and runs.jsonl.
+
+The records folder is chosen in this order:
+1. the environment variable XAGENT_HOME;
+2. a pilot marker: a file named xagent.pilot.json in a folder above the skill's own folder,
+   whose "home" (relative to the marker) names the folder. Agent-Lab has one, so every
+   command run from the pilot, doctor included, uses Agent-Lab/.runtime. A copy deployed
+   under ~/.claude/skills finds none;
+3. the default: %LOCALAPPDATA%\\xagent on Windows, $XDG_STATE_HOME/xagent elsewhere.
+"""
 
 from __future__ import annotations
 
@@ -13,17 +22,42 @@ from .common import IS_WINDOWS, XagentError
 
 
 RUN_ID_RE = re.compile(r"^(\d{8})-(\d{6})-([a-z][a-z0-9-]{0,31})-([0-9a-f]{4})$")
+PILOT_MARKER = "xagent.pilot.json"
+SKILL_DIR = Path(__file__).resolve().parents[2]  # .../external-agents (scripts/xagent_lib/storage.py)
+
+
+def find_pilot_marker(start: Path = SKILL_DIR) -> Path | None:
+    for folder in [start, *start.parents]:
+        marker = folder / PILOT_MARKER
+        if marker.is_file():
+            return marker
+    return None
+
+
+def xagent_home_with_source() -> tuple[Path, str]:
+    """The records folder and what chose it: "XAGENT_HOME", the marker's path, or "default"."""
+    env = os.environ.get("XAGENT_HOME")
+    if env:
+        return Path(env).expanduser().resolve(), "XAGENT_HOME"
+    marker = find_pilot_marker()
+    if marker is not None:
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+            home = data["home"]
+            if not isinstance(home, str) or not home.strip():
+                raise ValueError("'home' must be a non-empty string")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise XagentError("registry_invalid", f"pilot marker {marker} is invalid: {exc}") from None
+        return (marker.parent / home).resolve(), str(marker)
+    if IS_WINDOWS:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "xagent", "default"
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "xagent", "default"
 
 
 def xagent_home() -> Path:
-    env = os.environ.get("XAGENT_HOME")
-    if env:
-        return Path(env).expanduser().resolve()
-    if IS_WINDOWS:
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "xagent"
-    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "xagent"
+    return xagent_home_with_source()[0]
 
 
 def new_run_id(agent: str) -> str:
@@ -48,6 +82,10 @@ def append_index(home: Path, result: dict) -> None:
         "task_status": result.get("task_status"),
         "requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []}),
         "limitation_kinds": sorted({l["kind"] for l in result.get("limitations", [])}),
+        "handover_count": len(result.get("handovers") or []),
+        "purpose": result.get("purpose"), "root_run_id": result.get("root_run_id"),
+        "agent_cli_version": (result.get("versions") or {}).get("agent_cli"),
+        "coordination_alerts": [a["kind"] for a in result.get("coordination_alerts") or []],
         "conversation_id": result.get("conversation_id"),
         "total_tokens": (result.get("usage") or {}).get("total_tokens"),
         "wall_s": result["timing"].get("wall_s"), "run_dir": result["run_dir"],

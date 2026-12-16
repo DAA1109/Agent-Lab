@@ -184,7 +184,7 @@ class ProactiveEnvironmentTests(unittest.TestCase):
 
     def test_charter_asks_before_refused_actions(self):
         charter = import_lib("config").load_charter()[0]
-        self.assertIn("(v4)", charter.splitlines()[0])  # v3 introduced the rule; v4 keeps it
+        self.assertIn("(v6)", charter.splitlines()[0])  # v3 introduced the rule; v6 keeps it
         self.assertIn("If the Environment section says an action will be refused, do not attempt it", charter)
 
 

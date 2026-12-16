@@ -34,6 +34,8 @@ desktop.ini
 # --- Claude Code: personal, machine-local settings -------------------------
 # (.claude/settings.json is shared project configuration and stays versioned.)
 .claude/settings.local.json
+# The installed skill is a copy made by tools/install.py; its source is src/external-agents.
+.claude/skills/
 
 # --- Credentials and secrets -----------------------------------------------
 .env

@@ -55,6 +55,11 @@ class Driver:
         return []
 
     @staticmethod
+    def prompt_warnings(prompt: str, profile_args: list[str]) -> list[str]:
+        """Warnings about text in the prompt that the CLI may interpret instead of passing on."""
+        return []
+
+    @staticmethod
     def denied_actions(data: dict | None) -> list[str]:
         """Return the tool actions the CLI reports it denied during the turn (none by default)."""
         return []

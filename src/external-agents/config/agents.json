@@ -3,6 +3,7 @@
   "agents": {
     "neon": {
       "display_name": "Gemini 4 Neon (Antigravity CLI)",
+      "provider": "Google",
       "driver": "agy",
       "executable": "agy",
       "default_model": "gemini-4-neon-high",
@@ -14,12 +15,41 @@
       ],
       "default_access": "develop",
       "access_profiles": {
-        "develop": ["--mode", "auto", "--sandbox"],
-        "read-only": ["--mode", "plan", "--sandbox"]
+        "develop": [
+          "--mode",
+          "auto",
+          "--sandbox",
+          "--disable-slash-commands"
+        ],
+        "read-only": [
+          "--mode",
+          "plan",
+          "--sandbox"
+        ]
       },
       "default_timeout_s": 1200,
       "kill_grace_s": 30,
-      "spare_background_processes": ["--bg-updater"],
+      "spare_background_processes": [
+        "--bg-updater"
+      ],
+      "validated_cli_versions": [
+        "1.5.32"
+      ],
+      "compatibility_checks": [
+        "prompt fidelity: a brief with quotes, backslashes, a leading '/', '@' and '!' lines and non-ASCII text reaches the agent unchanged (live C1, P3-L1)",
+        "JSON envelope: conversation_id, status, response, usage and denied_actions still present (live C2, P2)",
+        "transcript: location and step format, tool_calls with JSON-encoded arguments (live C2)",
+        "soft denial: an auto-denied action still ends the turn with SUCCESS, an empty response and denied_actions (live P2)",
+        "access profiles: plan mode stays read-only; auto mode with the sandbox runs the project's tests (live C1, P1)",
+        "slash-command expansion: develop runs (with --disable-slash-commands) still run in auto mode and do not expand '/plan' lines; read-only runs (without it) are still in plan mode"
+      ],
+      "coordination": {
+        "identical_failures": 2,
+        "repeated_requirement": 2,
+        "no_progress_runs": 2,
+        "chain_runs": 12,
+        "chain_tokens": 600000
+      },
       "driver_options": {
         "transcript_path": "~/.gemini/antigravity-cli/brain/{conversation_id}/.system_generated/logs/transcript.jsonl"
       },

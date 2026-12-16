@@ -1,0 +1,13 @@
+{
+  "schema": "xagent.policy/1",
+  "sources": [
+    {
+      "path": "{claude_config_dir}/CLAUDE.md",
+      "role": "global user instructions: the authoritative common operating rules",
+      "required": true
+    }
+  ],
+  "follow_imports": true,
+  "include_charter": true,
+  "notes": "Policy sources whose SHA-256 digests are compared with the reviewed baseline before every external-agent run or continuation. {claude_config_dir} is CLAUDE_CONFIG_DIR or ~/.claude. Files the global CLAUDE.md imports with @path are included automatically. The machine notes the global CLAUDE.md mentions are a record of the machine, not rules, and are not a source."
+}

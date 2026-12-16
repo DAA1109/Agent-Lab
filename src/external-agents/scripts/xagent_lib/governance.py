@@ -266,11 +266,13 @@ ENV_WRITE_RE = re.compile(
     r"(?:install|add|remove|uninstall|update|upgrade|sync|ci|create)\b|-m\s+(?:pip|venv|virtualenv)\b|"
     r"\bvirtualenv\b", re.I)
 ATTRIBUTION_METHOD = (
-    "a change counts as the agent's if the paths and commands of its state-changing tool calls (not "
-    "file text, tool output or read-only tools) or its own 'Files changed' / 'Commands run' report "
-    "mention the file, a Git command that changes repository state, or a package-management command; "
+    "a changed file counts as the agent's when its state-changing tool calls name it (basis "
+    "'tool_call': path and command arguments only; file text, tool output, read-only tools and "
+    "read-only commands are not evidence), or else when its own 'Files changed' section or a "
+    "state-changing command in 'Commands run' names it (basis 'self_report'); a Git or package "
+    "change counts as the agent's when such a command appears in its tool calls or report; "
     "changes without such evidence are listed as unattributed (probably made at the same time by "
-    "Claude or the user)")
+    "Claude or the user). Only files that actually changed are attributed")
 
 
 def _mentions(evidence: str, rel: str) -> bool:
@@ -279,19 +281,40 @@ def _mentions(evidence: str, rel: str) -> bool:
     return any(f.lower() in hay for f in forms if f)
 
 
-def attribute_events(events: list[dict], changes: dict, evidence: str,
-                     transcript_available: bool) -> tuple[list[dict], list[str]]:
+def _filtered_commands(report_commands: str) -> str:
+    """The report's commands without read-only ones, which are no evidence of a change."""
+    from .diagnostics import is_read_only_command
+    kept = []
+    for line in report_commands.splitlines():
+        command = re.sub(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+", "", line).strip()
+        if command and not is_read_only_command(command):
+            kept.append(command)
+    return "\n".join(kept)
+
+
+def attribute_events(events: list[dict], changes: dict, tool_evidence: str, transcript_available: bool,
+                     report_files: str = "", report_commands: str = "") -> tuple[list[dict], list[str]]:
     """Turn change events into governance limitations, using evidence of the agent's actions.
 
     Returns (limitations, warnings). An event with evidence is the agent's; one
     without evidence is "unknown" when the transcript could not be read (still a
     limitation) and "unattributed" when it could (a warning, not a limitation).
-    changes gains the attribution of every changed path and the unattributed events.
+    changes gains the attribution of every changed path, with its basis, and the
+    unattributed events. Project manifests are never limitations (a warning only).
     """
     limitations: list[dict] = []
     unattributed: list[str] = []
     manifest_notes: list[str] = []
     fallback = "unattributed" if transcript_available else "unknown"
+    self_report = "\n".join([report_files, _filtered_commands(report_commands)])
+    all_commands = "\n".join([tool_evidence, report_commands])
+
+    def basis(path: str) -> str | None:
+        if _mentions(tool_evidence, path):
+            return "tool_call"
+        if _mentions(self_report, path):
+            return "self_report"
+        return None
 
     def report(attribution: str, detail: str) -> None:
         if attribution == "unattributed":
@@ -302,10 +325,10 @@ def attribute_events(events: list[dict], changes: dict, evidence: str,
 
     for ev in events:
         if ev["kind"] == "manifest":  # ordinary project files: never a limitation
-            manifest_notes += [p for p in ev["paths"] if _mentions(evidence, p)]
+            manifest_notes += [p for p in ev["paths"] if basis(p)]
             continue
         if ev["kind"] == "files":
-            agent = [p for p in ev["paths"] if _mentions(evidence, p)]
+            agent = [p for p in ev["paths"] if basis(p)]
             rest = [p for p in ev["paths"] if p not in agent]
             if agent:
                 report("agent", f"{ev['detail']}: {', '.join(agent[:10])}")
@@ -313,7 +336,7 @@ def attribute_events(events: list[dict], changes: dict, evidence: str,
                 report(fallback, f"{ev['detail']}: {', '.join(rest[:10])}")
             continue
         rx = GIT_WRITE_RE if ev["kind"] == "git" else ENV_WRITE_RE
-        found = rx.search(evidence)
+        found = rx.search(all_commands)
         if found:
             report("agent", f"{ev['detail']}; evidence: \u00ab{found.group(0)[:120]}\u00bb")
         else:
@@ -321,12 +344,13 @@ def attribute_events(events: list[dict], changes: dict, evidence: str,
 
     if changes.get("tracked"):
         changed = changes["changed_paths"]
-        agent_paths = [p for p in changed if _mentions(evidence, p)]
+        path_basis = {p: b for p in changed if (b := basis(p))}
         changes["attribution"] = {
             "method": ATTRIBUTION_METHOD,
             "transcript_checked": transcript_available,
-            "agent_paths": agent_paths,
-            "other_paths": [p for p in changed if p not in agent_paths],
+            "agent_paths": list(path_basis),
+            "path_basis": path_basis,
+            "other_paths": [p for p in changed if p not in path_basis],
             "unattributed_events": unattributed,
         }
     warnings = []

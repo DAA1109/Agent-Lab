@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.5.0: Phase 3, the delegation skill (2026-12-16, branch `phase-3`)
+
+Applies the user's Phase 3 instructions (governance, data, accountability, consistency checking,
+natural-language delegation, coordination). Decisions D49–D67. Accepted by the user on 2026-12-16
+as the stable pilot baseline for Phase 4 (D68–D70: governance refinement approach, production
+deployment requirements, baseline).
+
+- **Skill:** `SKILL.md` with explicit-only activation, the governance summary, adapter use, procedure,
+  automatic resolution and resumption by exit code, consistency review, shared workspace and Git, and
+  the accountability report. `reference/`: patterns, brief template, adapter interface, governance
+  rules, Neon's provider facts. Installed at project level in Agent-Lab with `tools/install.py`.
+- **Charter v5:** Claude's organisational duties and delivery accountability; the orchestration
+  system and agent deployment reserved, reassignable only by the user; provider-neutral data rule;
+  common rules aligned with the global CLAUDE.md after the initial consistency review; plan before
+  substantial changes; `[handover]` tag.
+- **Charter v6:** work the brief assigns to someone else is not a limitation when the agent leaves it
+  to them (end-to-end run). Recorded through the consistency review at 22:18 UTC.
+- **Governance consistency check:** SHA-256 of the global CLAUDE.md, its `@` imports and the charter
+  against the reviewed baseline before every `run`, `continue` and `retry`. Exit 12
+  (`policy_review_required` or `policy_unavailable`). `policy status` shows diffs; `policy accept
+  --review-note` records a review.
+- **Data authorisations:** `data-auth grant/revoke/list/check`, scoped by path or category, provider
+  and expiry, with the user's own words.
+- **Records folder:** the pilot marker `xagent.pilot.json` makes every pilot command, `doctor` included,
+  use `Agent-Lab/.runtime`.
+- **Outcomes:** new `incomplete` (exit 13). `[handover]` items are reported apart from requirements and
+  never affect the outcome.
+- **Coordination:** `continue --purpose follow-up|requirement-resolved|permission-resolved`; `retry`
+  (retryable failures only; refused after a repeated failure unless forced). Chain totals and
+  coordination alerts (repeated failure or requirement, no progress, long chain, high usage), with
+  thresholds in the registry.
+- **Diagnostics:** the CLI version of each run is compared with the validated versions, with
+  recommended targeted checks. Per-file attribution basis (`tool_call` or `self_report`); read-only
+  commands are no evidence.
+- **Prompt handling:** the `develop` profile passes `--disable-slash-commands` again (agy expanded a
+  `/plan` line in the middle of a brief, live P3-L1); `read-only` runs warn about lines starting with
+  `/`; a prompt starting with `!` is guarded like `/`. The Environment section of `read-only` runs says
+  that agy's plan mode refuses every terminal command (live P3-L2).
+- **After the end-to-end run:** the permission heuristic needs a past tense ("was rejected"), so a
+  description of validation code ("invalid values are rejected") is no longer read as a refused
+  action. The skill's consistency review changes the skill's source and reinstalls it, never an
+  installed copy. The fake agy has a dependency scenario (`toml_export`) for the mechanics test.
+- **Permissions:** the skill says that its own permission for the adapter ends with the turn that
+  loaded it, and that a refusal in a later turn is reported (the settings rule is required).
+- Result schema `xagent.result/4`. 220 offline tests (159 before).
+
 ## 0.4.0: governance revision (2026-12-16, branch `governance`)
 
 Applies the user's governance principles of 2026-12-16 (`docs/governance.md`, decisions D41–D48).

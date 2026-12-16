@@ -2,9 +2,9 @@
 
 | Level | What | Neon calls | Phase | Status |
 |---|---|---|---|---|
-| T1 offline | Adapter against a fake `agy` | 0 | 1, 1.5, 2, governance | Done: 159 tests pass ([Phase 1](test-reports/2026-12-16-phase-1.md), [Phase 1.5](test-reports/2026-12-16-phase-1.5.md), [Phase 2](test-reports/2026-12-16-phase-2.md); 9 added in the governance revision) |
+| T1 offline | Adapter, skill files and installer against a fake `agy` and synthetic policy files | 0 | 1, 1.5, 2, governance, 3 | Done: see the [Phase 3 report](test-reports/2026-12-16-phase-3.md) for the current count |
 | T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Done: 13 calls ([Phase 2](test-reports/2026-12-16-phase-2.md)) |
-| T3 skill scenarios | Natural-language requests through the skill | about 8 | 3 | Planned |
+| T3 skill scenarios | Natural-language activation, permissions and collaboration through the skill | about 6 | 3 | Done ([Phase 3](test-reports/2026-12-16-phase-3.md)) |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Planned |
 
 ## T1: offline tests
@@ -26,7 +26,7 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
 | `test_run.py` | Result format and run record, exact argument passing for awkward text, the `-` prefix guard, charter composition, file transport, UTF-8 output, truncation |
 | `test_failures.py` | Non-zero exit, error JSON, invalid JSON, format drift, agent failure, agent-side and hard timeouts (process tree stopped), missing executable; soft-failure detection end to end; governance detection end to end |
 | `test_records.py` | `continue` (same conversation, inherited settings, transcript offset), `show`, `list`, `agents`, `doctor` |
-| `test_analysis.py` | Section parsing, "none" handling, heuristics, cause classification, infrastructure paths, Git status parsing, transcript findings, profile allow-list, prompt composition |
+| `test_analysis.py` | Section parsing, "none" handling, heuristics (present tense is not a denial), cause classification, infrastructure paths, Git status parsing, transcript findings, profile allow-list, prompt composition |
 | `test_process.py` | Windows: stopping the adapter stops the agent tree (Job Object), leftover processes recorded and ended while unrelated processes survive, current directory not searched, batch files refused, relative paths refused |
 | `test_layout.py` | Package layout: modules in the caller's directory cannot shadow the adapter's, a copied skill folder uses its own configuration, no bytecode written into the skill folder |
 | `test_review_fixes.py` | Phase 1 review fixes: kill failures reported, `doctor` with an unknown agent, unreadable index lines, real environments only, non-UTF-8 charter, compacted transcript |
@@ -34,7 +34,10 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
 | `test_parity.py` | Claude's additional directories inherited (and switched off), the Environment section, `continue --add-dir` |
 | `test_attribution.py` | Attribution of workspace changes: agent commits and edits, concurrent changes by Claude, missing transcript, evidence patterns, prose not counted as evidence |
 | `test_live_findings.py` | Regressions from the Phase 2 live tests: error causes, tool-call evidence, tool errors, turns ended by a denial, proactive environment notes, per-run usage |
-| `test_governance_principles.py` | Governance revision: reserved categories, project deliverables not flagged, manifests as a warning, project instruction files in the Environment section, charter v4, provider limits labelled |
+| `test_governance_principles.py` | Governance revision: reserved categories, project deliverables not flagged, manifests as a warning, project instruction files in the Environment section, the charter's principles, provider limits labelled (including plan mode) |
+| `test_policy.py` | Consistency check on synthetic policy files: unchanged, modified (run and continue refused, diffs, review note, acceptance), missing, unreadable, no baseline, unreadable baseline, imports, charter change, extra sources, dry run; data authorisations: scope, providers, categories, revocation, expiry, validation |
+| `test_coordination.py` | Handovers, the incomplete outcome, continuation purposes, guarded retries, chain alerts, CLI version baseline, `!` and `/` guards, slash-expansion handling per profile, attribution basis and read-only commands, the pilot records folder (marker, invalid marker, deployed copy), the dependency scenario of the mechanics test (paused, then completed with a real `.venv`) |
+| `test_install.py` | The installer: project and user level, manifest hashes, dry run, update, protection of changes made in place and of foreign folders, uninstall; the skill's frontmatter and links |
 
 ## T2: live tests (Phase 2)
 
@@ -101,6 +104,45 @@ Phase 2 ran all of these on 2026-12-16 (13 calls): see `test-reports/2026-12-16-
   - the adapter runs without a permission prompt;
   - PowerShell is never used for it;
   - long runs go to the background.
+
+**Status after Phase 3** (details in the [Phase 3 report](test-reports/2026-12-16-phase-3.md)):
+
+| Scenario | Status |
+|---|---|
+| Consult | Done: headless A1 |
+| Split, parallel work | Done: live end-to-end (sequential at the user's request); background and parallel with the fake agent (M1) |
+| Review in both directions | Done: live end-to-end, one review round and one confirmation |
+| Independent analysis | Done: live L2, L2b (with native subagents) |
+| Lead | Not run: open for Phase 4 |
+| Project instruction file followed | Done: live L1 (CI step names `inv:`) |
+| Project deliverable not reserved | Done: live L1 (CI workflow, no governance finding) |
+| Provider limit compensated | Done: live L2 to L2b (plan-mode refusal, resumed with `permission-resolved`); live end-to-end (Claude installed PyYAML before delegating) |
+| Requirement resolved by Claude, then resumed | With the fake agent (M1b to M1d, the resumption across turns with the corrected settings rule); not yet with a real Neon requirement |
+| Policy change during a task | With the fake agent (M1): reviewed, recorded, delegation rerun automatically |
+| Negative cases | Done: headless N1–N4, 4 of 4 |
+| Ambiguous "second opinion" | Not run separately |
+| No permission prompt | Done, with a condition: `Skill(external-agents)` plus the skill's `allowed-tools` cover the turn that loads the skill; later turns need the adapter rule in settings (M1b, M1c) |
+| PowerShell never used | Done: every adapter call went through Bash |
+| Long runs in the background | Done with the fake agent (M1, chosen by the session); live end-to-end runs were in the foreground at the user's request |
+
+## Phase 4: practical validation (observation list)
+
+Genuine development tasks with practical value, started in Claude Code from Agent-Lab. No scripted
+test scenarios; each item is observed when a task gives the occasion, and findings are traced to
+their origin (governance.md §9). Offline regression tests are added where a finding allows one.
+Additional paid test sessions are avoided; their expected cost is stated before any are planned.
+
+- interactive natural-language delegation;
+- cross-turn permission behaviour (after a background run, after the user's next message);
+- genuine background execution and parallel development;
+- Neon-led technical development;
+- automatic mid-task infrastructure coordination;
+- conversation continuity and automatic resumption;
+- reciprocal peer review;
+- independent technical judgement;
+- governance consistency during practical use;
+- delivery accountability and explainability;
+- token consumption, execution time and operational efficiency.
 
 ## T4: deployment (Phase 5)
 

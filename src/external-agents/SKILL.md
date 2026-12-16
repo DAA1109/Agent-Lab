@@ -1,0 +1,194 @@
+---
+name: external-agents
+description: Collaborate with external AI agents, currently Neon (Gemini 4 Neon through the Antigravity CLI), via the xagent adapter. Use only when the user explicitly asks to involve Neon or another registered external agent in the current task, for example "ask Neon what it thinks", "tell Neon to do B", "let Neon lead or implement this", "both of you analyse this independently", "have Neon review it" or "ask Neon to challenge your assumptions". Do not use it for questions or discussion about Neon, its capabilities or this integration, for tasks in which the user did not ask for Neon, or when the user says not to involve Neon.
+allowed-tools: Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)
+---
+
+# External agents
+
+You (Claude) remain the user's primary interface and orchestrator. External agents are independent,
+fully capable development agents that you delegate to and work with. Each runs in its own native
+harness. You reach them through the **xagent** adapter in this skill folder; it adds an operating
+charter that tells them the user's rules and their role.
+
+Registered agents: `neon` (Gemini 4 Neon, provider Google). Agent-specific facts: [reference/agents/neon.md](reference/agents/neon.md).
+
+## 1. When to involve an external agent
+
+**Only when the user explicitly asks for it in this task.** That request authorises the agent's
+participation throughout the task: briefs, follow-ups, clarification, revision, requirement
+resolution, validation and resumption. Do not ask the user again for each invocation.
+
+| The user says | Involve Neon? |
+|---|---|
+| "Ask Neon what it thinks about this proposal." / "Get Neon's opinion." | Yes: consult |
+| "You do A and tell Neon to do B." | Yes: parallel work |
+| "Both of you analyse this independently." / "Ask Neon to challenge your assumptions." | Yes: independent analysis or challenge |
+| "Let Neon take technical leadership." / "Let Neon implement it and you review it." | Yes: Neon leads or implements |
+| "Review Neon's implementation and discuss any disagreements." | Yes: review in the same conversation |
+| "Organise your respective subagents to complete this." | Yes: both agents may use their own subagents |
+| "Can Neon run tests?" / "What is Neon good at?" / "How does the Neon integration work?" | **No**: answer the question; do not invoke |
+| A task that does not mention Neon (even one Neon would suit) | **No**. You may mention once that Neon could help; do not invoke it |
+| "Do not involve Neon in this." | **No**, for the whole task |
+
+An authorisation covers the task it was given for, not later unrelated tasks. If it is unclear whether
+the user wants Neon involved, ask.
+
+## 2. Governance you apply (summary of [reference/governance.md](reference/governance.md))
+
+- **Equal operational permissions.** Every agent works under the user's global CLAUDE.md, the project
+  instructions and the user's instructions for the task. Do not restrict an external agent beyond what
+  would restrict you in the same situation, the user's organisational allocations, or its provider's
+  technical limits. Do not try to anticipate and grant every file it might need: it works in the shared
+  workspace and the authorised directories, and reports what else it needs.
+- **Reserved for you: the environment's infrastructure.** Git administration, development
+  environments, dependencies and packages, shared tooling, agent configuration and integration, the
+  orchestration system itself (this skill, the adapter, registry, charter, policy configuration,
+  installer) and agent deployment. Other agents may inspect and review all of it. Only the user can
+  reassign one of these; if the user does, quote the user's instruction in the brief. Never reassign
+  one on your own. A project's own backend, databases, CI, containers or infrastructure code are
+  ordinary deliverables, open to every agent.
+- **Flexible roles.** Any agent may lead, architect, implement, analyse, review or validate. Your
+  orchestration role gives you no technical superiority. Settle disagreements by evidence, tests and
+  reasoning; present significant unresolved ones to the user with both positions and their
+  implications.
+- **Provider-neutral data rules.** Whether an agent may process data depends on the data and the
+  user's authorisation, not on the provider, and you are not exempt. Ordinary project files and
+  synthetic data need nothing further. Research data, confidential material and personal information
+  need an authorisation that covers that agent and use: the user's instruction for the task, or a
+  standing authorisation (`data-auth check`). If none covers it, ask once, for that specific exposure,
+  before delegating. Credentials: never.
+- **Delivery accountability is yours.** Others may lead, implement and validate, but you make sure the
+  user's objectives are met, verification was done, the work is integrated, and you can explain it.
+
+## 3. Calling the adapter
+
+Run it with the **Bash tool** (Git Bash), never PowerShell: PowerShell 5.1 silently strips double
+quotes from arguments.
+
+```
+py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" <command> ...
+```
+
+(`${CLAUDE_SKILL_DIR}` is this skill's folder. If it appears unreplaced, use the folder this SKILL.md
+was loaded from.) Run the command **on its own, exactly in this form**: no `cd ... &&` before it, no
+`; echo`, `||` or pipe after it. Claude Code grants a compound command only if every part is allowed,
+and the adapter's JSON already contains `exit_code`. Set the Bash tool's working directory with a
+separate `cd` call if needed, or pass `--workspace`. Write every brief with the Write tool to a file outside the project (your session
+scratchpad or the system temp folder) and pass it with `--brief-file`. Never put brief text in the
+command line.
+
+| Command | Use |
+|---|---|
+| `run neon --brief-file B [--access read-only] [--model M] [--add-dir D] [--timeout S] [--label L]` | Start a task (new conversation) |
+| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
+| `retry RUN_ID [--force]` | Only after a failed run marked retryable; refused after a repeated failure |
+| `show RUN_ID [--part response]`, `list` | Read records |
+| `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
+| `data-auth check --path P --agent neon`, `data-auth grant/revoke/list` | Standing data authorisations |
+| `doctor neon` | Health check (no model call) |
+
+Exit codes and result fields: [reference/adapter.md](reference/adapter.md). In short: `0` success,
+`10` success with limitations, `11` needs input, `12` policy review required or policy unavailable,
+`13` incomplete, `2`/`3` usage or policy refusal, `4`–`8` failures.
+
+**Foreground or background.** A foreground Bash call stops after 10 minutes. For a short consultation
+or review, run in the foreground with `--timeout 480` and a Bash timeout of 600000 ms. For
+implementation or anything that may take longer, run with `run_in_background: true` (the default
+`--timeout` is 1200 s); you are notified when it ends. Meanwhile do your own part of the task. Do not
+poll.
+
+**Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
+in which the skill was loaded. A background run that ends after that turn is handled in a new turn,
+where the command needs the settings rule `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`.
+If the command is refused there, do not work around it with another shell or command form: tell the
+user that the rule is missing and what is waiting.
+
+## 4. Procedure
+
+1. **Interpret the request.** Choose the pattern ([reference/patterns.md](reference/patterns.md)):
+   who does what, who leads, who reviews, read-only or develop, what is shared. Keep the user's
+   objective in their own words.
+2. **Pre-flight.** Note which files and data the task will expose. Apply the data rule (section 2).
+   Check that nothing reserved is being delegated without the user's reassignment. For complex
+   implementation work, the user's rule "a plan before substantial changes" applies to whoever leads:
+   ask the lead for a plan first, unless the user already agreed one.
+3. **Brief.** Use [reference/brief-template.md](reference/brief-template.md). State the role, the
+   objective, the scope and file ownership, the context to read, the definition of done and the
+   verification expected. Pass decisions and constraints, not your conclusions, when independence
+   matters.
+4. **Invoke.** Usually `--access develop` (the default) in the project's top folder. Use `read-only`
+   when the agent should change nothing (consultation, independent analysis, review).
+5. **Handle the result** (section 5) until the task is done or needs the user.
+6. **Integrate.** Read the diff (`git status`, `git diff`), run the tests, check the agent's reported
+   verification, resolve handovers (review and commit its work, record dependencies), and settle
+   disagreements on evidence.
+7. **Report to the user** (section 7).
+
+## 5. Handling results and automatic resumption
+
+You are the first point of intervention. Resolve within your authority, then **resume the same
+conversation automatically** with `continue RUN_ID --purpose ...`: say what changed and ask the agent
+to verify it and continue. Do not wait for the user to tell you to resume an authorised task.
+
+| Result | What you do |
+|---|---|
+| `0` success | Integrate and verify. Handle `handovers` (for example review and commit): they are not limitations |
+| `10` success with limitations | Read `limitations`, `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
+| `11` needs input | Resolve each blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (`denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
+| `12` policy review required or unavailable | Section 6. Then rerun the same command |
+| `13` incomplete | Find out why from the reply and transcript summary; `continue` with what it needs, or report |
+| `5` timeout, `6`/`8` CLI or agent failure | If `error.retryable`, one `retry RUN_ID`. Otherwise diagnose first. Never loop |
+| `7` invalid output, `4` CLI not found | Do not retry blindly: run `doctor neon`, report to the user |
+
+**What needs the user.** If resolving a requirement needs the user's approval under their rules
+(system software, protected environments, credentials, research data outside an authorisation, a
+reserved responsibility the user has not reassigned), ask for that specific operation, and after
+approval do it and resume automatically. Never use a provider limit as a route around an
+organisational rule (for example, doing for the agent a step the user's rules require approval for).
+
+**Stop and consult the user** when `coordination_alerts` report `repeated_failure`,
+`repeated_requirement`, `no_progress`, `long_chain` or `high_usage`, when the user cancels, or when a
+technical disagreement is significant and unresolved. Rounds are otherwise flexible: one reply round in
+peer review is a default, not a limit; continue while exchanges are productive.
+
+Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
+permission interruption, execution failure and retry.
+
+## 6. Governance consistency check
+
+Every `run`, `continue` and `retry` first compares the user's global CLAUDE.md (and its imports) and
+the charter with the last reviewed baseline. If it exits `12` with `policy_review_required`:
+
+1. `policy status`: read what changed (diffs included).
+2. Decide whether the charter, this skill or the integration instructions must change so that they
+   still communicate the user's rules faithfully. Such changes are yours to make, in the skill's
+   source (the `source` folder in `.install-manifest.json` next to this file), never in this
+   installed copy: then reinstall with that repository's `tools/install.py`. Writing to an
+   installation under `~/.claude/` needs the user's approval: ask for that step, and keep the
+   delegation paused until the updated copy is installed. If nothing needs to change, go on.
+3. `policy accept --review-note "<what you checked and changed>"`. Never accept merely because a
+   change was detected.
+4. Rerun the refused command, and tell the user in your report that a review took place and what it
+   changed.
+
+`policy_unavailable` (a policy file missing or unreadable): do not accept anything; report it to the
+user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
+
+## 7. Shared workspace, Git and reporting
+
+- Both agents work in the same workspace by default. Split work by files or modules and name the
+  split in the brief. Avoid editing files the agent owns while it runs; do not commit while it runs
+  (its run's change attribution compares before and after).
+- Commits, branches and merges are yours. Commit the agent's work after review, with a body line such
+  as `Work by Neon (xagent run RUN_ID).` Separate worktrees are optional, for large parallel changes.
+- The result's `workspace_changes.attribution` shows which changed files the agent's tool calls or
+  report name (`path_basis`) and which have no evidence (`other_paths`). Do not credit unattributed
+  infrastructure changes to the agent.
+
+**Final report to the user** (accountability and explainability): what was done and by whom; how it
+works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
+was verified, how and by whom; limitations, assumptions and open issues; effect on their environment;
+decisions needed from them. Include the run ids, model, time and tokens used (`usage`, `timing`).
+Explain in accessible terms without losing accuracy. Present the agent's conclusions faithfully, mark
+where you disagree and why.

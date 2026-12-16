@@ -1,4 +1,4 @@
-"""The xagent command line: run, continue, show, list, agents, doctor."""
+"""The xagent command line: run, continue, retry, show, list, agents, doctor, policy, data-auth."""
 
 from __future__ import annotations
 
@@ -12,15 +12,18 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from . import policy
 from .common import (
-    EXIT_INTERNAL, EXIT_OK, MAX_TIMEOUT_S, MIN_TIMEOUT_S, RESULT_SCHEMA, XAGENT_VERSION,
-    XagentError, force_utf8_stdio, print_json,
+    EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MIN_TIMEOUT_S, RESULT_SCHEMA,
+    XAGENT_VERSION, XagentError, force_utf8_stdio, print_json,
 )
 from .config import ACCESS_LEVELS, load_charter, load_registry
 from .governance import find_git
 from .process import resolve_executable
-from .runner import RunSpec, execute, read_brief, resolve_dirs, resolve_workspace
-from .storage import load_result, run_dir_for, xagent_home
+from .runner import (
+    CONTINUE_PURPOSES, RunSpec, compatibility, execute, read_brief, resolve_dirs, resolve_workspace,
+)
+from .storage import load_result, run_dir_for, xagent_home, xagent_home_with_source
 from .workspace import (
     added_dirs_note, base_python, claude_additional_dirs, environment_context, git_context,
     instruction_files, project_environments,
@@ -51,16 +54,32 @@ def cmd_run(args: argparse.Namespace) -> int:
     add_dirs = merge_dirs(explicit_dirs, [d["path"] for d in inherited])
     explicit_keys = {os.path.normcase(d) for d in explicit_dirs}
     inherited = [d for d in inherited if os.path.normcase(d["path"]) not in explicit_keys]
-    context = environment_context(workspace, add_dirs, git_top, branch,
-                                  project_environments(workspace, git_top), base=base_python(),
-                                  agent_notes=DRIVERS[cfg["driver"]].environment_notes(
-                                      cfg["access_profiles"][access]),
-                                  instructions=instruction_files(workspace, git_top))
+    brief_text = read_brief(Path(args.brief_file))
+    policy_state = policy_gate(args.dry_run)
     spec = RunSpec(agent_name=args.agent, cfg=cfg, model=model, access=access, timeout_s=timeout_s,
                    workspace=workspace, add_dirs=add_dirs, label=args.label,
-                   use_charter=not args.no_charter, brief_text=read_brief(Path(args.brief_file)),
-                   inherited_dirs=inherited, context=context, setup_warnings=setup_warnings)
+                   use_charter=not args.no_charter, brief_text=brief_text,
+                   inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
+                   setup_warnings=setup_warnings, policy=policy_state)
     return execute(spec, args.dry_run)
+
+
+def first_context(cfg: dict, access: str, workspace: Path, add_dirs: list[str]) -> str:
+    """The Environment section of a conversation's first prompt."""
+    git_top, branch = git_context(find_git(), workspace)
+    return environment_context(workspace, add_dirs, git_top, branch, project_environments(workspace, git_top),
+                               base=base_python(),
+                               agent_notes=DRIVERS[cfg["driver"]].environment_notes(cfg["access_profiles"][access]),
+                               instructions=instruction_files(workspace, git_top))
+
+
+def policy_gate(dry_run: bool) -> dict:
+    """The governance consistency check before an external-agent invocation. A dry run invokes
+    nothing, so it reports the status instead of being refused."""
+    home = xagent_home()
+    if dry_run:
+        return policy.summary(policy.check(home))
+    return policy.summary(policy.require_consistent(home))
 
 
 def merge_dirs(first: list[str], second: list[str]) -> list[str]:
@@ -74,35 +93,124 @@ def merge_dirs(first: list[str], second: list[str]) -> list[str]:
     return out
 
 
-def cmd_continue(args: argparse.Namespace) -> int:
-    registry, _ = load_registry()
-    parent = load_result(xagent_home(), args.run_id)
-    if not parent.get("conversation_id"):
-        raise XagentError("policy_refused", f"run {args.run_id} has no conversation id to continue")
+def parent_context(registry: dict, parent: dict, run_id: str) -> tuple[str, dict, Path]:
     agent = parent.get("agent")
     cfg = registry["agents"].get(agent)
     if cfg is None:
-        raise XagentError("policy_refused", f"agent '{agent}' of run {args.run_id} is no longer registered")
+        raise XagentError("policy_refused", f"agent '{agent}' of run {run_id} is no longer registered")
     if parent.get("model") not in cfg["models"] or parent.get("access") not in cfg["access_profiles"]:
         raise XagentError("policy_refused", "the parent run's model or access level is no longer allowed")
     workspace = Path(parent["workspace"])
     if not workspace.is_dir():
         raise XagentError("usage_error", f"the parent run's workspace no longer exists: {workspace}")
-    timeout_s = args.timeout if args.timeout is not None else cfg["default_timeout_s"]
+    return agent, cfg, workspace
+
+
+def checked_timeout(value: int | None, cfg: dict) -> int:
+    timeout_s = value if value is not None else cfg["default_timeout_s"]
     if not MIN_TIMEOUT_S <= timeout_s <= MAX_TIMEOUT_S:
         raise XagentError("usage_error", f"--timeout must be from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S} seconds")
-    charter_used = bool((parent.get("versions") or {}).get("charter"))
+    return timeout_s
+
+
+def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
+                      timeout: int | None, label: str | None, purpose: str, dry_run: bool) -> RunSpec:
+    agent, cfg, workspace = parent_context(registry, parent, parent["run_id"])
     parent_dirs = resolve_dirs(parent.get("add_dirs"))
-    add_dirs = merge_dirs(parent_dirs, resolve_dirs(args.add_dir))
+    add_dirs = merge_dirs(parent_dirs, resolve_dirs(extra_dirs))
     new_dirs = add_dirs[len(parent_dirs):]
-    spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
-                   timeout_s=timeout_s, workspace=workspace, add_dirs=add_dirs,
-                   label=args.label or parent.get("label"), use_charter=charter_used,
-                   brief_text=read_brief(Path(args.brief_file)),
+    return RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
+                   timeout_s=checked_timeout(timeout, cfg), workspace=workspace, add_dirs=add_dirs,
+                   label=label or parent.get("label"),
+                   use_charter=bool((parent.get("versions") or {}).get("charter")), brief_text=brief_text,
                    conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"],
                    inherited_dirs=parent.get("inherited_dirs") or [],
-                   context=added_dirs_note(new_dirs) if new_dirs else None)
+                   context=added_dirs_note(new_dirs) if new_dirs else None,
+                   purpose=purpose, parent_result=parent, policy=policy_gate(dry_run))
+
+
+def cmd_continue(args: argparse.Namespace) -> int:
+    registry, _ = load_registry()
+    parent = load_result(xagent_home(), args.run_id)
+    if not parent.get("conversation_id"):
+        raise XagentError("policy_refused", f"run {args.run_id} has no conversation id to continue")
+    brief_text = read_brief(Path(args.brief_file))
+    spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
+                             label=args.label, purpose=args.purpose, dry_run=args.dry_run)
     return execute(spec, args.dry_run)
+
+
+def cmd_retry(args: argparse.Namespace) -> int:
+    """Run a failed invocation again: in the same conversation if it has one, else afresh."""
+    home = xagent_home()
+    registry, _ = load_registry()
+    parent = load_result(home, args.run_id)
+    error = parent.get("error") or {}
+    if parent.get("outcome") != "failed":
+        raise XagentError("policy_refused", f"run {args.run_id} did not fail (outcome {parent.get('outcome')}); "
+                                            "use continue for a follow-up")
+    if not error.get("retryable") and not args.force:
+        raise XagentError("policy_refused", f"the failure ({error.get('kind')}) is not marked retryable: fix its "
+                                            "cause first, or pass --force once a retry is justified")
+    if any(a.get("kind") == "repeated_failure" for a in parent.get("coordination_alerts") or []) and not args.force:
+        raise XagentError("policy_refused", "the same failure has already repeated: do not retry again; report "
+                                            "it to the user (or pass --force on the user's instruction)")
+    brief_text = read_brief(run_dir_for(home, args.run_id) / "brief.md")
+    if parent.get("conversation_id"):
+        spec = continuation_spec(registry, parent, brief_text, extra_dirs=None, timeout=args.timeout,
+                                 label=None, purpose="retry", dry_run=args.dry_run)
+    else:
+        agent, cfg, workspace = parent_context(registry, parent, args.run_id)
+        add_dirs = resolve_dirs(parent.get("add_dirs"))
+        spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
+                       timeout_s=checked_timeout(args.timeout, cfg), workspace=workspace, add_dirs=add_dirs,
+                       label=parent.get("label"), use_charter=bool((parent.get("versions") or {}).get("charter")),
+                       brief_text=brief_text, parent_run_id=parent["run_id"],
+                       inherited_dirs=parent.get("inherited_dirs") or [],
+                       context=first_context(cfg, parent["access"], workspace, add_dirs),
+                       purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run))
+    return execute(spec, args.dry_run)
+
+
+def cmd_policy(args: argparse.Namespace) -> int:
+    home = xagent_home()
+    if args.action == "accept":
+        print_json(policy.accept(home, args.review_note))
+        return EXIT_OK
+    result = policy.check(home)
+    result["diffs"] = policy.diffs(home, result) if result["status"] == "changed" else []
+    print_json(result)
+    return EXIT_OK if result["status"] == "consistent" else EXIT_POLICY_REVIEW
+
+
+def cmd_data_auth(args: argparse.Namespace) -> int:
+    home = xagent_home()
+    if args.action == "list":
+        data = policy.load_auths(home)
+        entries = data["authorisations"] if args.all else [e for e in data["authorisations"] if policy.is_active(e)]
+        print_json({"path": str(policy.auth_path(home)), "authorisations": entries})
+    elif args.action == "grant":
+        print_json(policy.grant(home, paths=args.path or [], categories=args.category or [],
+                                providers=args.provider or [], purpose=args.purpose or "",
+                                user_statement=args.user_statement or "", expires=args.expires))
+    elif args.action == "revoke":
+        if not args.id:
+            raise XagentError("usage_error", "give the authorisation id to revoke")
+        print_json(policy.revoke(home, args.id, args.user_statement or ""))
+    else:  # check
+        provider = args.provider[0] if args.provider else None
+        if args.agent:
+            registry, _ = load_registry()
+            cfg = registry["agents"].get(args.agent)
+            if cfg is None:
+                raise XagentError("policy_refused", f"unknown agent '{args.agent}'")
+            provider = cfg.get("provider") or provider
+        if not provider:
+            raise XagentError("usage_error", "give --agent or --provider")
+        if not args.path:
+            raise XagentError("usage_error", "give at least one --path to check")
+        print_json(policy.check_auths(home, args.path, provider))
+    return EXIT_OK
 
 
 SHOW_PARTS = {"result": "result.json", "response": "response.md", "brief": "brief.md",
@@ -166,15 +274,22 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "stdout_encoding": getattr(sys.stdout, "encoding", None),
     }
     ok = True
-    home = xagent_home()
+    home, source = xagent_home_with_source()
     try:
         home.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=home, prefix=".doctor-", delete=True):
             pass
-        report["home"] = {"path": str(home), "writable": True}
+        report["home"] = {"path": str(home), "source": source, "writable": True}
     except OSError as exc:
         ok = False
-        report["home"] = {"path": str(home), "writable": False, "detail": str(exc)}
+        report["home"] = {"path": str(home), "source": source, "writable": False, "detail": str(exc)}
+    try:
+        checked = policy.check(home)
+        report["policy"] = {k: checked[k] for k in ("status", "problems", "changes", "baseline_reviewed_at")}
+        ok = ok and checked["status"] == "consistent"
+    except XagentError as exc:
+        ok = False
+        report["policy"] = {"status": "error", "detail": exc.message}
     try:
         _, charter_meta = load_charter()
         report["charter"] = charter_meta
@@ -206,6 +321,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             entry["version"], warning = driver.version(exe)
             if warning:
                 entry["version_warning"] = warning
+            entry["compatibility"] = compatibility(entry["version"], cfg)
             entry["sign_in_and_models"] = driver.health(exe, cfg["default_model"])
             entry["ok"] = bool(entry["version"]) and entry["sign_in_and_models"]["ok"]
         except XagentError as exc:
@@ -249,8 +365,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="give the agent another directory from now on, e.g. to resolve a requirement (repeatable)")
     p.add_argument("--timeout", type=int)
     p.add_argument("--label")
+    p.add_argument("--purpose", choices=CONTINUE_PURPOSES, default="follow-up",
+                   help="why the conversation continues; the agent is told (default: follow-up)")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_continue)
+
+    p = sub.add_parser("retry", help="run a failed invocation again (refused for non-retryable or repeated failures)")
+    p.add_argument("run_id")
+    p.add_argument("--timeout", type=int)
+    p.add_argument("--force", action="store_true", help="retry although the failure is not marked retryable")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=cmd_retry)
 
     p = sub.add_parser("show", help="print part of a run record")
     p.add_argument("run_id")
@@ -264,9 +389,27 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("agents", help="show the agent registry")
     p.set_defaults(func=cmd_agents)
 
-    p = sub.add_parser("doctor", help="check Python, records folder, registry and agent CLIs")
+    p = sub.add_parser("doctor", help="check Python, records folder, policy, registry and agent CLIs")
     p.add_argument("agent", nargs="?")
     p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("policy", help="governance consistency check: status, or accept after a review")
+    p.add_argument("action", choices=("status", "accept"))
+    p.add_argument("--review-note", help="accept: what the consistency review found and changed")
+    p.set_defaults(func=cmd_policy)
+
+    p = sub.add_parser("data-auth", help="standing data authorisations granted by the user")
+    p.add_argument("action", choices=("list", "grant", "revoke", "check"))
+    p.add_argument("id", nargs="?", help="revoke: the authorisation id")
+    p.add_argument("--path", action="append", help="grant/check: a project, directory or dataset (repeatable)")
+    p.add_argument("--category", action="append", help="grant: a category of data (repeatable)")
+    p.add_argument("--provider", action="append", help="grant: AI provider or 'any' (repeatable); check: provider")
+    p.add_argument("--agent", help="check: take the provider from this agent's registry entry")
+    p.add_argument("--purpose", help="grant: what the data may be used for")
+    p.add_argument("--user-statement", help="grant/revoke: the user's own words")
+    p.add_argument("--expires", help="grant: last day, YYYY-MM-DD")
+    p.add_argument("--all", action="store_true", help="list: include revoked and expired ones")
+    p.set_defaults(func=cmd_data_auth)
     return parser
 
 

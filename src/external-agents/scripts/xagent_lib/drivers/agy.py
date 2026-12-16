@@ -27,7 +27,7 @@ class AgyDriver(Driver):
         "--settings": None,   # inline JSON object only (session-only agy settings)
         "--agent": None,
     }
-    BOOL_FLAGS = {"--sandbox"}
+    BOOL_FLAGS = {"--sandbox", "--disable-slash-commands"}
     EXPECTED_FIELDS: dict[str, Any] = {
         "conversation_id": str, "status": str, "response": str,
         "duration_seconds": (int, float), "num_turns": int, "usage": dict,
@@ -66,9 +66,12 @@ class AgyDriver(Driver):
                       conversation_id: str | None, timeout_s: int) -> list[str]:
         argv = [*exe, "-p", prompt_arg, "--model", model, "--output-format", "json",
                 "--print-timeout", f"{int(timeout_s)}s", *profile_args]
-        # No --disable-slash-commands: agy 1.5.32 applies "--mode plan" through slash-command
-        # expansion and ignores it when expansion is disabled (observed 2026-12-16). The runner
-        # keeps briefs from starting with "/" instead (SLASH_GUARD).
+        # --disable-slash-commands is set per access profile, not here: agy 1.5.32 applies
+        # "--mode plan" through slash-command expansion and ignores it when expansion is disabled
+        # (Phase 2, C1), so the read-only profile must leave expansion on; the develop profile
+        # (auto mode) turns it off, because agy also expands "/plan" written in the middle of a
+        # prompt (Phase 3, L1). The runner keeps a prompt from starting with "/" (SLASH_GUARD),
+        # and prompt_warnings() flags "/" lines where expansion stays on.
         for directory in add_dirs:
             argv += ["--add-dir", directory]
         if conversation_id:
@@ -142,7 +145,8 @@ class AgyDriver(Driver):
 
     @staticmethod
     def environment_notes(profile_args: list[str]) -> list[str]:
-        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9).
+        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9) and the
+        Phase 3 live tests (L2: plan mode refuses every terminal command).
 
         These are limits of agy (the provider), not the user's policy. agy's auto mode, the
         only mode that runs commands headless without approval, depends on its terminal sandbox
@@ -153,7 +157,15 @@ class AgyDriver(Driver):
                  "your turn before you can reply, so your report of the work is lost. Observed for "
                  "overwriting a file outside the workspace and the additional directories. Report a "
                  "requirement instead of attempting such an action."]
-        if "--sandbox" in profile_args:
+        mode = profile_args[profile_args.index("--mode") + 1] if "--mode" in profile_args[:-1] else None
+        if mode == "plan":  # observed in Phase 3, L2: a read-only listing command was refused
+            notes.append("Limit of your CLI, not a rule of the user: this session runs in your CLI's plan "
+                         "mode, in which every terminal command needs an approval that cannot be given here, "
+                         "so any terminal command, even a read-only one such as listing files, is refused and "
+                         "ends your turn. Use your file tools (reading files, listing folders, searching) "
+                         "instead. If the task needs a command to be run, report a requirement: Claude can run "
+                         "it for you.")
+        elif "--sandbox" in profile_args:
             notes.append("Limit of your CLI, not a rule of the user: your terminal commands run in its "
                          "sandbox. They can write only in the workspace, the additional directories and the "
                          "temporary-files folder; they cannot read other files in the user profile; they "
@@ -162,6 +174,21 @@ class AgyDriver(Driver):
                          "the paths in this section. If the task needs something the sandbox prevents, "
                          "report a requirement: Claude can do that step for you.")
         return notes
+
+    @staticmethod
+    def prompt_warnings(prompt: str, profile_args: list[str]) -> list[str]:
+        """agy 1.5.32 expands a slash command written at the start of a line anywhere in the
+        prompt (observed: "/plan" in the middle of a brief injected plan-mode instructions,
+        Phase 3 L1), unless --disable-slash-commands is given."""
+        if "--disable-slash-commands" in profile_args:
+            return []
+        lines = [ln.strip() for ln in prompt.splitlines() if re.match(r"\s*/[A-Za-z]", ln)]
+        if not lines:
+            return []
+        shown = ", ".join(repr(ln[:40]) for ln in lines[:3])
+        return [f"the prompt has {len(lines)} line(s) starting with '/' ({shown}); this access profile "
+                "leaves agy's slash-command expansion on (needed for its plan mode), so agy may treat "
+                "them as commands. Rephrase or indent such lines in briefs for this profile"]
 
     @staticmethod
     def denied_actions(data: dict | None) -> list[str]:

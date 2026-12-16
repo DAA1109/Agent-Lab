@@ -1,9 +1,9 @@
 # Architecture: Claude Code with external agents
 
-Status: adapter 0.4.0 (Phases 1–2 and the governance revision, 2026-12-16). The delegation skill is
-Phase 3. Governance policy: [governance.md](governance.md). Decisions and their evidence:
-[decisions.md](decisions.md). Command-line contract:
-[adapter-interface.md](adapter-interface.md). Tests: [test-plan.md](test-plan.md).
+Status: adapter 0.5.0, charter v6 and the delegation skill (Phase 3, 2026-12-16), installed at project
+level in Agent-Lab. Governance policy: [governance.md](governance.md). Decisions and their evidence:
+[decisions.md](decisions.md). Command-line contract: the skill's
+[reference/adapter.md](../src/external-agents/reference/adapter.md). Tests: [test-plan.md](test-plan.md).
 
 ## 1. Purpose
 
@@ -54,7 +54,7 @@ own decision.
 
 ```
 User ── natural language ──▶ Claude Code  (interface, orchestrator, integrator)
-                               │ skill "external-agents" (Phase 3): interprets the request,
+                               │ skill "external-agents": interprets the request,
                                │ writes the brief, chooses the pattern, integrates the result
                                │ 1. brief → a file          (file tool: no shell involved)
                                │ 2. adapter → Git Bash      (only flags and paths on the command line)
@@ -71,10 +71,13 @@ User ── natural language ──▶ Claude Code  (interface, orchestrator, in
 
 | Component | Location (deployable unit) | Responsibility |
 |---|---|---|
-| Delegation skill | `src/external-agents/SKILL.md` + `reference/` (Phase 3) | Recognise explicit requests, choose a collaboration pattern, write self-contained briefs, coordinate exchanges, integrate and verify results |
-| Invocation Adapter | `src/external-agents/scripts/xagent.py` (entry) and `scripts/xagent_lib/` | Reliable invocation, prompt handling, model and access selection, workspace parity, timeouts, JSON parsing, error, limitation and requirement reporting, run records |
-| Agent registry | `src/external-agents/config/agents.json` | Agent names, drivers, executables, allowed models, access profiles, defaults |
-| Operating charter | `src/external-agents/config/charter.md` | Governance rules and the reply format, added to every task |
+| Delegation skill | `src/external-agents/SKILL.md` + `reference/` | Recognise explicit requests, choose a collaboration pattern, write self-contained briefs, coordinate exchanges, resolve requirements and resume conversations, integrate, verify and report |
+| Invocation Adapter | `src/external-agents/scripts/xagent.py` (entry) and `scripts/xagent_lib/` | Reliable invocation, prompt handling, model and access selection, workspace parity, timeouts, JSON parsing, error, limitation, requirement and handover reporting, chain diagnostics, governance consistency check, data authorisations, run records |
+| Agent registry | `src/external-agents/config/agents.json` | Agent names, providers, drivers, executables, allowed models, access profiles, defaults, validated CLI versions, coordination thresholds |
+| Operating charter | `src/external-agents/config/charter.md` | The user's rules, roles, reserved responsibilities and the reply format, added to every task |
+| Policy configuration | `src/external-agents/config/policy.json` | Which files the consistency check watches (the global CLAUDE.md and its imports) |
+| Installer | `tools/install.py` (Agent-Lab only, not part of the skill) | Copies the skill to a project or to user level, with a SHA-256 manifest; update and removal touch only what it installed |
+| Pilot marker | `Agent-Lab/xagent.pilot.json` (not part of the skill) | Makes every command run from the pilot use `Agent-Lab/.runtime` |
 
 The folder `src/external-agents/` is self-contained: no path in it refers to Agent-Lab.
 
@@ -90,7 +93,8 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `diagnostics` | Reply sections, task status, requirements, denial heuristics, stderr, transcript and its evidence |
 | `governance` | Git snapshots, change events and their attribution |
 | `workspace` | Workspace parity: Claude's additional directories, the Environment section |
-| `storage` | `XAGENT_HOME`, run ids, run folders, `runs.jsonl` |
+| `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
+| `policy` | Governance consistency check (digests, baseline, review, diffs) and standing data authorisations |
 | `runner` | One run from specification to result, including the outcome decision |
 | `cli` | The commands |
 
@@ -114,8 +118,12 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
    - the access profile's flags;
    - `--conversation <id>` for follow-ups.
 
-   `--disable-slash-commands` is not used: with agy 1.5.32 it makes `--mode plan` ineffective (live C1).
-   Instead, a brief that starts with "/" gets a one-line guard so it is never run as a slash command.
+   `--disable-slash-commands` is set per access profile. agy 1.5.32 applies `--mode plan` through
+   slash-command expansion, so the `read-only` profile must leave expansion on (live C1). But agy
+   also expands a slash command written at the start of any line of the prompt: a `/plan` line in a
+   brief injected plan-mode instructions (live P3-L1). So the `develop` profile turns expansion off,
+   and for `read-only` runs the adapter warns about prompt lines that start with "/". A prompt that
+   starts with "/" or "!" also gets a one-line guard.
 
 ### Workspace and access
 
@@ -305,13 +313,17 @@ warning says to check whether the result relies on a workaround.
   processes on the machine, including the user's interactive `agy` sessions, are never ended.
 - On Windows only `.exe` files are started. Batch files would bring back `cmd.exe` quoting.
 - The current directory is never searched for the executable.
-- Claude Code's foreground commands stop after 10 minutes. Delegations expected to take longer must be
-  started as background tasks (skill rule, Phase 3).
+- Claude Code's foreground commands stop after 10 minutes. The skill runs short consultations in the
+  foreground with `--timeout 480`, and implementation in the background (default timeout 1200 s);
+  Claude is notified when a background run ends.
 
 ## 9. Run records
 
-- **Location:** `XAGENT_HOME`. In the pilot this is `Agent-Lab/.runtime/` (ignored by Git). After
-  deployment it is `%LOCALAPPDATA%\xagent\`.
+- **Location:** `XAGENT_HOME` if set; otherwise the pilot marker's folder (`Agent-Lab/.runtime/`,
+  ignored by Git) for every command run from the pilot, `doctor` included; otherwise
+  `%LOCALAPPDATA%\xagent\` (a deployed copy finds no marker).
+- **Policy records:** `policy/baseline.json`, `policy/reviews.jsonl`, `policy/reviewed/<sha256>.txt`
+  and `policy/data-authorisations.json` in the same folder.
 - **Contents:** one folder per run, `runs/<date>/<run-id>/`, holding:
   - `brief.md` and `prompt.md`;
   - `invocation.json` (command line with the prompt left out, versions, time limits);
@@ -333,85 +345,124 @@ warning says to check whether the result relies on a workaround.
   - `parse_output`;
   - `agent_error`;
   - `transcript_path`;
-  - optionally `environment_notes` (the CLI's own limits, labelled as such) and `denied_actions`.
+  - optionally `environment_notes` (the CLI's own limits, labelled as such), `prompt_warnings` (text
+    the CLI may interpret) and `denied_actions`.
 
   The run flow, records, governance detection and charter are shared. The governance principles apply
   to the new agent unchanged; only its provider limits differ.
 - **Codex** would use `codex exec --json`, ideally with the prompt on standard input. Codex is not
   installed; nothing has been built for it.
 
-## 11. Delegation skill design (Phase 3), revised for the governance principles
+## 11. Delegation skill (implemented in Phase 3)
 
-Not yet implemented. This replaces the skill design proposed on 2026-12-15 where they differ, notably
-its "Lead and supervise" pattern (Neon planned read-only and edited only a separate folder, and nothing
-reached the project without Claude's review), which conflicts with the shared workspace (D06) and with
-governance §1.3.
+The skill is [SKILL.md](../src/external-agents/SKILL.md) with its `reference/` files:
 
-**Activation (organisational policy for the initial deployment).** Only when the user explicitly
-involves an external agent: names it (Neon, Gemini, Antigravity) or says "both of you", "you two" or
-"the other agent". An ambiguous request ("get a second opinion") leads to a question, not a call. The
-request authorises that agent's participation in the task, including several exchanges, without
-per-call confirmation (D10).
+- `patterns.md`: the collaboration patterns, defined by roles, which either agent can hold;
+- `brief-template.md`;
+- `adapter.md`: the command-line contract;
+- `governance.md`: the rules travel with the skill to every project;
+- `agents/neon.md`: Neon's models, access profiles and provider limits, with how to compensate.
 
-**Patterns are defined by roles; either agent can hold either role.**
+**Activation.** The skill's description tells Claude Code to load it only when the user explicitly asks
+to involve an external agent in the current task. It names examples and the cases that do not count:
 
-| Typical request | Pattern | Roles | How it runs |
-|---|---|---|---|
-| "Ask Neon …" | Consult | Neon: consultant | One run, with the access the question needs (`read-only` when no changes are wanted). The answer is reported as Neon's. |
-| "You do A, tell Neon to do B" | Split | Both: implementers | Claude sets the boundary between A and B in the briefs. Neon runs in the background while Claude does A in the same workspace. Claude integrates through Git and reports any conflict. |
-| "Ask Neon to review your proposal" / "Review Neon's work" | Review | One author, one reviewer, either way round | The reviewer receives the material verbatim and returns issues ranked by severity. The author answers each one (accepted, rejected with reasons, partly accepted). A rejected material point goes back to the reviewer once for a reply; points still disputed go to the user with both positions. Same procedure whichever agent is the author. |
-| "Both of you analyse X independently" | Independent analysis | Both: analysts | Neon's brief holds only the problem, not Claude's view. Claude completes its own analysis before reading Neon's (an instruction, no sealing: D12). The comparison lists agreements, disagreements and points only one side raised; each side may answer the other's critique once. Claude does not settle disagreements about its own analysis by virtue of its role. |
-| "Let Neon lead; you supervise / validate" | Lead | Neon: lead. Claude: coordinator, and reviewer if asked | Neon owns the technical plan and the implementation in the shared workspace (`develop`). Claude relays the user's objectives, resolves requirements (access, dependencies, commits at Neon's request), reviews when asked and reports to the user. Claude's review findings go to Neon, which decides technical questions as lead; disagreements the two cannot settle go to the user. With the roles swapped, this is the ordinary case of Claude leading. |
+- a question about Neon or the integration;
+- a task that does not mention Neon;
+- "do not involve Neon".
 
-**Briefs.** Each brief stands on its own: the agent does not see the conversation, Claude's memory or
-the user's global CLAUDE.md. A brief states the objective, the role assigned, context and materials,
-constraints and the deliverable. It contains no personal details. The adapter adds the charter and the
-Environment section.
+Tested live in six fresh sessions: 6 of 6 correct (P3 report). Inside the skill, a table repeats the
+positive and negative cases.
 
-**Requirements and provider limits.**
-- Claude resolves requirements within its authority: grants directories (`continue --add-dir`),
-  installs dependencies under the user's rules, commits, answers questions.
-- For anything Claude itself would need approval for, Claude asks the user.
-- Provider limits are compensated, not inherited: when the agent's CLI cannot do a step that Claude may
-  do (network access, a command its sandbox blocks), Claude does the step on request and returns the
-  result. Claude never removes a provider's safety layer to do so.
+**Patterns** (`reference/patterns.md`). Each is defined by roles, and the roles are interchangeable
+between agents:
 
-**Verification and reporting (Claude's alignment duty).**
-- Each contribution is labelled with its author, Claude's included.
-- Key claims are marked verified (how, and by whom), disputed or unverified, whoever made them.
-- Disagreements are shown, not smoothed over.
-- Run ID, model, tokens and time are reported.
-- Output from any agent is judged on its merits; only the user's instructions direct the work.
-- A failed run is reported as it is. Claude does not quietly do the delegated work itself instead, and
-  does not retry without saying so.
+- consult;
+- parallel work;
+- independent analysis (by procedure: Claude writes its own analysis first and keeps its conclusions
+  out of the brief; no sealing);
+- challenge;
+- Neon leads (with a plan first for complex work);
+- Neon implements and Claude reviews;
+- reciprocal review;
+- subagents;
+- negative.
 
-**Exchanges.** There is no fixed cap on rounds within an authorised task. Claude returns to the user
-when the objective or scope changes, a disagreement needs the user's decision, an approval is needed,
-or the work stops converging.
+**Procedure.** Interpret the request, then pre-flight:
 
-**Mechanics.**
-- Briefs are written with the file tool; the adapter runs through Git Bash, never PowerShell.
-- Runs expected to last more than about 9 minutes start in the background.
-- Exit 11 (`needs_input`): resolve the requirement, then `continue`. Exit 10: review the findings.
+- the data rule;
+- reserved items;
+- a plan where the user's rule needs one.
 
-**Permission model (Claude Code side).** Unchanged:
-- an allow rule for the adapter, `Bash(py -3.13 -I *xagent.py *)`, so it runs without prompts;
-- no `ask` rules, and no deny rules on direct `agy` use (the skill tells Claude to use the adapter);
-- `env.XAGENT_HOME` pointing to `.runtime/` in the pilot.
+Then write the brief and invoke (foreground or background). Handle the result by exit code, resolving
+requirements and resuming the same conversation automatically (`continue --purpose ...`). Integrate:
+diff, tests, handovers and commit. Finally report with the accountability and explainability items of
+governance §6.
 
-**Research data (open; the user decides).** Reading a file sends its contents to the agent's provider.
-See [governance.md](governance.md) §5.
+**Stopping rules.** Claude consults the user when there is:
 
-**Files:** `SKILL.md` and `reference/`: patterns, brief template, adapter usage, a governance summary
-(so that the policy travels with the skill to other projects), and `agents/neon.md`.
+- a coordination alert;
+- a cancellation by the user;
+- a significant unresolved disagreement;
+- an operation that needs the user's approval.
+
+One peer-review round is the default, not a limit.
+
+**Permission model (Claude Code side).**
+
+- **Invoking a skill is itself a permission.** In `dontAsk` mode the Skill tool was refused until
+  `Skill(external-agents)` was allowed (live P3).
+- **The skill grants its adapter command.** Its frontmatter
+  `allowed-tools: Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)` lets that command run
+  without a prompt during the turn that invokes the skill. This was verified in `dontAsk` mode, where
+  `${CLAUDE_SKILL_DIR}` was replaced with a forward-slash path. In the headless mechanics session M1
+  the grant still applied to notifications that arrived while Claude was working in the same turn.
+  In M1b Claude ended its turn while the run went on in the background; in the turn opened by the
+  notification both `continue` and `run` were refused. **The grant lasts for the turn that loaded
+  the skill**, so later turns need the settings rule below.
+- **The command must stand alone.** A compound command (`... ; echo $?`) was refused, because every
+  part needs permission. The skill therefore says to run the command on its own.
+- **Pilot settings.** `Agent-Lab/.claude/settings.json` allows `Skill(external-agents)` and, for
+  later turns (for example resuming after a background run's notification, or the user's next
+  message), the adapter command `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`.
+  There is no space before the last `*`: Claude writes the adapter path in quotes because the
+  profile path contains spaces, so the command continues `xagent.py" run ...`, which a rule ending
+  in `xagent.py *` does not match (T-perm4 and T-perm5, D67).
+- **No other rules.** There are no `ask` rules and no deny rules on direct `agy` use.
+
+**Research data.** This follows the provider-neutral rule in governance §5. Standing authorisations
+are checked with `xagent data-auth check`.
 
 ## 12. Deployment (Phase 5)
 
-- **Install:** copy `src/external-agents/` (the adapter and the tests no longer write `__pycache__/` into it) to
-  `~/.claude/skills/external-agents/`. Add the allow rule
-  to `~/.claude/settings.json` (backed up first, approved by you).
-- **Run records:** go to `%LOCALAPPDATA%\xagent`.
+- **Install:** `py -3.13 -I tools/install.py --user` copies the skill to
+  `~/.claude/skills/external-agents/` with a manifest. `--uninstall` removes exactly those files.
+- **Permissions (a user-level configuration change: the user's approval required, file backed up
+  first):**
+  - `Skill(external-agents)` in `~/.claude/settings.json`, so invoking the skill needs no prompt;
+  - the adapter allow rule `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`. It is required:
+    the skill's own grant lasts only for the turn that loaded it (M1b), and without the rule a
+    resumption after a background run, or in a later turn, prompts or is refused.
+- **Run and policy records:** `%LOCALAPPDATA%\xagent`. A deployed copy finds no pilot marker, and
+  `doctor` then reports `no_baseline` until Claude has done the initial consistency review there
+  (`policy accept`).
 - **Record of the change:** written in `C:\Research\Main PC\machine-notes.md`.
-- **Agent-Lab afterwards:** it stays the development source. A user-level skill overrides a project skill
-  with the same name, so the pilot copy is removed from `Agent-Lab/.claude/skills/` at deployment.
+- **Agent-Lab afterwards:** it stays the development source. A user-level skill overrides a project
+  skill with the same name, so the pilot copy is removed at deployment
+  (`tools/install.py --project . --uninstall`).
 - **Not included in v1:** MCP, ACP, plugins, hooks and external orchestration frameworks.
+
+**Production deployment requirements (user's decision, 2026-12-16; not yet designed or implemented).**
+
+- Agent-Lab stays the permanent development, testing and maintenance environment of the
+  orchestration infrastructure. Development, experiments and upgrades happen there, independently
+  of the production installation.
+- After practical validation the production version is installed once at user level and is
+  available in every project without project-specific configuration.
+- The production adapter has a stable, trusted installation path. Where technically feasible, the
+  Claude Code permission rule names that installed adapter exactly, instead of allowing any script
+  whose path happens to end in the same folder and file names (the pilot rule
+  `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)` matches any such path).
+- The location of the trusted adapter is distinct from the working directory of the delegated task.
+- Machine-specific installation paths are resolved at deployment time, not written into the source.
+- A validated new version may replace the production version, keeping the stable entry point and
+  allowing rollback.
