@@ -1,18 +1,32 @@
 # Governance of the AI development environment
 
-Status: adopted 2026-12-16 from the user's instructions. It applies to Claude, to Neon and to every
-future external agent, in every project, not only in Agent-Lab. Implemented in the operating charter
-v4 and xagent 0.4.0; the delegation skill (Phase 3) will apply it on Claude's side. Decisions:
-D41–D48 in [decisions.md](decisions.md).
+Status: adopted 2026-12-16 from the user's instructions and revised the same day for Phase 3. It
+applies to Claude, to Neon and to every future external agent, in every project, not only in
+Agent-Lab. It is implemented in:
 
-The user holds final decision-making authority throughout.
+- operating charter v5 (`src/external-agents/config/charter.md`);
+- xagent 0.5.0;
+- the `external-agents` skill (`src/external-agents/SKILL.md`).
+
+Decisions are recorded as D41–D48 and D49 onwards in [decisions.md](decisions.md).
+
+The user holds final decision-making authority throughout. The user's global CLAUDE.md is the
+authoritative source of the common operating rules. The charter only communicates them to agents that
+do not read CLAUDE.md, and a consistency check keeps the two in step (§7).
 
 ## 1. The three dimensions
 
 ### 1.1 Unified operational permissions
 
-All agents work under one permission framework: the user's global CLAUDE.md and the user's other
-applicable instructions (project instruction files, the instructions for the task).
+All agents work under one permission framework:
+
+- the user's global CLAUDE.md;
+- the applicable project instructions;
+- the user's explicit instructions for the task.
+
+All agents have equivalent operational permissions for ordinary authorised production and development
+work. They share the workspace, and each keeps its independent technical judgement, its native tools and
+its native subagents.
 
 **The test for any restriction on an external agent.** A restriction is imposed on an external agent
 only if one of these holds:
@@ -23,76 +37,95 @@ only if one of these holds:
 | b | It is one of the user's organisational allocations (§1.2, §1.3) | Git commits are Claude's |
 | c | It is a technical limit of the agent's own provider, which cannot be removed without lowering a safety layer that Claude itself keeps | agy's sandboxed terminal has no network |
 
-Any other restriction is an unnecessary agent-specific restriction and is removed. The review against
-this test is in §3.
+Any other restriction is an unnecessary agent-specific restriction and is removed.
+
+Provider limits (c) are labelled as such wherever they appear (§2.3). They are never turned into
+organisational policy. When two harnesses need different mechanisms for the same principle, each uses
+its own mechanism:
+
+- Claude Code's permission prompts and settings for Claude;
+- the charter, the Environment section and agy's sandbox for Neon.
 
 **How each agent receives the framework.**
 
 | | Claude | External agent |
 |---|---|---|
-| Global rules | The global CLAUDE.md, loaded by Claude Code | The "Common rules" section of the charter: a summary that Claude keeps in step with the global CLAUDE.md |
-| Project instructions | Project CLAUDE.md files, loaded by Claude Code | Listed in the Environment section of the first prompt; the charter says to follow them, including instructions addressed to Claude, except for reserved infrastructure. `CLAUDE.local.md` is not listed: it holds the user's personal notes |
+| Global rules | The global CLAUDE.md, loaded by Claude Code | The "Common rules" section of the charter, which Claude keeps consistent with CLAUDE.md (§7) |
+| Project instructions | Project CLAUDE.md files, loaded by Claude Code | Listed in the Environment section of the first prompt. The charter says to follow them, including instructions addressed to Claude, except those about reserved infrastructure |
 | Task instructions | The user's message | The brief Claude writes |
-| An action that needs the user's approval | Claude asks the user, or Claude Code's permission prompt asks | The agent reports a requirement; Claude obtains the user's approval |
-| An action outside its authorised directories | Claude Code's permission system asks | The agent reports a requirement; Claude grants the directory (`continue --add-dir`) if Claude itself may use it, otherwise asks the user |
+| An action that needs the user's approval | Claude asks the user | The agent reports a requirement; Claude asks the user for that specific operation |
+| An action outside its authorised directories | Claude Code's permission system asks | The agent reports a requirement. Claude grants the directory (`continue --add-dir`) if Claude itself may use it, otherwise asks the user |
 
 Claude cannot grant an external agent anything that Claude itself would need the user's approval for.
+Claude also never uses a provider's restriction as a reason to get around an organisational one: for
+example, by doing a step for the agent that the user's rules require approval for.
 
 ### 1.2 Exclusive responsibility for the environment's infrastructure
 
 For the time being, Claude alone maintains and administers the infrastructure of the user's AI
 development environment. This is a mandatory allocation of responsibilities, not a hierarchy of
-operational permissions. Other agents may inspect all of it and refer their needs to Claude as
-requirements; Claude handles them under the user's existing rules and approval requirements. The user
-may assign a reserved task to another agent explicitly; the brief then says so.
+operational permissions. Other agents may inspect, analyse and review all of it during authorised
+tasks, and they refer their needs to Claude as requirements or handovers. Claude handles them under the
+user's existing rules and approval requirements.
+
+**Only the user can reassign a reserved responsibility.** Claude cannot do so through a brief. A brief
+that assigns one must quote the user's explicit instruction, and the charter tells the agent to expect
+that quotation.
 
 The reservation covers the environment's own infrastructure, not what a project delivers:
 
 | Reserved for Claude: the environment's infrastructure | Open to every agent: a project's deliverables |
 |---|---|
-| Git administration: commits, branches, merges, rebases, tags, remotes, hooks, Git configuration, `.gitignore`, `.gitattributes`, `.gitmodules` | Application code, tests and documentation |
+| Git administration and version control: commits, branches, merges, rebases, tags, remotes, hooks, Git configuration, `.gitignore`, `.gitattributes`, `.gitmodules` | Application code, tests and documentation |
 | Development environments: virtual environments, interpreters, toolchains, `.python-version`, `.devcontainer/` | The project's backend services, databases, schemas and migrations |
-| Dependencies: installing, upgrading and removing packages; dependency declarations and lock files | The project's infrastructure code (for example Terraform or Kubernetes files) and containers (Dockerfile, compose files) |
-| Agent configuration and integration: `.claude/`, `.gemini/`, `.agents/`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, agent settings | The project's CI/CD pipelines (for example `.github/workflows/`) and deployment configuration |
-| Shared tooling: tooling shared across the environment, skills, hooks, `.pre-commit-config.yaml` | The non-dependency parts of `pyproject.toml`, `package.json`, `setup.cfg` and `setup.py` |
-| The orchestration system itself: the `external-agents` skill, the xagent adapter, its registry and charter | |
+| Dependencies and packages: installing, upgrading and removing packages; dependency declarations and lock files | The project's infrastructure code (for example Terraform or Kubernetes files) and containers (Dockerfile, compose files) |
+| Shared development tooling: tooling shared across the environment, hooks, `.pre-commit-config.yaml` | The project's CI/CD pipelines (for example `.github/workflows/`) and deployment configuration |
+| Agent configuration and integration: `.claude/`, `.gemini/`, `.agents/`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, agent settings | The non-dependency parts of `pyproject.toml`, `package.json`, `setup.cfg` and `setup.py` |
+| The orchestration system and agent deployment: the `external-agents` skill, the xagent adapter and its source code, the agent registry, the charter, the policy configuration, the installer and every deployed copy | |
 
 ### 1.3 Centralised alignment and coordination
 
-Claude's reserved organisational duties are:
+Claude remains the user's primary human-agent interface and orchestrator. Its reserved organisational
+duties are:
 
-- being the user's primary human-agent interface;
-- keeping the work aligned with the user's objectives and preferences;
-- delegating tasks and coordinating agents;
-- resolving resource requirements;
+- maintaining alignment with the user;
+- understanding the user's objectives and preferences;
+- preserving the relevant context and constraints;
+- delegating tasks and coordinating the agents taking part;
+- facilitating access to authorised resources;
+- resolving infrastructure requirements;
+- integrating deliverables;
 - communicating outcomes to the user.
 
-Everything else is production work, and production roles are assigned per task to any agent:
-**lead, implementer, reviewer, consultant, independent analyst**. Any agent may lead a project, propose
-technical decisions, implement, or review.
+Everything else is production work. Any suitable agent may:
 
-- Claude's coordinating role does not make its technical judgement superior to any other agent's.
-  Technical disagreements are settled on evidence. When they are not settled, Claude reports both
-  positions to the user instead of presenting its own as the conclusion.
-- Each agent keeps its own technical judgement, its native capabilities and its ability to organise
-  its own subagents within its assigned work. It answers for its subagents' work.
-- Proposals from any agent are judged on their merits. Only the user's instructions, relayed by Claude
-  in briefs, direct the work.
+- lead a project;
+- develop an architecture;
+- implement;
+- analyse;
+- review;
+- validate deliverables.
 
-**Change from the earlier wording, as interpreted here (to be confirmed by the user).** The Phase 1
-approval listed "final integration and validation of deliverables" among Claude's duties and called
-Claude the "final reviewer". The current principles do not reserve either. Applied as follows:
+Roles are assigned per task, according to the task and the user's instructions.
 
-- integration through Git (commits, merges) stays with Claude, as Git administration;
-- validation and review are production roles that any agent may hold;
-- Claude's reporting duty remains: it tells the user what was verified, how and by whom, and never
-  presents an unverified claim as verified, whoever made the claim.
+- Claude's orchestration role establishes no intellectual or technical superiority. Technical
+  disagreements are resolved through evidence, testing and reasoning. When a significant disagreement
+  remains unresolved, Claude presents the competing positions and their implications to the user.
+- Each agent keeps its own technical judgement, its native capabilities and its ability to organise its
+  own subagents within its assigned work. It answers for its subagents' work.
 
-### 1.4 When external agents take part (organisational policy for the initial deployment)
+### 1.4 When external agents take part
 
-An external agent takes part only when the user explicitly asks for it. That request authorises the
-agent's participation in that task, including several exchanges, without per-call approval (D10).
-Claude does not involve an external agent in other tasks on its own initiative.
+This is organisational policy for the initial deployment.
+
+- **Explicit request only.** An external agent takes part only when the user explicitly asks for it. A
+  general discussion about an agent or its capabilities is not such a request.
+- **The whole task is authorised.** The request authorises the agent's participation throughout that
+  task: exchanges, clarification, feedback, revision, requirements, validation and resumption of the
+  conversation. Nothing needs approval per invocation.
+- **No carry-over.** The authorisation does not carry over to unrelated tasks.
+- **"Do not involve Neon"** is followed for that task, including the parts that would otherwise
+  suit it.
 
 ## 2. Where each limit comes from
 
@@ -100,10 +133,13 @@ Claude does not involve an external agent in other tasks on its own initiative.
 
 | Rule | Source | For an external agent |
 |---|---|---|
-| Protected installations (ArcGIS Pro and its Python environment), system software, system settings, environment variables | Global CLAUDE.md | Report a requirement; Claude asks the user |
-| Credentials and other secrets: contents need the user's approval | Global CLAUDE.md | Same |
-| Raw research data is read-only; outputs are kept separate; research data goes to no additional external service without the user's approval | Global CLAUDE.md | Same. What this means for an agent whose provider is itself an additional service is open: §4 |
-| Analytical integrity; errors and anomalies reported, never hidden | Global CLAUDE.md | Same |
+| Protected installations (ArcGIS Pro, its environment, its clones and tooling): read-only inspection is allowed; execution and modification need approval | Global CLAUDE.md | Inspect freely; for anything else, report a requirement and Claude asks the user |
+| System software, system settings, persistent environment variables, registry, user-level configuration files: changes need approval | Global CLAUDE.md | Report a requirement |
+| Credentials and other secrets: names and locations may be seen; contents need approval | Global CLAUDE.md | Same |
+| Raw research data is read-only; outputs are kept separate; research data leaves the machine only with approval | Global CLAUDE.md | Same, applied provider-neutrally (§5) |
+| Analytical integrity; errors and anomalies reported, never hidden; anomaly log in batch work | Global CLAUDE.md | Same |
+| Modular, documented code; dependencies documented | Global CLAUDE.md | Same. Dependency declarations themselves are reserved, so new dependencies are handed over |
+| A plan before substantial changes in complex work | Global CLAUDE.md | Same. The agent replies with its plan and pauses, unless the brief says the plan is agreed. Claude presents it to the user where the user would expect a plan |
 | Authorised directories: the project workspace, Claude's configured additional directories, directories granted for the task | Claude Code's permission model, applied to every agent | Report a requirement for anything else |
 | Shared workspace: keep changes to the task; do not revert others' changes | Shared workspace decision (D06) | Same |
 | Do not circumvent one's own tools' permission controls or sandbox | Follows from the above; Claude is bound the same way | Same |
@@ -111,75 +147,247 @@ Claude does not involve an external agent in other tasks on its own initiative.
 ### 2.2 The user's organisational allocations
 
 - The environment's infrastructure is reserved for Claude (§1.2).
-- Alignment and coordination are Claude's (§1.3).
+- Alignment, coordination and delivery accountability are Claude's (§1.3, §6).
 - External agents take part only on the user's explicit request (§1.4).
 
 ### 2.3 Provider limits: the Antigravity CLI (agy 1.5.32, observed or documented)
 
 | Limit | Evidence |
 |---|---|
-| Headless, an action that needs approval is refused automatically and ends the turn without a reply | Live P2 |
-| agy's auto mode, the only mode that runs terminal commands headless without approval, depends on agy's terminal sandbox. In it: no network, no reading other files in the user profile, no Git writes, and the `py` launcher finds no Python | agy release notes ("Auto mode can't run because the terminal sandbox is unavailable"); live P1, P2b, H9. Whether `--sandbox` is redundant under auto mode is untested |
-| File tools read any file the user can read, without asking; overwriting a file outside the workspace is refused; new files on ordinary paths are allowed | Live P1, P2 (D40) |
-| One turn per run; a conversation can be resumed; usage is reported cumulatively; agy updates itself | Live C3, P2b; D31, D34 |
+| In headless mode, an action that needs approval is refused automatically and ends the turn without a reply | Live P2 |
+| agy's auto mode is the only mode that runs terminal commands headless without approval, and it depends on agy's terminal sandbox. In the sandbox: no network, no reading other files in the user profile, no Git writes, and the `py` launcher finds no Python | agy release notes ("Auto mode can't run because the terminal sandbox is unavailable"); live P1, P2b, H9 |
+| File tools read any file the user can read, without asking. Overwriting a file outside the workspace is refused; new files on ordinary paths are allowed | Live P1, P2 (D40) |
+| One turn per run; a conversation can be resumed; usage is reported cumulatively; agy updates itself | Live C3, P2b; D31, D34; machine notes §4 |
 
 How provider limits are handled:
 
-- **Stated, labelled:** the Environment section tells the agent which limits come from its own CLI and
-  says that they are not rules of the user.
-- **Compensated, not inherited:** when the agent's CLI cannot do a step that Claude may do (network
-  access, a command its sandbox blocks), the agent reports a requirement and Claude does the step and
+- **Stated and labelled.** The Environment section tells the agent which limits come from its own CLI,
+  and says that they are not rules of the user.
+- **Compensated, not inherited.** When the agent's CLI cannot do a step that Claude may do (network
+  access, a command its sandbox blocks), the agent reports a requirement. Claude does the step and
   returns the result.
-- **Not removed by lowering safety:** `--dangerously-skip-permissions` stays refused (D17), because
+- **Not removed by lowering safety.** `--dangerously-skip-permissions` stays refused (D17), because
   Claude also keeps its own permission checks.
 
-## 3. Review of existing restrictions against the test (§1.1)
+## 3. Review of earlier restrictions against the test (§1.1)
 
-| Item | What it restricts | Test | Outcome |
-|---|---|---|---|
-| Charter v3 "Reserved for Claude" listed CI and all shared tooling configuration | The project's CI pipelines | Fails: CI is a project deliverable | Charter v4 limits the reservation to the environment's infrastructure and names project deliverables as open |
-| Adapter detection flagged `.github/` and every change to `pyproject.toml`, `package.json`, `setup.py`, `setup.cfg` (exit 10) | Ordinary project work reported as a governance finding | Fails for deliverables | `.github/` no longer flagged; manifests give a warning to check dependency sections, never a limitation; reserved changes are reported by category |
-| Charter v3 described Claude as the reviewer of the agent's work and gave the agent no role | Technical standing | Fails §1.3 | Charter v4: roles per brief; Claude's duties are organisational; disagreements settled on evidence |
-| Charter v3 did not mention project instruction files | Agent misses instructions Claude follows | Gap in §1.1 | The Environment section lists them; the charter says to follow them |
-| Charter v3 rule "do not upload project data to other external services" | Broader than the user's rule, which concerns research data | Fails (a) | Charter v4 uses the user's wording |
-| Charter v3 stated agy's turn-ending refusal | A provider fact in an agent-neutral document | Misplaced | Moved to the agy driver's notes, labelled as a CLI limit |
-| agy note "do not try to bypass the sandbox" | Circumvention | Passes (a), but phrased as agent-specific | Now a common rule in the charter |
-| `develop` profile `--mode auto --sandbox` | No network, Git writes, profile reads or `py` launcher in the terminal | Passes (c) | Kept; limits labelled and compensated |
-| `read-only` profile | No changes in that run | Passes (a): chosen per task | Kept |
-| Flag allow-list; `--dangerously-skip-permissions` refused | Bypassing the provider's safety layer | Passes (a) | Kept |
-| Charter prepended to every brief | — | Vehicle for the common rules; Claude receives CLAUDE.md | Kept |
-| Required reply sections | Reporting duty | Passes (a): Claude must report changes, reasons and unresolved issues (CLAUDE.md) | Kept; deliberately deferred actions now go under Requirements |
-| Processes the agent started end with its run | Long-lived processes | Passes (a): the run is the agent's session; Claude Code's background processes also end with its session | Kept. A process that must outlive the run is started by Claude on request |
-| Timeouts | Run length | Passes (a): resource control; Claude's commands are time-limited too | Kept |
-| `continue` keeps the parent run's access level | A conversation cannot move from `read-only` to `develop` | Not a permission limit (a new run can use `develop`), but it costs context | Candidate change; needs one live check that agy honours a new `--mode` on resume |
-| Recommended optional deny rules (Phase 2 report §10: Git and package commands; credential and research-data folders) | — | Git and package rules duplicate what the sandbox blocks; the user chose instruction-based governance first | Withdrawn as recommendations; remain available (D38) |
-| Original skill design: "Lead and supervise" (Neon plans read-only, edits only a separate folder, nothing reaches the files without Claude's review); Consult always read-only; Claude decides disagreements | Neon's role and standing | Fails §1.1 and §1.3; already partly superseded by the shared workspace (D06) | Revised in [architecture.md](architecture.md) §11 |
+The Phase 2 governance review (charter v3 to v4) removed or relabelled these restrictions:
+
+- the CI reservation;
+- manifest findings;
+- the charter's description of Claude as reviewer;
+- the broad "project data" rule;
+- the provider facts in the charter;
+- the "Lead and supervise" design.
+
+It kept those that pass:
+
+- the sandboxed `develop` profile;
+- the `read-only` profile;
+- the flag allow-list;
+- the timeouts;
+- process cleanup;
+- the required reply sections.
+
+The full table is in the governance commit (`72507f2`) and in [architecture.md](architecture.md) §11.
+
+The Phase 3 consistency review (§7.3) checked charter v5 against the same test. Every rule in the
+charter's "Common rules" maps to the global CLAUDE.md or to an organisational decision of the user, and
+it gives the agent no restriction that Claude does not have.
 
 ## 4. Enforcement and its limits
 
-- **Instruction:** the charter for external agents; the delegation skill for Claude (Phase 3).
-- **Detection:** Git snapshots before and after each run; changes to reserved infrastructure are
-  attributed and reported (architecture.md §5).
+- **Instruction:** the charter for external agents, and the delegation skill for Claude.
+- **Detection:** Git snapshots before and after each run. Changes to reserved infrastructure are
+  attributed with their evidence (tool call, self-report, or unattributed) and reported
+  (architecture.md §5).
 - **Provider sandbox:** blocks Git writes and network access from agy's terminal. This backs up the
   allocation but is not relied on.
+- **Consistency check:** a run or continuation is refused while the policy has changed since the last
+  review (§7).
 
 Known limits:
 
-1. The charter's common rules summarise the global CLAUDE.md, which the agent does not see. When the
-   global CLAUDE.md changes, Claude updates the charter (agent configuration is Claude's duty).
-2. Neon's file tools can read any file the user can read (D40). Rules about credentials and research
-   data therefore rest on instruction.
-3. If an agent's subagents keep separate transcripts, their changes are attributed only through the
-   agent's own report (the charter requires it to list them). Not yet observed with agy.
-4. A dependency added in a project manifest is reported only as a warning.
-5. The orchestration system's own source code, as developed in Agent-Lab, is not recognised as
-   reserved by file name; the skill handles that by instruction.
+1. Neon's file tools can read any file the user can read (D40). The rules about credentials and
+   research data therefore rest on instruction.
+2. If an agent's subagents keep separate transcripts, their changes are attributed only through the
+   agent's own report, which the charter requires to list them.
+3. A dependency added in a project manifest is reported only as a warning.
+4. The orchestration system's source code in Agent-Lab (`src/external-agents/`, `tools/`) is not
+   recognised as reserved by file name; the charter and the skill reserve it by instruction. A
+   project-level installation lies under `.claude/`, which is recognised. The user-level copy under
+   `~/.claude/skills/` is outside every workspace, where agy refuses overwrites (a provider limit,
+   observed in P2).
+5. The consistency check notices changes to the files it watches (the global CLAUDE.md and its
+   imports, and the charter). It cannot notice a change in the user's intentions that is not written
+   down, or project instruction files. Project instruction files reach the agent directly, as
+   files to read.
 
-## 5. Open questions for the user
+## 5. Data governance: provider-neutral
 
-1. **Research data and the agent's provider.** Reading a file sends its contents to the agent's
-   provider (Google, for Neon). The global CLAUDE.md requires the user's approval before research data
-   goes to an additional external service. Either Claude asks once per task before involving Neon in
-   work that would expose research data (the current rule applied as written), or the user designates
-   Neon's provider as approved for projects in which the user involves Neon.
-2. **Confirm the interpretation in §1.3** of "final integration and validation".
+**Principle.** Anthropic, Google, OpenAI and other authorised cloud AI providers are subject to the
+same data access principles. Whether an agent may process a piece of data depends on three things:
+
+- the nature of the data;
+- the user's authorisation;
+- the applicable data management rules.
+
+It does not depend on which provider's agent does the processing. This is a common internal rule. It
+does not assume that the providers' privacy policies or contracts are the same. Provider account
+privacy settings are not changed.
+
+**Claude is not exempt.** Whatever needs the user's approval before an external agent processes it
+also needs it before Claude does.
+
+| Data | Rule (every agent, every provider) |
+|---|---|
+| Ordinary software development material, authorised project files, synthetic test data | No further approval |
+| Research data, confidential material, personal information | Only within the user's authorisation: an explicit instruction for the task that covers the agent and the use, or a standing authorisation (below). Raw data stays read-only. Nothing goes to other services, remote repositories or third-party APIs without approval |
+| Credentials and other secrets | Contents only with the user's explicit approval |
+| Protected environments | As in §2.1 |
+
+**No extra approval for delegation.** Delegating an authorised task to another authorised provider
+needs no extra approval when the existing authorisation covers that provider and use. If the user says
+"analyse the survey data with Neon", the instruction itself covers Google for that analysis.
+
+**When approval is needed.** If an authorisation covers only some agents, uses or data, Claude asks
+before another agent or use is added. Claude asks once, for that specific operation, and states what
+data would be exposed to which provider.
+
+**Standing authorisations.** The user may grant standing authorisations for specified projects,
+directories, datasets or categories of data. Claude records them with
+`xagent data-auth grant`, using the user's own words and the scope, providers, purpose and expiry the
+user stated. They are stored in `<records>/policy/data-authorisations.json`.
+
+- Each grant applies only within its stated scope. It is never read as blanket approval for related or
+  unrelated material.
+- `xagent data-auth check --path <p> --agent neon` shows whether a path is covered for the agent's
+  provider.
+- A category grant is listed for Claude to judge, because whether data falls into a category is a
+  judgement, not a path match.
+- Revocation is recorded the same way (`revoke`). Expired and revoked grants no longer count.
+
+## 6. Delivery accountability and explainability
+
+Technical leadership, implementation, peer review and validation may be done by any suitable agent.
+Claude keeps final delivery accountability, because it maintains alignment with the user and
+coordinates the work. Claude makes sure that:
+
+- the user's original objectives and requirements are addressed;
+- delegated tasks have been adequately completed;
+- appropriate verification has been performed, by whichever agent;
+- deliverables are integrated (through Git, which is Claude's);
+- material assumptions and limitations are disclosed;
+- outstanding issues are identified;
+- the outcome is communicated clearly.
+
+Claude need not repeat every review or validation another agent performed. Claude must understand the
+delivered work well enough to explain and account for it:
+
+- what was implemented, and how it works;
+- why the technical decisions were made, and the alternatives and trade-offs;
+- how the components relate;
+- what was tested and verified, and by whom;
+- the remaining limitations and uncertainties;
+- how the changes affect the user's environment;
+- what decisions or actions need the user.
+
+Explanations use accessible language without losing technical accuracy, because the user wants to
+build their own understanding of software engineering. The charter asks every agent for the material:
+its Summary covers what, how, why, alternatives, trade-offs and verification.
+
+Accountability gives Claude no unconditional right to override another agent's technical conclusions.
+Claude disputes them with evidence. When a disagreement stays unresolved, Claude reports both positions.
+
+## 7. Governance consistency check
+
+### 7.1 Mechanism
+
+Before every `run`, `continue` and `retry` (unless it is a dry run), the adapter:
+
+1. reads the policy sources listed in `config/policy.json`. By default these are the global CLAUDE.md
+   (in `CLAUDE_CONFIG_DIR`, else `~/.claude`) and every file it imports with Claude Code's `@path`
+   syntax, to depth 5, outside code blocks;
+2. computes their SHA-256 digests, and the charter's;
+3. compares the digests with the baseline Claude recorded after its last review
+   (`<records>/policy/baseline.json`).
+
+| State | What happens |
+|---|---|
+| Unchanged | The invocation proceeds. No model call; the policy file is not sent to the agent |
+| Changed | Refused with exit 12, `policy_review_required`, listing what changed. `xagent policy status` shows unified diffs against the reviewed copies |
+| No baseline yet | Refused with exit 12, `policy_review_required`: an initial review is needed |
+| A required file missing or unreadable, or the baseline unreadable | Refused with exit 12, `policy_unavailable`. Claude reports it to the user; nothing is accepted or recreated automatically |
+
+The check is local, deterministic and standard-library only: no file watcher, no network, no model
+call. In the pilot its records are in `Agent-Lab/.runtime/policy/`:
+
+- `baseline.json`;
+- `reviews.jsonl`, one line per review;
+- `reviewed/<sha256>.txt`, the content-addressed copies of reviewed files, used for diffs.
+
+All of these are excluded from Git. The machine notes are deliberately not a policy source: they are a
+record of the machine, not rules.
+
+### 7.2 Review procedure (Claude)
+
+When an invocation is refused with `policy_review_required`:
+
+1. Run `xagent policy status` and read the diffs.
+2. Decide, rule by rule, whether the charter, the skill or the integration instructions must change.
+   The test of §1.1 applies, and changes that are reserved or that need the user's approval follow the
+   usual rules.
+3. Make the changes within Claude's authority. If the charter changes, that changes its digest too,
+   which is part of the same review.
+4. Record the review with `xagent policy accept --review-note "<what was checked and changed>"`. The
+   note is required. A change is never accepted only because it was detected.
+5. Rerun the refused invocation automatically, because the task is still authorised. Tell the user in
+   the final report that a review took place and what it changed.
+
+The adapter never modifies CLAUDE.md. Claude does not either, as part of this mechanism.
+
+### 7.3 Initial consistency review: charter v5 against the global CLAUDE.md
+
+Reviewed 2026-12-16. The global CLAUDE.md was 9,078 bytes, 145 lines, SHA-256 `f62e75e35edb8d6f…`,
+with no imports.
+
+| CLAUDE.md section | Rule | Charter v5 | Finding |
+|---|---|---|---|
+| Python environments | Standalone Python 3.13; not the WindowsApps alias | Interpreters named in the Environment section; never the WindowsApps alias | Added the alias rule (was implicit) |
+| | Project `.venv`; verify before installing; `python -m pip`; global environment off-limits | Prefer the project's environment; never install into a global environment; installing packages is reserved for Claude | Consistent. Installation procedure is Claude's (reserved), so not repeated |
+| ArcGIS Pro (protected) | Scope: installation, `arcgispro-py3`, clones, conda tooling | Named, with clones and tooling | v4 omitted clones and tooling: added |
+| | Read-only inspection permitted | Permitted | **v4 said "do not touch", stricter than CLAUDE.md: corrected** |
+| | Execution (even read-only conda) and modification need approval | Report a requirement | Consistent |
+| System-level changes | Approval for system software, environment variables, system settings, registry, user-level configuration files | Same list, "need the user's approval: report a requirement" | v4 said "do not change" and omitted the registry and examples: aligned |
+| | Read the machine notes before maintenance; record changes there | Not in the charter | System maintenance is reserved for Claude or needs approval, so it never falls to the agent |
+| Credentials | Names and locations visible; contents need approval | Same | v4 said "do not touch": aligned |
+| Research data | Raw data immutable; outputs separate | Same | Consistent |
+| | No research data leaves the machine without approval | Data access by nature and authorisation, equal for every provider; nothing to other services, remote repositories or third-party APIs | Consistent with the user's provider-neutral principle (§5); see the remaining inconsistency in §8 |
+| Analytical integrity | Correctness and transparency; no silent changes; explain decisions; ask rather than guess; no fabrication or suppression; validate | Same, including "ask instead of guessing" and validation examples | "Ask instead of guessing" was missing: added |
+| Exception handling | Report, continue unaffected work, quantify, do not auto-resolve, pause, anomaly log | Same, including the anomaly log | Anomaly log was missing: added |
+| Code quality | Modular, documented; document dependencies and environment | Same; dependency declarations are handed over | Conflict with the reservation of dependency declarations resolved by handover |
+| Communication and workflow | Plan before substantial changes in complex tasks | Propose a plan and pause unless the brief says it is agreed | Was missing: added |
+| | Report what changed, why, unresolved issues | Reply sections (Summary, Files changed, Requirements, Limitations) | Consistent |
+| | Explain concepts clearly | Summary must let Claude explain the work | Consistent; explanation to the user is Claude's (§6) |
+
+Organisational rules in the charter that do not come from CLAUDE.md come from the user's governance
+instructions of 2026-12-16 (§1–§6):
+
+- roles;
+- the reservation, with reassignment only by the user;
+- requirements and handovers;
+- the reply format;
+- the circumvention rule.
+
+## 8. Remaining inconsistencies and open questions
+
+1. **"Additional external services" in the global CLAUDE.md.** The rule "Do not transmit research data
+   to additional external services" presupposes a baseline service (Claude's own provider) that is not
+   "additional". This conflicts with the provider-neutral principle (§5), under which Claude is not
+   exempt. The integration applies the provider-neutral reading. The user may want to reword CLAUDE.md,
+   for example: "Do not transmit research data to any external service, including AI providers, without
+   my explicit approval or a standing authorisation". Claude does not change CLAUDE.md. A change would
+   trigger a consistency review automatically.
+2. The charter names the ArcGIS installation path relative to the user profile. A deployment for
+   another user, or a moved installation, would need the charter updated. The consistency check would
+   catch that only if CLAUDE.md changes with it.
