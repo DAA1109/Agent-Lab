@@ -126,7 +126,7 @@ _STATUS_RES = [  # order matters: "not completed" and "partially completed" befo
 ]
 _MARKUP_RE = re.compile(r"[*_`]+")
 _ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$")
-_SEVERITY_RE = re.compile(r"^(?:\*\*|__)?[\[(]?[ \t]*(blocking|quality(?:[- ]impacting)?|optional)[ \t]*[\])]?"
+_SEVERITY_RE = re.compile(r"^(?:\*\*|__)?[\[(]?[ \t]*(blocking|quality(?:[- ]impacting)?|optional|handover)[ \t]*[\])]?"
                           r"(?:\*\*|__)?[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$", re.I | re.S)
 MAX_REQUIREMENTS = 20
 
@@ -151,7 +151,9 @@ def parse_status(body: str | None) -> tuple[str | None, str | None]:
 def parse_requirements(body: str | None, section: str) -> list[dict]:
     """Return the requirements listed in a reply section, one per list item.
 
-    Severity is blocking, quality, optional, or "unspecified" if the item has no tag.
+    Severity is blocking, quality, optional, handover (an ordinary administrative handover to
+    Claude, such as reviewing and committing finished work), or "unspecified" if the item has
+    no tag.
     """
     if meaningful(body) is None:
         return []
@@ -286,9 +288,43 @@ def _decode_arg(value: Any) -> Any:
     return value
 
 
+# Commands that only read. A command counts as read-only only if every part of it (split at
+# ; && || |) starts with one of these and nothing is redirected with ">"; anything else, a
+# script or an unknown program included, may write and stays evidence.
+READ_ONLY_COMMANDS = {
+    "get-content", "gc", "cat", "type", "more", "head", "tail", "select-string", "sls", "findstr",
+    "grep", "rg", "ls", "dir", "gci", "get-childitem", "test-path", "get-item", "gi", "resolve-path",
+    "where", "where.exe", "which", "pwd", "get-location", "echo", "write-output", "select-object",
+    "measure-object", "sort-object", "where-object", "format-list", "format-table", "out-string", "wc",
+}
+GIT_READ_ONLY = {"status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "describe",
+                 "shortlog", "grep", "cat-file", "ls-tree"}
+_COMMAND_PART_RE = re.compile(r"\s*(?:;|&&|\|\||\|)\s*")
+_COMMAND_ARG_RE = re.compile(r"^(?:commandline|command|cmd)$", re.I)
+
+
+def is_read_only_command(command: str) -> bool:
+    command = command.strip().strip("`")
+    if not command or ">" in command:
+        return False
+    for part in _COMMAND_PART_RE.split(command):
+        words = part.split()
+        if not words:
+            continue
+        first = words[0].strip("&'\"").replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if first in ("git", "git.exe"):
+            sub = next((w for w in words[1:] if not w.startswith("-")), "").lower()
+            if sub not in GIT_READ_ONLY:
+                return False
+        elif first not in READ_ONLY_COMMANDS:
+            return False
+    return True
+
+
 def tool_call_evidence(item: dict) -> list[str]:
     """One line per state-changing tool call of a transcript step: the tool name and its
-    path and command arguments, with file text and read-only tools left out."""
+    path and command arguments, with file text, read-only tools and read-only commands
+    left out."""
     lines = []
     for call in item.get("tool_calls") or []:
         if not isinstance(call, dict):
@@ -298,6 +334,9 @@ def tool_call_evidence(item: dict) -> list[str]:
             continue
         args = call.get("args")
         args = args if isinstance(args, dict) else {"args": args}
+        command = next((_decode_arg(v) for k, v in args.items() if _COMMAND_ARG_RE.match(str(k))), None)
+        if isinstance(command, str) and is_read_only_command(command):
+            continue
         parts = []
         for key, value in args.items():
             if CONTENT_ARG_RE.search(str(key)):

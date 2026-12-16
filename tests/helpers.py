@@ -1,9 +1,10 @@
 """Shared helpers for the offline xagent tests.
 
 Each test gets a Sandbox: a temporary folder holding the run records (XAGENT_HOME),
-a test registry whose "neon" agent is the fake agy, and a workspace that is a
-fresh Git repository. Nothing outside the temporary folder is touched, and no
-real agent CLI is started.
+a test registry whose "neon" agent is the fake agy, a workspace that is a fresh Git
+repository, and a synthetic Claude configuration folder (CLAUDE_CONFIG_DIR) with its
+own CLAUDE.md and a reviewed policy baseline. Nothing outside the temporary folder is
+touched, the user's real CLAUDE.md is never read, and no real agent CLI is started.
 """
 
 from __future__ import annotations
@@ -17,14 +18,17 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "src" / "external-agents" / "scripts"
 XAGENT = SCRIPTS / "xagent.py"
 FAKE_AGY = ROOT / "tests" / "fakes" / "fake_agy.py"
 CHARTER = ROOT / "src" / "external-agents" / "config" / "charter.md"
+SYNTHETIC_POLICY = "# Synthetic global instructions\n\n- Rule one: test rule.\n"
 GIT_ID = ["-c", "user.name=xagent-test", "-c", "user.email=xagent-test@example.invalid"]
 
 
@@ -75,11 +79,15 @@ class Result:
 
 
 class Sandbox:
-    def __init__(self, testcase, *, git: bool = True, agent_overrides: dict | None = None) -> None:
+    def __init__(self, testcase, *, git: bool = True, agent_overrides: dict | None = None,
+                 policy: bool = True) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="xagent-test-"))
         testcase.addCleanup(remove_tree, self.dir)
         self.home = self.dir / "home"
         self.claude_dir = self.dir / "claude-config"
+        self.claude_dir.mkdir()
+        self.policy_file = self.claude_dir / "CLAUDE.md"
+        self.policy_file.write_text(SYNTHETIC_POLICY, encoding="utf-8", newline="\n")
         self.ws = self.dir / "workspace"
         self.ws.mkdir()
         self.argv_out = self.dir / "fake_argv.json"
@@ -104,6 +112,20 @@ class Sandbox:
             (self.ws / "README.md").write_text("test workspace\n", encoding="utf-8")
             run_git(self.ws, "add", "README.md")
             run_git(self.ws, "commit", "-q", "-m", "initial")
+        if policy:
+            self.accept_policy()
+
+    @contextmanager
+    def policy_env(self):
+        """The sandbox's environment for in-process calls of the policy module."""
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude_dir)}):
+            os.environ.pop("XAGENT_POLICY_CONFIG", None)
+            yield import_lib("policy")
+
+    def accept_policy(self, note: str = "synthetic baseline for the offline tests") -> dict:
+        """Record the sandbox's current policy state as reviewed (in-process, no subprocess)."""
+        with self.policy_env() as policy:
+            return policy.accept(self.home, note)
 
     def write_registry(self, data: dict) -> None:
         self.registry.write_text(json.dumps(data), encoding="utf-8")

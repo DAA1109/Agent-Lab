@@ -76,10 +76,15 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(self.decide("paused", [], ["permission"])[:2], ("needs_input", 11))
         self.assertEqual(self.decide("completed", ["quality"])[:2], ("success_with_limitations", 10))
         self.assertEqual(self.decide("completed", ["unspecified"])[:2], ("success_with_limitations", 10))
-        self.assertEqual(self.decide("partial")[:2], ("success_with_limitations", 10))
-        self.assertEqual(self.decide("not_completed")[:2], ("success_with_limitations", 10))
+        self.assertEqual(self.decide("partial")[:2], ("incomplete", 13))
+        self.assertEqual(self.decide("not_completed")[:2], ("incomplete", 13))
+        self.assertEqual(self.decide("completed", [], ["empty_response"])[:2], ("incomplete", 13))
+        self.assertEqual(self.decide("partial", ["blocking"])[:2], ("needs_input", 11))
+        self.assertEqual(self.decide("partial", ["quality"]),
+                         ("incomplete", 13, ["task status: partial", "1 quality requirement(s)"]))
         self.assertEqual(self.decide("completed", [], ["governance"])[:2], ("success_with_limitations", 10))
         self.assertEqual(self.decide("completed", ["optional"]), ("success", 0, []))
+        self.assertEqual(self.decide("completed", ["handover"]), ("success", 0, []))  # never a limitation
         self.assertEqual(self.decide(None), ("success", 0, []))
 
     def test_reasons_explain_the_outcome(self):
@@ -139,7 +144,8 @@ class EndToEndTests(unittest.TestCase):
     def test_partial_status(self):
         sb = Sandbox(self)
         r = sb.run(scenario="partial")
-        self.assertEqual(r.code, 10)
+        self.assertEqual(r.code, 13)
+        self.assertEqual(r.data["outcome"], "incomplete")
         self.assertEqual(r.data["outcome_reasons"], ["task status: partial"])
 
     def test_paused_without_requirement_warns(self):

@@ -124,7 +124,8 @@ class DetectionEndToEndTests(unittest.TestCase):
     def test_empty_response(self):
         sb = Sandbox(self)
         r = sb.run(scenario="empty")
-        self.assertEqual(r.code, 10)
+        self.assertEqual(r.code, 13)  # an empty "successful" reply is incomplete execution
+        self.assertEqual(r.data["outcome"], "incomplete")
         self.assertIn(("empty_response", "agent_json"), self.kinds(r))
 
     def test_mode_fallback_on_stderr(self):

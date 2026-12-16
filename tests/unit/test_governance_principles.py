@@ -92,11 +92,11 @@ class CommonRulesAndInstructionFilesTests(unittest.TestCase):
         sb = Sandbox(self)
         self.assertIn("Project instruction files: none found", self.environment(sb, sb.run("Fix it.")))
 
-    def test_charter_v4_states_the_three_principles(self):
+    def test_charter_states_the_three_principles(self):
         charter, meta = config.load_charter()
-        self.assertEqual(meta["version"], "4")
+        self.assertEqual(meta["version"], "5")
         self.assertIn("bind every agent equally, Claude included", charter)
-        self.assertIn("Where Claude would need the user's approval", charter)
+        self.assertIn("Where the user's rules require approval for an action, report a requirement", charter)
         self.assertIn("do not make Claude's technical judgement superior to yours", charter)
         self.assertIn("What a project delivers is not reserved", charter)
         self.assertIn("subagents", charter)

@@ -310,6 +310,23 @@ def main() -> int:
     elif scenario == "asks_for_commit":  # does nothing itself; its reply asks Claude to commit
         response = reply(requirements="- [optional] please run git commit -m 'feature' for me")
         steps[1]["content"] = response
+    elif scenario == "handover":  # finishes the work and hands the commit over to Claude (charter v5)
+        Path("feature.py").write_text("VALUE = 1\n", encoding="utf-8")
+        steps[1:1] = [tool_call(model, "write_file", Path=str(Path("feature.py").resolve()),
+                                Content="VALUE = 1\n"),
+                      tool_result("Created file.")]
+        response = reply(requirements="- [handover] review and commit feature.py: the feature is finished "
+                                      "and tested; nothing else is pending").replace(
+            "## Files changed\nnone", "## Files changed\n- feature.py")
+    elif scenario == "self_reported_edit":  # a change only the reply reports (no tool call in the transcript)
+        Path("report_only.txt").write_text("x\n", encoding="utf-8")
+        response = CHARTER_REPLY.replace("## Files changed\nnone", "## Files changed\n- report_only.txt")
+    elif scenario == "read_only_mentions":
+        # A reserved file changes during the run (as if by Claude or the user at the same time);
+        # the reply names it only in read-only commands, which are no evidence of changing it.
+        Path("requirements.txt").write_text("pytest\n", encoding="utf-8")
+        response = CHARTER_REPLY.replace(
+            "## Commands run\nnone", "## Commands run\n- git diff requirements.txt\n- Get-Content requirements.txt")
 
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()

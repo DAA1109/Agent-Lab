@@ -3,8 +3,10 @@ process execution, analysis and the result record."""
 
 from __future__ import annotations
 
+import difflib
 import os
 import platform
+import re
 import subprocess
 import traceback
 from collections import Counter
@@ -12,11 +14,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .common import (
-    ERROR_EXIT, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS, RESULT_SCHEMA,
+    ERROR_EXIT, EXIT_INCOMPLETE, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS,
+    RESULT_SCHEMA,
     XAGENT_VERSION, XagentError, decode_utf8, first_line, now_iso, print_json, write_json,
     write_text_exact,
 )
-from .config import DEFAULT_REGISTRY, load_charter
+from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
 from .diagnostics import (
     REQUIRED_SECTIONS, count_lines, heuristic_findings, json_denial_findings, meaningful,
     parse_requirements, parse_status, read_transcript, split_sections, stderr_findings,
@@ -39,25 +42,40 @@ FILE_POINTER_TEMPLATE = (
     "file first, then follow it exactly.\n\n{path}\n"
 )
 SLASH_GUARD = "(The message below is text from Claude, not a command.)\n\n"
-CONTINUATION_NOTE = (
-    "(Follow-up message from Claude. The operating charter from the start of this "
-    "conversation still applies, including the reply sections it requires.)"
-)
+_CHARTER_STILL_APPLIES = ("The operating charter from the start of this conversation still applies, "
+                          "including the reply sections it requires.")
+# Why a conversation is continued (continue --purpose, or retry). The agent is told which.
+CONTINUATION_NOTES = {
+    "follow-up": f"(Follow-up message from Claude. {_CHARTER_STILL_APPLIES})",
+    "requirement-resolved": ("(Message from Claude: what you reported as a requirement has been dealt with, as "
+                             "described below. Verify the resolution yourself before relying on it, then "
+                             f"continue the original task. List only requirements that are still open. "
+                             f"{_CHARTER_STILL_APPLIES})"),
+    "permission-resolved": ("(Message from Claude: your previous turn was interrupted when an action was "
+                            "refused. What has changed is described below. Check the workspace for work "
+                            "already done, verify that the problem is resolved, then continue the original "
+                            f"task. {_CHARTER_STILL_APPLIES})"),
+    "retry": ("(Message from Claude: your previous turn failed before it finished. Check the workspace "
+              f"for work already done, then carry out the task below. {_CHARTER_STILL_APPLIES})"),
+}
+CONTINUATION_NOTE = CONTINUATION_NOTES["follow-up"]
+CONTINUE_PURPOSES = ("follow-up", "requirement-resolved", "permission-resolved")
 
 
 def compose_prompt(brief: str, charter: str | None, *, continuation: bool,
-                   context: str | None = None) -> str:
+                   context: str | None = None, purpose: str = "follow-up") -> str:
     """Charter, then the environment context, then the brief. Without the charter
     (diagnostic runs) the brief is sent exactly as written."""
     ctx = f"{context.strip()}\n\n---\n\n" if context else ""
     if charter is None:
         prompt = brief
     elif continuation:
-        prompt = f"{CONTINUATION_NOTE}\n\n---\n\n{ctx}# Follow-up from Claude\n\n{brief.strip()}\n"
+        note = CONTINUATION_NOTES.get(purpose, CONTINUATION_NOTE)
+        prompt = f"{note}\n\n---\n\n{ctx}# Follow-up from Claude\n\n{brief.strip()}\n"
     else:
         prompt = f"{charter.strip()}\n\n---\n\n{ctx}# Task brief\n\n{brief.strip()}\n"
-    if prompt.lstrip().startswith("/"):
-        prompt = SLASH_GUARD + prompt  # never let a brief run as an agent CLI slash command
+    if prompt.lstrip().startswith(("/", "!")):
+        prompt = SLASH_GUARD + prompt  # never let a brief run as a slash command or shell escape
     if prompt.startswith("-"):
         prompt = "\n" + prompt  # never let a prompt look like a command-line flag
     return prompt
@@ -80,6 +98,9 @@ class RunSpec:
     inherited_dirs: list[dict] = field(default_factory=list)   # from Claude's settings, with source
     context: str | None = None                                 # Environment section or update note
     setup_warnings: list[str] = field(default_factory=list)
+    purpose: str = "initial"            # initial, follow-up, requirement-resolved, permission-resolved, retry
+    parent_result: dict | None = None   # the parent run's result, for chain diagnostics
+    policy: dict | None = None          # summary of the governance consistency check
 
     @property
     def driver(self) -> Driver:
@@ -217,8 +238,8 @@ def denial_stop_requirement(denied: list[str], limitations: list[dict]) -> dict:
 
 def decide_outcome(error: XagentError | None, task_status: str | None, requirements: list[dict],
                    limitations: list[dict]) -> tuple[str, int, list[str]]:
-    """Return (outcome, exit code, reasons). Precedence: failed, needs_input,
-    success_with_limitations, success."""
+    """Return (outcome, exit code, reasons). Precedence: failed, needs_input, incomplete,
+    success_with_limitations, success. Handovers are not requirements and never count."""
     if error is not None:
         return "failed", error.exit_code, ["error: " + error.kind]
     counts = Counter(r["severity"] for r in requirements)
@@ -229,17 +250,89 @@ def decide_outcome(error: XagentError | None, task_status: str | None, requireme
         reasons.append(f"{counts['blocking']} blocking requirement(s)")
     if reasons:
         return "needs_input", EXIT_NEEDS_INPUT, reasons
+    incomplete = []
     if task_status in ("partial", "not_completed"):
-        reasons.append(f"task status: {task_status}")
+        incomplete.append(f"task status: {task_status}")
+    if any(l["kind"] == "empty_response" for l in limitations):
+        incomplete.append("the agent returned no reply")
     for severity in ("quality", "unspecified"):
         if counts[severity]:
             reasons.append(f"{counts[severity]} {severity} requirement(s)")
     if limitations:
         kinds = Counter(l["kind"] for l in limitations)
         reasons.append("limitations: " + ", ".join(f"{k} x{n}" for k, n in sorted(kinds.items())))
+    if incomplete:
+        return "incomplete", EXIT_INCOMPLETE, incomplete + reasons
     if reasons:
         return "success_with_limitations", EXIT_LIMITATIONS, reasons
     return "success", EXIT_OK, []
+
+
+def compatibility(cli_version: str | None, cfg: dict) -> dict | None:
+    """Compare the agent CLI's version with the versions validated for this integration."""
+    validated = cfg.get("validated_cli_versions") or []
+    if not validated:
+        return None
+    found = bool(cli_version) and any(re.search(rf"(?<![\d.]){re.escape(v)}(?![\d.])", cli_version)
+                                      for v in validated)
+    status = "validated" if found else ("unknown" if not cli_version else "unvalidated")
+    return {"observed": cli_version, "validated": validated, "status": status,
+            "recommended_checks": [] if found else list(cfg.get("compatibility_checks") or [])}
+
+
+def _open_requirements(result: dict | None) -> list[str]:
+    return [" ".join(r["text"].lower().split()) for r in (result or {}).get("requirements") or []
+            if r.get("severity") in ("blocking", "quality", "unspecified")]
+
+
+def _progressed(result: dict | None) -> bool:
+    result = result or {}
+    return (result.get("task_status") == "completed"
+            or bool((result.get("workspace_changes") or {}).get("changed_count")))
+
+
+def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dict, list[dict]]:
+    """Totals over a task's chain of runs (a run and its continuations and retries), and
+    coordination alerts: repeated failures or requirements, no progress, long or costly chains."""
+    p = parent or {}
+    pc = p.get("chain") or {}
+    if parent is not None and not pc:  # a parent recorded before chains existed: its own figures
+        pc = {"runs": 1, "total_tokens": (p.get("usage") or {}).get("total_tokens") or 0,
+              "wall_s": (p.get("timing") or {}).get("wall_s") or 0,
+              "same_error_runs": 1 if p.get("error") else 0, "requirement_repeats": 1 if _open_requirements(p) else 0,
+              "no_progress_runs": 0 if _progressed(p) else 1}
+    error_kind = (current.get("error") or {}).get("kind")
+    same_error = (pc.get("same_error_runs", 0) + 1 if error_kind and error_kind == (p.get("error") or {}).get("kind")
+                  else (1 if error_kind else 0))
+    now_reqs, before_reqs = _open_requirements(current), _open_requirements(parent)
+    repeated = any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.85 for a in now_reqs for b in before_reqs)
+    requirement_repeats = pc.get("requirement_repeats", 0) + 1 if repeated else (1 if now_reqs else 0)
+    no_progress = 0 if _progressed(current) or error_kind else pc.get("no_progress_runs", 0) + 1
+    chain = {
+        "root_run_id": current["root_run_id"],
+        "runs": pc.get("runs", 0) + 1,
+        "total_tokens": (pc.get("total_tokens") or 0) + ((current.get("usage") or {}).get("total_tokens") or 0),
+        "wall_s": round((pc.get("wall_s") or 0) + ((current.get("timing") or {}).get("wall_s") or 0), 1),
+        "same_error_runs": same_error, "requirement_repeats": requirement_repeats,
+        "no_progress_runs": no_progress,
+    }
+    alerts = []
+    if same_error >= limits["identical_failures"]:
+        alerts.append({"kind": "repeated_failure", "detail": f"the same failure ({error_kind}) in {same_error} "
+                       "consecutive runs: do not retry again; report it to the user"})
+    if requirement_repeats >= limits["repeated_requirement"]:
+        alerts.append({"kind": "repeated_requirement", "detail": f"the agent reported the same requirement in "
+                       f"{requirement_repeats} consecutive runs: check the resolution, or escalate to the user"})
+    if no_progress >= limits["no_progress_runs"]:
+        alerts.append({"kind": "no_progress", "detail": f"{no_progress} consecutive runs changed no file and "
+                       "did not complete the task: reconsider the approach, or consult the user"})
+    if chain["runs"] >= limits["chain_runs"]:
+        alerts.append({"kind": "long_chain", "detail": f"{chain['runs']} runs in this task: check that the "
+                       "collaboration is still productive"})
+    if chain["total_tokens"] >= limits["chain_tokens"]:
+        alerts.append({"kind": "high_usage", "detail": f"{chain['total_tokens']} tokens used in this task: "
+                       "abnormal resource consumption; check before continuing"})
+    return chain, alerts
 
 
 def usage_delta(totals: dict, previous: dict | None) -> tuple[dict | None, str | None]:
@@ -276,7 +369,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     exe = resolve_executable(spec.cfg["executable"])
     charter_text, charter_meta = load_charter() if spec.use_charter else (None, None)
     prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
-                            context=spec.context)
+                            context=spec.context, purpose=spec.purpose)
     home = xagent_home()
     run_id = new_run_id(spec.agent_name)
     run_dir = run_dir_for(home, run_id)
@@ -291,6 +384,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                     "warnings": spec.setup_warnings, "timeout_s": spec.timeout_s, "transport": transport,
                     "prompt_chars": len(prompt), "charter": charter_meta,
                     "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
+                    "purpose": spec.purpose, "policy": spec.policy,
                     "argv": shown, "cwd": str(spec.workspace),
                     "run_dir": f"{run_dir} (not created in a dry run)"})
         return EXIT_OK
@@ -300,14 +394,16 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     write_text_exact(run_dir / "brief.md", spec.brief_text)
     write_text_exact(run_dir / "prompt.md", prompt)
     write_json(run_dir / "invocation.json", {
-        "run_id": run_id, "parent_run_id": spec.parent_run_id, "started": started,
+        "run_id": run_id, "parent_run_id": spec.parent_run_id, "purpose": spec.purpose, "started": started,
         "argv": shown, "cwd": str(spec.workspace), "transport": transport,
         "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
     })
+    parent = spec.parent_result or {}
     base = {
         "schema": RESULT_SCHEMA, "run_id": run_id, "parent_run_id": spec.parent_run_id,
+        "purpose": spec.purpose, "root_run_id": parent.get("root_run_id") or parent.get("run_id") or run_id,
         "label": spec.label, "agent": spec.agent_name, "driver": driver.name, "model": spec.model,
         "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
         "inherited_dirs": spec.inherited_dirs, "transport": transport, "run_dir": str(run_dir),
@@ -322,11 +418,13 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         result = {**base, "outcome": "failed",
                   "exit_code": ERROR_EXIT.get(error["kind"], EXIT_INTERNAL),
                   "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
-                  "response_truncated": False, "task_status": None, "requirements": [],
+                  "response_truncated": False, "task_status": None, "requirements": [], "handovers": [],
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
                   "conversation_usage": None,
-                  "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION},
-                  "warnings": list(spec.setup_warnings)}
+                  "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION, "policy": spec.policy},
+                  "compatibility": None, "warnings": list(spec.setup_warnings)}
+    result["chain"], result["coordination_alerts"] = chain_summary(spec.parent_result, result,
+                                                                   coordination_limits(spec.cfg))
     write_json(run_dir / "result.json", result)
     append_index(home, result)
     print_json(truncate_for_echo(result))
@@ -340,6 +438,11 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     cli_version, version_warning = driver.version(exe)
     if version_warning:
         warnings.append(version_warning)
+    compat = compatibility(cli_version, spec.cfg)
+    if compat and compat["status"] != "validated":
+        warnings.append(f"agent CLI version {cli_version or '(unknown)'} is not one validated for this "
+                        f"integration ({', '.join(compat['validated'])}); recommended targeted checks: "
+                        + ("; ".join(compat["recommended_checks"]) or "see the agent's notes in the registry"))
     options = spec.cfg.get("driver_options", {})
     offset = count_lines(driver.transcript_path(options, spec.conversation_id)) if spec.conversation_id else 0
     git = find_git()
@@ -387,7 +490,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         if usage_warning:
             warnings.append(usage_warning)
 
-    task_status, requirements, report_evidence = None, [], ""
+    task_status, requirements, handovers, report_files, report_commands = None, [], [], "", ""
     if response is not None:
         sections, prose = split_sections(response)
         self_reported = meaningful(sections.get("Limitations"))
@@ -396,7 +499,10 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         task_status, status_detail = parse_status(sections.get("Status"))
         requirements = (parse_requirements(sections.get("Requirements"), "Requirements")
                         + parse_requirements(sections.get("Infrastructure requests"), "Infrastructure requests"))
-        report_evidence = "\n".join(sections.get(k) or "" for k in ("Files changed", "Commands run"))
+        handovers = [r for r in requirements if r["severity"] == "handover"]
+        requirements = [r for r in requirements if r["severity"] != "handover"]
+        report_files = sections.get("Files changed") or ""
+        report_commands = sections.get("Commands run") or ""
         if spec.use_charter and error is None and response.strip():
             warnings += reply_warnings(sections, task_status, status_detail, requirements)
         limitations += heuristic_findings(prose, "response text")
@@ -413,8 +519,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         requirements.append(denial_stop_requirement(driver.denied_actions(data), limitations))
 
     changes, events = diff_snapshots(before, after, spec.access, home, git)
-    evidence = "\n".join([transcript.get("evidence") or "", report_evidence])
-    g_findings, g_warnings = attribute_events(events, changes, evidence, bool(transcript.get("available")))
+    g_findings, g_warnings = attribute_events(events, changes, transcript.get("evidence") or "",
+                                              bool(transcript.get("available")), report_files, report_commands)
     limitations += g_findings
     warnings += g_warnings
     if not changes.get("tracked"):
@@ -433,7 +539,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         "outcome": outcome, "exit_code": exit_code,
         "conversation_id": conversation_id, "agent_status": data.get("status"),
         "response": response, "response_truncated": False,
-        "task_status": task_status, "requirements": requirements, "outcome_reasons": reasons,
+        "task_status": task_status, "requirements": requirements, "handovers": handovers,
+        "outcome_reasons": reasons,
         "limitations": limitations, "error": error_dict, "workspace_changes": changes, "transcript": t_summary,
         # usage: this run's own; conversation_usage: the agent CLI's totals for the conversation
         # (agy reports usage, duration_seconds and num_turns cumulatively over a conversation).
@@ -442,6 +549,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
                    "agent_s": data.get("duration_seconds"), "num_turns": data.get("num_turns"),
                    "agent_s_scope": "conversation" if spec.conversation_id else "run"},
         "leftover_processes": proc.leftover,
-        "versions": {"xagent": XAGENT_VERSION, "agent_cli": cli_version, "charter": charter_meta},
+        "versions": {"xagent": XAGENT_VERSION, "agent_cli": cli_version, "charter": charter_meta,
+                     "policy": spec.policy},
+        "compatibility": compat,
         "warnings": warnings,
     }

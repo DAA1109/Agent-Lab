@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import shutil
 import unittest
 from pathlib import Path
 
-from tests.helpers import Sandbox
+from tests.helpers import ROOT, Sandbox
 
 
 def same_path(a, b) -> bool:
@@ -162,11 +163,19 @@ class DryRunTests(unittest.TestCase):
         self.assertTrue(same_path(r.data["workspace"], sb.ws))
 
     def test_default_home_is_localappdata(self):
+        """Without XAGENT_HOME and without a pilot marker (a deployed copy), records go to
+        %LOCALAPPDATA%\\xagent. The source tree has a marker, so a copy is used here."""
         sb = Sandbox(self, git=False)
+        copy = sb.dir / "deployed" / "external-agents"
+        shutil.copytree(ROOT / "src" / "external-agents", copy, ignore=shutil.ignore_patterns("__pycache__"))
         lad = sb.dir / "LocalAppData"
-        r = sb.run("x", "--dry-run", env_extra={"XAGENT_HOME": "", "LOCALAPPDATA": str(lad)})
+        r = sb.xagent("run", "neon", "--brief-file", str(sb.brief("x")), "--dry-run",
+                      script=copy / "scripts" / "xagent.py",
+                      env_extra={"XAGENT_HOME": "", "LOCALAPPDATA": str(lad)})
+        self.assertEqual(r.code, 0, r.stdout + r.stderr)
         if os.name == "nt":
             self.assertTrue(r.data["run_dir"].startswith(str(lad / "xagent" / "runs")), r.data["run_dir"])
+        self.assertFalse(lad.exists(), "a dry run created the records folder")
 
 
 if __name__ == "__main__":

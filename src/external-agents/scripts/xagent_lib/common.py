@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.4.0"
-RESULT_SCHEMA = "xagent.result/3"
+XAGENT_VERSION = "0.5.0"
+RESULT_SCHEMA = "xagent.result/4"
 
 IS_WINDOWS = os.name == "nt"
 
@@ -21,6 +21,7 @@ MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 4 * 3600
 EXIT_OK, EXIT_INTERNAL, EXIT_USAGE, EXIT_POLICY = 0, 1, 2, 3
 EXIT_NOT_FOUND, EXIT_TIMEOUT, EXIT_CLI_ERROR, EXIT_BAD_OUTPUT = 4, 5, 6, 7
 EXIT_AGENT_FAILED, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT = 8, 10, 11
+EXIT_POLICY_REVIEW, EXIT_INCOMPLETE = 12, 13
 
 ERROR_EXIT = {
     "internal_error": EXIT_INTERNAL,
@@ -32,6 +33,8 @@ ERROR_EXIT = {
     "agent_cli_error": EXIT_CLI_ERROR,
     "invalid_output": EXIT_BAD_OUTPUT,
     "agent_failed": EXIT_AGENT_FAILED,
+    "policy_review_required": EXIT_POLICY_REVIEW,
+    "policy_unavailable": EXIT_POLICY_REVIEW,
 }
 
 
