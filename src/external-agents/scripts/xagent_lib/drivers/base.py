@@ -48,6 +48,17 @@ class Driver:
         raise NotImplementedError
 
     @staticmethod
+    def environment_notes(profile_args: list[str]) -> list[str]:
+        """Facts about the agent's own restrictions under an access profile, for the Environment
+        section of the first prompt, so the agent can ask before an action that would be refused."""
+        return []
+
+    @staticmethod
+    def denied_actions(data: dict | None) -> list[str]:
+        """Return the tool actions the CLI reports it denied during the turn (none by default)."""
+        return []
+
+    @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:
         """Return where the CLI keeps the conversation transcript, if known."""
         raise NotImplementedError

@@ -22,7 +22,7 @@ from .process import resolve_executable
 from .runner import RunSpec, execute, read_brief, resolve_dirs, resolve_workspace
 from .storage import load_result, run_dir_for, xagent_home
 from .workspace import (
-    added_dirs_note, claude_additional_dirs, environment_context, git_context,
+    added_dirs_note, base_python, claude_additional_dirs, environment_context, git_context,
     project_environments,
 )
 from .drivers import DRIVERS
@@ -52,7 +52,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     explicit_keys = {os.path.normcase(d) for d in explicit_dirs}
     inherited = [d for d in inherited if os.path.normcase(d["path"]) not in explicit_keys]
     context = environment_context(workspace, add_dirs, git_top, branch,
-                                  project_environments(workspace, git_top))
+                                  project_environments(workspace, git_top), base=base_python(),
+                                  agent_notes=DRIVERS[cfg["driver"]].environment_notes(
+                                      cfg["access_profiles"][access]))
     spec = RunSpec(agent_name=args.agent, cfg=cfg, model=model, access=access, timeout_s=timeout_s,
                    workspace=workspace, add_dirs=add_dirs, label=args.label,
                    use_charter=not args.no_charter, brief_text=read_brief(Path(args.brief_file)),

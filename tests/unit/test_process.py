@@ -24,11 +24,35 @@ class WindowsProcessTests(unittest.TestCase):
         child_pid = int(sb.pid_file.read_text(encoding="utf-8").split()[1])
         self.addCleanup(force_kill, child_pid)
         leftover = r.data["leftover_processes"]
-        self.assertEqual([p["pid"] for p in leftover], [child_pid])
+        self.assertEqual([(p["pid"], p["action"]) for p in leftover], [(child_pid, "ended")])
         self.assertTrue(leftover[0]["image"].lower().endswith("python.exe"), leftover)
+        self.assertIn("time.sleep(60)", leftover[0]["command_line"])
         self.assertTrue(any("still running after it finished" in w for w in r.data["warnings"]))
         self.assertTrue(wait_until(lambda: not pid_alive(child_pid), timeout=10), "leftover not ended")
         self.assertTrue(pid_alive(unrelated.pid), "an unrelated process was ended")
+
+    def test_marked_background_process_of_the_cli_is_left_running(self):
+        """agy's self-updater must not be cut off: a marked process of the CLI's own executable survives."""
+        sb = Sandbox(self, agent_overrides={"spare_background_processes": ["--bg-updater"]})
+        r = sb.run(scenario="leave_updater")
+        self.assertEqual(r.code, 0, r.stdout)
+        child_pid = int(sb.pid_file.read_text(encoding="utf-8").split()[1])
+        self.addCleanup(force_kill, child_pid)
+        leftover = r.data["leftover_processes"]
+        self.assertEqual([(p["pid"], p["action"]) for p in leftover], [(child_pid, "left running")])
+        self.assertIn("--bg-updater", leftover[0]["command_line"])
+        self.assertTrue(any("left running" in w for w in r.data["warnings"]))
+        time.sleep(1)
+        self.assertTrue(pid_alive(child_pid), "the spared process was ended")
+
+    def test_unmarked_leftover_is_ended_even_when_sparing_is_configured(self):
+        sb = Sandbox(self, agent_overrides={"spare_background_processes": ["--bg-updater"]})
+        r = sb.run(scenario="leave_child")
+        self.assertEqual(r.code, 0, r.stdout)
+        child_pid = int(sb.pid_file.read_text(encoding="utf-8").split()[1])
+        self.addCleanup(force_kill, child_pid)
+        self.assertEqual([p["action"] for p in r.data["leftover_processes"]], ["ended"])
+        self.assertTrue(wait_until(lambda: not pid_alive(child_pid), timeout=10), "leftover not ended")
 
     def test_normal_run_has_no_leftover_processes(self):
         sb = Sandbox(self)

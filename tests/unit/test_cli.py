@@ -102,6 +102,11 @@ class RegistryPolicyTests(unittest.TestCase):
         sb = Sandbox(self, git=False, agent_overrides={"default_model": "other"})
         self.assertEqual(sb.run("x").code, 3)
 
+    def test_spare_markers_must_be_specific(self):
+        for bad in (["x"], "--bg-updater", [""], [3]):
+            sb = Sandbox(self, git=False, agent_overrides={"spare_background_processes": bad})
+            self.assertEqual(sb.run("x").code, 3, bad)
+
 
 class DryRunTests(unittest.TestCase):
     def test_default_command(self):
@@ -110,7 +115,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(r.code, 0, r.stdout)
         argv = r.data["argv"]
         for token in ("-p", "--model", "gemini-4-neon-high", "--output-format", "json",
-                      "--disable-slash-commands", "--print-timeout", "60s", "--mode", "auto", "--sandbox"):
+                      "--print-timeout", "60s", "--mode", "auto", "--sandbox"):
             self.assertIn(token, argv)
         self.assertTrue(argv[argv.index("-p") + 1].startswith("<prompt:"))
         self.assertEqual((r.data["transport"], r.data["access"]), ("argv", "develop"))

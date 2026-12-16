@@ -1,4 +1,4 @@
-"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30."""
+"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ HEALTH_TIMEOUT_S = 60
 
 
 class AgyDriver(Driver):
-    """Driver for the Antigravity CLI (agy), verified against agy 1.5.30."""
+    """Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
 
     name = "agy"
     VALUE_FLAGS: dict[str, set[str] | None] = {
@@ -65,7 +65,10 @@ class AgyDriver(Driver):
                       profile_args: list[str], add_dirs: list[str],
                       conversation_id: str | None, timeout_s: int) -> list[str]:
         argv = [*exe, "-p", prompt_arg, "--model", model, "--output-format", "json",
-                "--disable-slash-commands", "--print-timeout", f"{int(timeout_s)}s", *profile_args]
+                "--print-timeout", f"{int(timeout_s)}s", *profile_args]
+        # No --disable-slash-commands: agy 1.5.32 applies "--mode plan" through slash-command
+        # expansion and ignores it when expansion is disabled (observed 2026-12-16). The runner
+        # keeps briefs from starting with "/" instead (SLASH_GUARD).
         for directory in add_dirs:
             argv += ["--add-dir", directory]
         if conversation_id:
@@ -136,6 +139,39 @@ class AgyDriver(Driver):
         if not err:
             return None
         return err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
+
+    @staticmethod
+    def environment_notes(profile_args: list[str]) -> list[str]:
+        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9)."""
+        notes = ["Your file tools can change files only in the workspace and the additional directories. "
+                 "An action that needs approval is refused in this non-interactive session, and a refusal "
+                 "ends your turn before you can reply, so your report of the work is lost. Before any "
+                 "action outside these directories, stop and report a requirement instead."]
+        if "--sandbox" in profile_args:
+            notes.append("Your terminal commands run in a sandbox: they can write only in the workspace, the "
+                         "additional directories and the temporary-files folder; they cannot read other "
+                         "files in the user profile; they have no network access; Git commands that write to "
+                         "the repository (git add, for one) fail there; and the Windows `py` launcher finds "
+                         "no Python there, so call interpreters by the paths in this section. If the task "
+                         "needs network access or other files, report a requirement; do not try to bypass "
+                         "the sandbox.")
+        return notes
+
+    @staticmethod
+    def denied_actions(data: dict | None) -> list[str]:
+        """agy 1.5.32 lists soft-denied tool actions as
+        "denied_actions": [{"action": "write_file", "display_name": "Edit"}] (observed 2026-12-16)."""
+        items = (data or {}).get("denied_actions")
+        if not isinstance(items, list):
+            return []
+        out = []
+        for item in items:
+            if isinstance(item, dict):
+                action, label = item.get("action"), item.get("display_name")
+                out.append(f"{action} ({label})" if label and label != action else str(action))
+            else:
+                out.append(str(item))
+        return out
 
     @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:

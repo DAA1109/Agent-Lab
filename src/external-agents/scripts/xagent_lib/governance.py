@@ -232,10 +232,11 @@ ENV_WRITE_RE = re.compile(
     r"(?:install|add|remove|uninstall|update|upgrade|sync|ci|create)\b|-m\s+(?:pip|venv|virtualenv)\b|"
     r"\bvirtualenv\b", re.I)
 ATTRIBUTION_METHOD = (
-    "a change counts as the agent's if its transcript steps or its own 'Files changed' / 'Commands run' "
-    "report mention the file, a Git command that changes repository state, or a package-management "
-    "command; changes without such evidence are listed as unattributed (probably made at the same time "
-    "by Claude or the user)")
+    "a change counts as the agent's if the paths and commands of its state-changing tool calls (not "
+    "file text, tool output or read-only tools) or its own 'Files changed' / 'Commands run' report "
+    "mention the file, a Git command that changes repository state, or a package-management command; "
+    "changes without such evidence are listed as unattributed (probably made at the same time by "
+    "Claude or the user)")
 
 
 def _mentions(evidence: str, rel: str) -> bool:
