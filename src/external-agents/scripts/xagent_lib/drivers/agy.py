@@ -65,7 +65,10 @@ class AgyDriver(Driver):
                       profile_args: list[str], add_dirs: list[str],
                       conversation_id: str | None, timeout_s: int) -> list[str]:
         argv = [*exe, "-p", prompt_arg, "--model", model, "--output-format", "json",
-                "--disable-slash-commands", "--print-timeout", f"{int(timeout_s)}s", *profile_args]
+                "--print-timeout", f"{int(timeout_s)}s", *profile_args]
+        # No --disable-slash-commands: agy 1.5.32 applies "--mode plan" through slash-command
+        # expansion and ignores it when expansion is disabled (observed 2026-12-16). The runner
+        # keeps briefs from starting with "/" instead (SLASH_GUARD).
         for directory in add_dirs:
             argv += ["--add-dir", directory]
         if conversation_id:

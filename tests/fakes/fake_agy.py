@@ -160,6 +160,8 @@ def main() -> int:
     elif scenario == "mode_fallback":  # ASSUMED wording; agy documents a "fallback warning"
         sys.stderr.write("Warning: auto mode is unavailable because the terminal sandbox is not "
                          "available; falling back to default mode\n")
+    elif scenario == "plan_ignored":  # observed from agy 1.5.32 with --disable-slash-commands
+        sys.stderr.write("warning: --mode plan has no effect while slash command expansion is disabled.\n")
     elif scenario == "hang":
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(120)"])
         Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")

@@ -115,7 +115,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(r.code, 0, r.stdout)
         argv = r.data["argv"]
         for token in ("-p", "--model", "gemini-4-neon-high", "--output-format", "json",
-                      "--disable-slash-commands", "--print-timeout", "60s", "--mode", "auto", "--sandbox"):
+                      "--print-timeout", "60s", "--mode", "auto", "--sandbox"):
             self.assertIn(token, argv)
         self.assertTrue(argv[argv.index("-p") + 1].startswith("<prompt:"))
         self.assertEqual((r.data["transport"], r.data["access"]), ("argv", "develop"))

@@ -38,6 +38,7 @@ FILE_POINTER_TEMPLATE = (
     "Your complete instructions for this task are in the file below. Read the entire "
     "file first, then follow it exactly.\n\n{path}\n"
 )
+SLASH_GUARD = "(The message below is text from Claude, not a command.)\n\n"
 CONTINUATION_NOTE = (
     "(Follow-up message from Claude. The operating charter from the start of this "
     "conversation still applies, including the reply sections it requires.)"
@@ -55,6 +56,8 @@ def compose_prompt(brief: str, charter: str | None, *, continuation: bool,
         prompt = f"{CONTINUATION_NOTE}\n\n---\n\n{ctx}# Follow-up from Claude\n\n{brief.strip()}\n"
     else:
         prompt = f"{charter.strip()}\n\n---\n\n{ctx}# Task brief\n\n{brief.strip()}\n"
+    if prompt.lstrip().startswith("/"):
+        prompt = SLASH_GUARD + prompt  # never let a brief run as an agent CLI slash command
     if prompt.startswith("-"):
         prompt = "\n" + prompt  # never let a prompt look like a command-line flag
     return prompt

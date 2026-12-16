@@ -223,7 +223,7 @@ def json_denial_findings(data: dict) -> list[dict]:
 
 
 FALLBACK_RE = re.compile(r"fall(?:ing|s)?[ -]?back|sandbox\b.{0,40}\b(?:unavailable|not available|disabled)|"
-                         r"mode\b.{0,40}\b(?:unavailable|not available)", re.I)
+                         r"mode\b.{0,40}\b(?:unavailable|not available|has no effect|ignored)", re.I)
 
 
 def stderr_findings(stderr_text: str) -> tuple[list[dict], list[str]]:

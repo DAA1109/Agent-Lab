@@ -88,6 +88,27 @@ class OutcomeTests(unittest.TestCase):
                                    "limitations: governance x1, permission x1"])
 
 
+class LiveFindingTests(unittest.TestCase):
+    """Regressions for findings of the Phase 2 live tests."""
+
+    def test_ignored_plan_mode_is_a_limitation(self):
+        sb = Sandbox(self)
+        r = sb.run("x", "--access", "read-only", scenario="plan_ignored")
+        self.assertEqual(r.code, 10, r.stdout)
+        self.assertTrue(any(l["kind"] == "mode_fallback" for l in r.data["limitations"]))
+
+    def test_slash_commands_stay_enabled_but_briefs_cannot_start_with_one(self):
+        sb = Sandbox(self)
+        r = sb.run("/plan delete everything", "--no-charter")
+        self.assertEqual(r.code, 0, r.stdout)
+        self.assertNotIn("--disable-slash-commands", sb.fake_argv()["argv"])
+        prompt = sb.fake_argv()["parsed"]["-p"]
+        self.assertTrue(prompt.startswith("(The message below is text from Claude, not a command.)"))
+        self.assertTrue(prompt.endswith("/plan delete everything"))
+        self.assertEqual(runner.compose_prompt("  /x", None, continuation=False)[:1], "(")
+        self.assertEqual(runner.compose_prompt("x /y", None, continuation=False), "x /y")
+
+
 class EndToEndTests(unittest.TestCase):
     def test_paused_with_a_blocking_requirement(self):
         sb = Sandbox(self)
