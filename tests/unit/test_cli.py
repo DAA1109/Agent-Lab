@@ -102,6 +102,11 @@ class RegistryPolicyTests(unittest.TestCase):
         sb = Sandbox(self, git=False, agent_overrides={"default_model": "other"})
         self.assertEqual(sb.run("x").code, 3)
 
+    def test_spare_markers_must_be_specific(self):
+        for bad in (["x"], "--bg-updater", [""], [3]):
+            sb = Sandbox(self, git=False, agent_overrides={"spare_background_processes": bad})
+            self.assertEqual(sb.run("x").code, 3, bad)
+
 
 class DryRunTests(unittest.TestCase):
     def test_default_command(self):

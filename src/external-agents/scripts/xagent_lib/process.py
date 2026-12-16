@@ -112,12 +112,20 @@ class _WinJob:
         k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                                    ctypes.POINTER(wintypes.DWORD)]
         k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateProcess.restype = wintypes.BOOL
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                    wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+        ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+        self._ntdll = ntdll
         self._wintypes = wintypes
         self._ctypes = ctypes
         self._k32 = k32
         self._handle = k32.CreateJobObjectW(None, None)
         if not self._handle:
             raise ctypes.WinError(ctypes.get_last_error())
+        self._extended_limits = EXTENDED_LIMITS
         info = EXTENDED_LIMITS()
         info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not k32.SetInformationJobObject(self._handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
@@ -161,26 +169,71 @@ class _WinJob:
             problem = f"{info.NumberOfAssignedProcesses} processes remained; only 256 are listed"
         out = []
         for pid in info.ProcessIdList[:info.NumberOfProcessIdsInList]:
-            out.append({"pid": int(pid), "image": self._image(int(pid))})
+            image, command_line = self._describe(int(pid))
+            out.append({"pid": int(pid), "image": image, "command_line": command_line})
         return out, problem
 
-    def _image(self, pid: int) -> str | None:
+    def _describe(self, pid: int) -> tuple[str | None, str | None]:
+        """Image path and command line of a process (None where Windows does not tell)."""
+        ctypes, wintypes = self._ctypes, self._wintypes
         hproc = self._k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not hproc:
-            return None
+            return None, None
         try:
-            size = self._wintypes.DWORD(1024)
-            buf = self._ctypes.create_unicode_buffer(size.value)
-            if self._k32.QueryFullProcessImageNameW(hproc, 0, buf, self._ctypes.byref(size)):
-                return buf.value
-            return None
+            return self._image_of(hproc), self._command_line_of(hproc)
         finally:
             self._k32.CloseHandle(hproc)
+
+    def _command_line_of(self, hproc: int) -> str | None:
+        ctypes, wintypes = self._ctypes, self._wintypes
+        size = wintypes.ULONG(0)
+        self._ntdll.NtQueryInformationProcess(hproc, 60, None, 0, ctypes.byref(size))  # ProcessCommandLineInformation
+        if not size.value:
+            return None
+        buf = ctypes.create_string_buffer(size.value)
+        if self._ntdll.NtQueryInformationProcess(hproc, 60, buf, size, ctypes.byref(size)) != 0:
+            return None
+
+        class UNICODE_STRING(ctypes.Structure):
+            _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT),
+                        ("Buffer", ctypes.c_void_p)]
+
+        us = UNICODE_STRING.from_buffer(buf)
+        return ctypes.wstring_at(us.Buffer, us.Length // 2) if us.Buffer else None
+
+    def release(self) -> None:
+        """Stop ending the job's processes when the job is closed."""
+        info = self._extended_limits()  # all limit flags cleared
+        if not self._k32.SetInformationJobObject(self._handle, 9, self._ctypes.byref(info),
+                                                 self._ctypes.sizeof(info)):
+            raise self._ctypes.WinError(self._ctypes.get_last_error())
+
+    def end_process(self, pid: int) -> None:
+        hproc = self._k32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
+        if not hproc:
+            raise self._ctypes.WinError(self._ctypes.get_last_error())
+        try:
+            if not self._k32.TerminateProcess(hproc, 1):
+                raise self._ctypes.WinError(self._ctypes.get_last_error())
+        finally:
+            self._k32.CloseHandle(hproc)
+
+    def _image_of(self, hproc: int) -> str | None:
+        size = self._wintypes.DWORD(1024)
+        buf = self._ctypes.create_unicode_buffer(size.value)
+        if self._k32.QueryFullProcessImageNameW(hproc, 0, buf, self._ctypes.byref(size)):
+            return buf.value
+        return None
 
     def close(self) -> None:
         if self._handle:
             self._k32.CloseHandle(self._handle)
             self._handle = None
+
+
+def _names(processes: list[dict]) -> str:
+    return ", ".join(sorted({Path(p["image"]).name if p.get("image") else f"pid {p['pid']}"
+                             for p in processes}))
 
 
 @dataclass
@@ -228,8 +281,28 @@ def _kill_tree(proc: subprocess.Popen, job: _WinJob | None) -> list[str]:
     return problems
 
 
-def run_process(argv: list[str], cwd: Path, hard_timeout_s: float) -> ProcResult:
-    """Start the agent CLI directly (no shell) and wait, with a hard time limit."""
+def is_spared(process: dict, spare: tuple[str, list[str]] | None, main_pid: int) -> bool:
+    """Whether a leftover process is one of the agent CLI's own background processes to keep.
+
+    spare is (agent CLI executable, command-line markers from the registry). Both the
+    image and a marker must match; the agent CLI's main process is never spared.
+    """
+    if not spare or not spare[1] or process["pid"] == main_pid:
+        return False
+    image, command_line = process.get("image"), process.get("command_line") or ""
+    if not image or os.path.normcase(os.path.abspath(image)) != os.path.normcase(os.path.abspath(spare[0])):
+        return False
+    return any(marker in command_line for marker in spare[1])
+
+
+def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
+                spare: tuple[str, list[str]] | None = None) -> ProcResult:
+    """Start the agent CLI directly (no shell) and wait, with a hard time limit.
+
+    When the agent CLI ends normally, processes it left running are ended, except
+    its own background processes named in the registry (spare), for example agy's
+    self-updater. After a timeout or an interruption everything is ended.
+    """
     warnings: list[str] = []
     job: _WinJob | None = None
     if IS_WINDOWS:
@@ -282,11 +355,30 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float) -> ProcResult
             leftover, problem = job.processes()
             if problem:
                 warnings.append(problem)
-            job.close()  # ends every process still in the job
-    if leftover and not timed_out:
-        names = ", ".join(sorted({Path(p["image"]).name if p["image"] else f"pid {p['pid']}"
-                                  for p in leftover}))
-        warnings.append(f"{len(leftover)} process(es) started by the agent CLI were still running "
-                        f"after it finished and were ended: {names}")
+            kept = [] if timed_out else [p for p in leftover if is_spared(p, spare, proc.pid)]
+            if kept:
+                try:
+                    job.release()
+                except OSError as exc:
+                    warnings.append(f"could not keep the agent CLI's background process(es) running ({exc}); "
+                                    "they were ended with the rest")
+                    kept = []
+            for p in leftover:
+                p["action"] = "left running" if p in kept else "ended"
+                if kept and p not in kept:
+                    try:
+                        job.end_process(p["pid"])
+                    except OSError as exc:
+                        p["action"] = "could not be ended"
+                        warnings.append(f"could not end process {p['pid']} ({exc}); it may still be running")
+            job.close()  # ends every process still in the job, unless released above
+    ended = [p for p in leftover if p.get("action") == "ended"]
+    if ended and not timed_out:
+        warnings.append(f"{len(ended)} process(es) started by the agent CLI were still running after it "
+                        f"finished and were ended: {_names(ended)}")
+    kept_now = [p for p in leftover if p.get("action") == "left running"]
+    if kept_now:
+        warnings.append(f"{len(kept_now)} background process(es) of the agent CLI itself were left running "
+                        f"(registry spare_background_processes): {_names(kept_now)}")
     return ProcResult(proc.returncode, out or b"", err or b"", timed_out,
                       round(time.monotonic() - started, 3), warnings, leftover)

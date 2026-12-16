@@ -80,6 +80,9 @@ def validate_agent(name: str, cfg: Any) -> None:
         raise bad("kill_grace_s must be a number from 0 to 300")
     if not isinstance(cfg.get("driver_options", {}), dict):
         raise bad("driver_options must be an object")
+    spare = cfg.get("spare_background_processes", [])
+    if not (isinstance(spare, list) and all(isinstance(m, str) and len(m) >= 3 for m in spare)):
+        raise bad("spare_background_processes must be a list of command-line markers (3+ characters)")
 
 
 def load_charter() -> tuple[str, dict]:

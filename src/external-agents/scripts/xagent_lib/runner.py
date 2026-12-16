@@ -304,7 +304,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     git = find_git()
     before = take_snapshot(git, spec.workspace)
 
-    proc = run_process(argv, spec.workspace, spec.timeout_s + grace)
+    proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
+                       spare=(exe[0], spec.cfg.get("spare_background_processes") or []))
     warnings += proc.warnings
 
     after = take_snapshot(git, spec.workspace)

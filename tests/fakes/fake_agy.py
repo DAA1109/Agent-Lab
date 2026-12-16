@@ -165,8 +165,9 @@ def main() -> int:
         Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
         time.sleep(120)
         return 0
-    elif scenario == "leave_child":  # a background process that outlives the CLI (pipes not inherited)
-        child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"],
+    elif scenario in ("leave_child", "leave_updater"):  # outlives the CLI (pipes not inherited)
+        marker = ["--bg-updater"] if scenario == "leave_updater" else []
+        child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", *marker],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
         Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")

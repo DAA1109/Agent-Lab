@@ -19,10 +19,11 @@
       },
       "default_timeout_s": 1200,
       "kill_grace_s": 30,
+      "spare_background_processes": ["--bg-updater"],
       "driver_options": {
         "transcript_path": "~/.gemini/antigravity-cli/brain/{conversation_id}/.system_generated/logs/transcript.jsonl"
       },
-      "notes": "Verified against agy 1.5.30. read-only was tested headless on 2026-12-14. The develop profile is provisional until the live headless-permission tests."
+      "notes": "Contract verified against agy 1.5.30 (2026-12-14); agy updated itself to 1.5.32 on 2026-12-16, re-verified in Phase 2. agy's self-updater (--bg-updater) is left running at cleanup so an update is never cut off. The develop profile is provisional until the live headless-permission tests."
     }
   }
 }
