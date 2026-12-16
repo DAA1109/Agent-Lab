@@ -8,7 +8,10 @@ detecting denials afterwards:
   (permissions.additionalDirectories in Claude's user and project settings) are
   given to the agent too. The settings files are only read, never changed.
 * The prompt gets a short, factual Environment section: workspace, Git branch,
-  additional directories and the project's own Python environment.
+  additional directories, the project's own Python environment, the base
+  interpreter by path, and the driver's notes on what the agent's tools cannot do
+  under the access profile (so the agent asks before an action that would be
+  refused; with agy a refusal ends the turn).
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import sys
 from pathlib import Path
 
 from .common import IS_WINDOWS
@@ -120,8 +124,15 @@ def git_context(git: Git | None, workspace: Path) -> tuple[Path | None, str | No
     return Path(top.strip()).resolve(), branch or "(detached HEAD)"
 
 
+def base_python() -> str:
+    """The base interpreter of the Python running xagent (outside any virtual environment)."""
+    exe = getattr(sys, "_base_executable", None) or sys.executable
+    return f"{exe} (Python {platform.python_version()})"
+
+
 def environment_context(workspace: Path, add_dirs: list[str], git_top: Path | None,
-                        branch: str | None, envs: list[str]) -> str:
+                        branch: str | None, envs: list[str], base: str | None = None,
+                        agent_notes: list[str] | None = None) -> str:
     """The Environment section of the first prompt."""
     lines = ["# Environment", "",
              f"- Operating system: {platform.system()} {platform.release()} ({platform.platform()})",
@@ -140,6 +151,9 @@ def environment_context(workspace: Path, add_dirs: list[str], git_top: Path | No
         lines += [f"  - {e}" for e in envs]
     else:
         lines.append("- Project Python environment: none found in the workspace")
+    if base:
+        lines.append(f"- Base Python, outside any project environment (call it by this path): {base}")
+    lines += [f"- {note}" for note in agent_notes or []]
     lines.append("- If the task needs access, tools or packages you do not have, report a requirement "
                  "rather than working around it.")
     return "\n".join(lines)

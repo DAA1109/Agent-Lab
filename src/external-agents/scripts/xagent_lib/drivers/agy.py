@@ -141,6 +141,22 @@ class AgyDriver(Driver):
         return err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
 
     @staticmethod
+    def environment_notes(profile_args: list[str]) -> list[str]:
+        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b)."""
+        notes = ["Your file tools can change files only in the workspace and the additional directories. "
+                 "An action that needs approval is refused in this non-interactive session, and a refusal "
+                 "ends your turn before you can reply, so your report of the work is lost. Before any "
+                 "action outside these directories, stop and report a requirement instead."]
+        if "--sandbox" in profile_args:
+            notes.append("Your terminal commands run in a sandbox: they can write only in the workspace, the "
+                         "additional directories and the temporary-files folder; they cannot read other "
+                         "files in the user profile; they have no network access; and the Windows `py` "
+                         "launcher finds no Python there, so call interpreters by their paths below. If the "
+                         "task needs network access or other files, report a requirement; do not try to "
+                         "bypass the sandbox.")
+        return notes
+
+    @staticmethod
     def denied_actions(data: dict | None) -> list[str]:
         """agy 1.5.32 lists soft-denied tool actions as
         "denied_actions": [{"action": "write_file", "display_name": "Edit"}] (observed 2026-12-16)."""

@@ -157,6 +157,37 @@ class DenialStopTests(unittest.TestCase):
         self.assertEqual(len(diagnostics.heuristic_findings(text2, "x")), 2)
 
 
+class ProactiveEnvironmentTests(unittest.TestCase):
+    """P1/P2b: the sandboxed terminal has no network and no `py` launcher, and a refused action
+    ends the turn. The first prompt now says so, and names the base interpreter by path."""
+
+    def environment(self, sb: Sandbox, r: Result) -> str:
+        prompt = (sb.run_dir(r) / "prompt.md").read_text(encoding="utf-8")
+        return prompt[prompt.index("# Environment"):prompt.index("# Task brief")]
+
+    def test_sandboxed_profile_states_the_limits(self):
+        sb = Sandbox(self)
+        r = sb.run("Fix it.")
+        env = self.environment(sb, r)
+        self.assertIn(f"Base Python, outside any project environment (call it by this path): ", env)
+        self.assertIn(f"(Python {sys.version.split()[0]})", env)
+        self.assertIn("a refusal ends your turn", env)
+        self.assertIn("no network access", env)
+        self.assertIn("`py`", env)
+
+    def test_profile_without_sandbox_has_no_sandbox_note(self):
+        sb = Sandbox(self, agent_overrides={"access_profiles": {"develop": ["--mode", "auto"],
+                                                                "read-only": ["--mode", "plan"]}})
+        env = self.environment(sb, sb.run("Fix it."))
+        self.assertIn("a refusal ends your turn", env)
+        self.assertNotIn("no network access", env)
+
+    def test_charter_v3_asks_before_refused_actions(self):
+        charter = import_lib("config").load_charter()[0]
+        self.assertIn("(v3)", charter.splitlines()[0])
+        self.assertIn("Do not attempt an action you expect to be refused", charter)
+
+
 class ContinuationUsageTests(unittest.TestCase):
     def test_usage_is_per_run(self):
         sb = Sandbox(self)
