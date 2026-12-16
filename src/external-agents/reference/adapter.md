@@ -1,0 +1,135 @@
+# xagent command-line interface (version 0.5.0)
+
+Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`, from the Bash tool (Git Bash).
+Every command prints JSON on stdout in UTF-8 with `\n` line endings, except `show`, which prints the
+stored text exactly. Standard library only; Python 3.10 or later.
+
+## Commands
+
+```
+run <agent> --brief-file PATH   Start a task in a new agent conversation.
+    [--model ID]                Default from the registry; must be in its models list.
+    [--access develop|read-only]  Default from the registry (develop).
+    [--workspace DIR]           Default: Git top level of the current directory, else the current directory.
+    [--add-dir DIR]...          Extra directories the agent may use.
+    [--no-inherit-dirs]         Do not add the directories from Claude's settings
+                                (permissions.additionalDirectories); they are added by default.
+    [--timeout SECONDS]         1–14400; default from the registry (1200 for neon).
+    [--label TEXT]              Stored with the run.
+    [--no-charter]              Send the brief without the operating charter (diagnostics only).
+    [--dry-run]                 Print the planned command; start nothing, write nothing, refuse nothing.
+
+continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT] [--dry-run]
+    Follow-up in the same agent conversation. Model, access, workspace and extra directories are
+    inherited. --add-dir grants further directories from now on; the follow-up announces them.
+    --purpose tells the agent why the conversation continues:
+      follow-up             (default) a further instruction, review findings, a question
+      requirement-resolved  what it reported as a requirement was dealt with: verify, continue,
+                            list only requirements still open
+      permission-resolved   its turn ended when an action was refused; the cause was fixed:
+                            check work already done, verify, continue
+
+retry <run-id> [--timeout S] [--force] [--dry-run]
+    Run a failed invocation again with its original brief: in the same conversation if it has one
+    (purpose "retry"), else as a fresh run. Refused when the run did not fail, when the failure is
+    not marked retryable, or after a repeated_failure alert, unless --force (justify it).
+
+show <run-id> [--part result|response|brief|prompt|invocation|stdout|stderr]   (default: result)
+list [--last N]          Recent runs from runs.jsonl (default 20; 0 = all).
+agents                   The registry and whether each executable is found.
+doctor [agent]           Python, records folder (and what chose it), policy status, charter, registry,
+                         agent CLI version, compatibility and sign-in. The sign-in check runs
+                         `agy models`: a network call that uses no model tokens.
+
+policy status            The governance consistency check, with diffs of changed sources against the
+                         reviewed copies. Exit 0 if consistent, else 12.
+policy accept --review-note TEXT
+                         Record the current state as reviewed (after a consistency review). The note
+                         (20+ characters) says what was checked and changed. Refused while a source is
+                         unavailable; "already_consistent" if nothing changed.
+
+data-auth list [--all]
+data-auth grant --path P... | --category C...  --provider NAME|any ...  --purpose TEXT
+                --user-statement "the user's words" [--expires YYYY-MM-DD]
+data-auth revoke ID --user-statement "the user's words"
+data-auth check --path P... (--agent NAME | --provider NAME)
+                         Which active authorisations cover each path for the provider; category
+                         grants are listed for Claude to judge.
+```
+
+## Records folder
+
+Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a folder above the skill
+(its `home`, relative to the marker; the Agent-Lab pilot uses `.runtime`); otherwise
+`%LOCALAPPDATA%\xagent` on Windows, `$XDG_STATE_HOME/xagent` or `~/.local/state/xagent` elsewhere.
+
+```
+<records>/runs.jsonl                      one line per run (index and anomaly log)
+<records>/runs/<YYYY-MM-DD>/<run-id>/
+    brief.md  prompt.md  invocation.json  stdout.raw  stderr.txt  response.md  result.json
+<records>/policy/baseline.json            the reviewed policy state
+<records>/policy/reviews.jsonl            one line per consistency review
+<records>/policy/reviewed/<sha256>.txt    reviewed copies of policy sources and the charter (for diffs)
+<records>/policy/data-authorisations.json standing data authorisations
+```
+
+## Environment variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `XAGENT_HOME` | Records folder | see above |
+| `XAGENT_REGISTRY` | Registry file | `<skill>/config/agents.json` |
+| `XAGENT_POLICY_CONFIG` | Policy configuration | `<skill>/config/policy.json` |
+| `CLAUDE_CONFIG_DIR` | Claude's user configuration: the global CLAUDE.md (policy source) and `additionalDirectories` (read only) | `~/.claude` |
+
+## Exit codes
+
+| Code | Meaning | Code | Meaning |
+|---|---|---|---|
+| 0 | success | 4 | agent CLI not found |
+| 10 | success with limitations | 5 | timeout |
+| 11 | needs input (paused, or a blocking requirement) | 6 | agent CLI error (non-zero exit) |
+| 12 | policy review required, or a policy file unavailable | 7 | output not valid JSON |
+| 13 | incomplete (task partial or not completed, or an empty reply) | 8 | agent reported failure |
+| 1 | internal error | 2 | usage error |
+| 3 | refused by the adapter's policy, or invalid registry or configuration | | |
+
+Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
+Handovers never affect the outcome.
+
+## Result (`xagent.result/4`)
+
+`run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
+Errors found before a run starts (usage, policy, registry, consistency check) print
+`{schema, outcome: "failed", exit_code, error}` without a run record, and nothing is started.
+
+| Field | Meaning |
+|---|---|
+| `run_id`, `parent_run_id`, `root_run_id`, `purpose`, `label` | Identity. `root_run_id`: the first run of the task's chain. `purpose`: `initial`, `follow-up`, `requirement-resolved`, `permission-resolved` or `retry` |
+| `outcome`, `exit_code`, `outcome_reasons[]` | See exit codes; reasons explain any outcome other than success |
+| `agent`, `driver`, `model`, `access`, `workspace`, `add_dirs`, `inherited_dirs[]`, `transport` | What was run and how (`transport`: `argv` or `file`) |
+| `conversation_id`, `agent_status`, `response` | From the agent CLI. On stdout the response is cut at 20,000 characters (`response_truncated`); `show --part response` gives it all |
+| `task_status` | From the reply's Status section: `completed`, `paused`, `partial`, `not_completed`, `unrecognised`, or `null` |
+| `requirements[]` | `{severity, text, section}`: `blocking`, `quality`, `optional` or `unspecified`. Section `agent CLI`: added by the adapter when the CLI ended the turn without a reply after denying an action |
+| `handovers[]` | `[handover]` items: ordinary administrative steps left to Claude (for example review and commit). Not limitations |
+| `limitations[]` | `{kind, basis, detail[, evidence][, attribution]}`. Kinds: `permission`, `possibly_incomplete`, `step_incomplete`, `model_mismatch`, `mode_fallback`, `self_reported`, `empty_response`, `agent_error_field`, `governance` |
+| `error` | `null`, or `{kind, message, basis, suspected_cause, retryable, stderr_tail}` |
+| `workspace_changes` | Git snapshot comparison: `changed_paths[]`, heads and branches, and `attribution {method, transcript_checked, agent_paths[], path_basis{path: tool_call|self_report}, other_paths[], unattributed_events[]}` |
+| `transcript` | `{available, steps, by_type, by_status, models[, tool_errors]}` or `{available: false, reason}` |
+| `usage`, `conversation_usage` | This run's own tokens, and the agent CLI's totals for the conversation |
+| `timing` | `started`, `wall_s`, `agent_s`, `num_turns`, `agent_s_scope` |
+| `chain` | Totals over the task's chain: `root_run_id`, `runs`, `total_tokens`, `wall_s`, `same_error_runs`, `requirement_repeats`, `no_progress_runs` |
+| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain`, `high_usage` (thresholds in the registry's `coordination`) |
+| `compatibility` | `{observed, validated[], status: validated|unvalidated|unknown, recommended_checks[]}` against the registry's validated CLI versions |
+| `versions` | `xagent`, `agent_cli`, `charter {version, sha256}`, `policy {status, baseline_reviewed_at, sources}` |
+| `leftover_processes[]` | Processes the agent CLI left running, and what was done with them |
+| `run_dir`, `warnings[]` | Record folder; non-blocking observations |
+
+## Registry (`xagent.registry/1`)
+
+Per agent: `display_name`, `provider`, `driver`, `executable`, `default_model`, `models`,
+`default_access`, `access_profiles {develop, read-only}`, `default_timeout_s`, `kill_grace_s`,
+`spare_background_processes`, `validated_cli_versions`, `compatibility_checks`, `coordination`
+(`identical_failures`, `repeated_requirement`, `no_progress_runs`, `chain_runs`, `chain_tokens`),
+`driver_options`, `notes`. A new agent CLI needs a driver in `scripts/xagent_lib/drivers/` and an entry
+here.
