@@ -71,7 +71,10 @@ py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" <command> ...
 ```
 
 (`${CLAUDE_SKILL_DIR}` is this skill's folder. If it appears unreplaced, use the folder this SKILL.md
-was loaded from.) Write every brief with the Write tool to a file outside the project (your session
+was loaded from.) Run the command **on its own, exactly in this form**: no `cd ... &&` before it, no
+`; echo`, `||` or pipe after it. Claude Code grants a compound command only if every part is allowed,
+and the adapter's JSON already contains `exit_code`. Set the Bash tool's working directory with a
+separate `cd` call if needed, or pass `--workspace`. Write every brief with the Write tool to a file outside the project (your session
 scratchpad or the system temp folder) and pass it with `--brief-file`. Never put brief text in the
 command line.
 

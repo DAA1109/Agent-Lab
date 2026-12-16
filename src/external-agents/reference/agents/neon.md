@@ -8,9 +8,11 @@ live tests, **documented** by agy, **assumed** (not verified).
 
 - Models: `gemini-4-neon-low`, `-medium`, `-high` (default), `-xhigh`. Use `high` unless the user asks
   otherwise; `low` for quick, simple consultations.
-- `develop` (default): agy's auto mode with its terminal sandbox. File tools and terminal commands work
-  in the workspace and the `--add-dir` directories (observed).
-- `read-only`: agy's plan mode. No file changes (observed).
+- `develop` (default): agy's auto mode with its terminal sandbox and `--disable-slash-commands`. File
+  tools and terminal commands work in the workspace and the `--add-dir` directories (observed).
+- `read-only`: agy's plan mode. No file changes (observed). **Every terminal command is refused**, even a
+  read-only listing, and the refusal ends the turn (observed, P3-L2). Neon is told to use its file
+  tools; if a command really is needed, run it yourself and pass on the result.
 - Each run is one turn; conversations continue with `continue` (observed). Usage is reported for the
   whole conversation; the adapter computes each run's own share (observed).
 - Cost: every first prompt carries about 11,000 tokens of agy's own instructions, plus the charter
@@ -29,12 +31,16 @@ Neon about them.
 | The sandbox cannot read other files in the user profile; the `py` launcher finds no Python there (observed) | The Environment section names interpreters by full path; project `.venv` interpreters work |
 | File tools can read any file the user can read, without asking (observed) | Data governance rests on the charter and on what you expose: apply the data rule before delegating |
 | Overwriting a file outside the workspace and added directories is refused; creating new files elsewhere is allowed (observed) | Grant the directory if Neon should work there |
+| Slash commands written at the start of a line are expanded where expansion is on (observed: a `/plan` line mid-brief injected plan-mode instructions, P3-L1); agy's own skills are expanded too (documented in `agy --help`, not observed). `develop` turns expansion off; `read-only` cannot (plan mode needs it) | In read-only briefs, avoid lines that start with `/` (the adapter warns) |
 | `--dangerously-skip-permissions` would remove these checks | Never used (the adapter refuses it): Claude keeps its own permission checks too |
 
 ## Subagents
 
-Neon may organise its own subagents within its work; the charter asks it to report their changes as
-its own. Headless subagent behaviour: see the Phase 3 live test report (to be confirmed there).
+Neon has native subagents and uses them headless (observed, P3-L2b: tool `invoke_subagent`, type
+`research`, two run in parallel in plan mode; their results come back as system messages in its
+transcript). Tell Neon in the brief when it may organise subagents. The charter asks it to report their
+work and changes as its own. Whether subagents keep transcripts of their own that the adapter cannot
+see is not established, so attribution of a subagent's file changes may rest on Neon's report.
 
 ## Timing guidance
 
