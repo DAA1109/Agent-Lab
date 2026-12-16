@@ -1,5 +1,8 @@
 """Workspace evidence: Git snapshots before and after a run, and findings about
-infrastructure changes that are reserved for Claude."""
+changes to the development environment's infrastructure, which is reserved for
+Claude (docs/governance.md). A project's own deliverables, including its CI
+pipelines, containers, databases and infrastructure code, are ordinary work and
+are not flagged."""
 
 from __future__ import annotations
 
@@ -18,14 +21,24 @@ CHEAP_FINGERPRINT_ABOVE = 2_000  # above this many changed entries, use size+mti
 MAX_LISTED_PATHS = 200
 
 ENV_DIR_CANDIDATES = (".venv", "venv", "env", "node_modules")
-INFRA_DIRS = {".claude", ".gemini", ".agents", ".github", ".devcontainer"}
-INFRA_FILES = (
-    "requirements*.txt", "requirements*.in", "constraints*.txt", "pyproject.toml", "setup.py",
-    "setup.cfg", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock", "environment*.yml",
-    "environment*.yaml", ".python-version", ".pre-commit-config.yaml", "package.json",
-    "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".gitignore", ".gitattributes",
-    ".gitmodules", "claude.md", "agents.md", "gemini.md",
+
+# Files of the development environment's infrastructure, reserved for Claude, by category.
+RESERVED_DIRS = {
+    ".claude": "agent configuration", ".gemini": "agent configuration", ".agents": "agent configuration",
+    ".devcontainer": "development environment",
+}
+RESERVED_FILES = (
+    ("agent configuration", ("claude.md", "claude.local.md", "agents.md", "gemini.md")),
+    ("Git configuration", (".gitignore", ".gitattributes", ".gitmodules")),
+    ("dependencies", ("requirements*.txt", "requirements*.in", "constraints*.txt", "pipfile", "pipfile.lock",
+                      "poetry.lock", "uv.lock", "environment*.yml", "environment*.yaml", "package-lock.json",
+                      "pnpm-lock.yaml", "yarn.lock")),
+    ("development environment", (".python-version",)),
+    ("shared tooling", (".pre-commit-config.yaml",)),
 )
+# Project manifests are ordinary project files that can also declare dependencies. A change by
+# the agent is a warning to check the dependency sections, not a governance limitation.
+MANIFEST_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "package.json")
 
 
 def is_env_dir(path: Path) -> bool:
@@ -35,12 +48,25 @@ def is_env_dir(path: Path) -> bool:
     return path.name == "node_modules" or (path / "pyvenv.cfg").is_file() or (path / "conda-meta").is_dir()
 
 
-def is_infra_path(rel: str) -> bool:
+def reserved_category(rel: str) -> str | None:
+    """The infrastructure category of a path reserved for Claude, or None for ordinary project files."""
     parts = rel.replace("\\", "/").split("/")
-    if any(p.lower() in INFRA_DIRS for p in parts[:-1]):
-        return True
+    for part in parts[:-1]:
+        if part.lower() in RESERVED_DIRS:
+            return RESERVED_DIRS[part.lower()]
     name = parts[-1].lower()
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in INFRA_FILES)
+    for category, patterns in RESERVED_FILES:
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns):
+            return category
+    return None
+
+
+def is_infra_path(rel: str) -> bool:
+    return reserved_category(rel) is not None
+
+
+def is_manifest_path(rel: str) -> bool:
+    return rel.replace("\\", "/").rsplit("/", 1)[-1].lower() in MANIFEST_FILES
 
 
 class Git:
@@ -164,8 +190,9 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
     """Compare two snapshots. Returns (workspace changes, change events).
 
     Events are the changes that matter for governance: Git administration,
-    environment changes, infrastructure files, and any change in a read-only
-    run. attribute_events decides which of them are reported as limitations.
+    environment changes, reserved infrastructure files (by category), project
+    manifests, and any change in a read-only run. attribute_events decides which
+    of them are reported as limitations.
     """
     if before is None or after is None:
         return ({"tracked": False,
@@ -206,9 +233,16 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
     for d in sorted(set(before["env"]) | set(after["env"])):
         if before["env"].get(d) != after["env"].get(d):
             event("environment", f"environment directory {d}/ changed (possible package installation)", [d])
-    infra = [p for p in changed if is_infra_path(p)]
-    if infra:
-        event("files", "infrastructure files changed", infra)
+    reserved: dict[str, list[str]] = {}
+    for p in changed:
+        category = reserved_category(p)
+        if category:
+            reserved.setdefault(category, []).append(p)
+    for category, category_paths in reserved.items():
+        event("files", f"reserved infrastructure files changed ({category})", category_paths)
+    manifests = [p for p in changed if is_manifest_path(p)]
+    if manifests:
+        event("manifest", "project manifests changed", manifests)
     if access == "read-only" and changed:
         event("files", "files changed during a read-only run", changed)
     changes = {
@@ -256,6 +290,7 @@ def attribute_events(events: list[dict], changes: dict, evidence: str,
     """
     limitations: list[dict] = []
     unattributed: list[str] = []
+    manifest_notes: list[str] = []
     fallback = "unattributed" if transcript_available else "unknown"
 
     def report(attribution: str, detail: str) -> None:
@@ -266,6 +301,9 @@ def attribute_events(events: list[dict], changes: dict, evidence: str,
                                 "attribution": attribution, "detail": detail})
 
     for ev in events:
+        if ev["kind"] == "manifest":  # ordinary project files: never a limitation
+            manifest_notes += [p for p in ev["paths"] if _mentions(evidence, p)]
+            continue
         if ev["kind"] == "files":
             agent = [p for p in ev["paths"] if _mentions(evidence, p)]
             rest = [p for p in ev["paths"] if p not in agent]
@@ -296,4 +334,8 @@ def attribute_events(events: list[dict], changes: dict, evidence: str,
         warnings.append("changed during the run with no evidence that the agent made the change (probably "
                         "concurrent work by Claude or the user; if neither made it, treat it as the "
                         "agent's): " + "; ".join(unattributed))
+    if manifest_notes:
+        warnings.append("the agent changed project manifests, which are ordinary project files but can also "
+                        "declare dependencies (dependency management is reserved for Claude): check whether "
+                        "their dependency sections changed: " + ", ".join(manifest_notes[:10]))
     return limitations, warnings

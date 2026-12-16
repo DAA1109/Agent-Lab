@@ -142,19 +142,25 @@ class AgyDriver(Driver):
 
     @staticmethod
     def environment_notes(profile_args: list[str]) -> list[str]:
-        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9)."""
-        notes = ["Your file tools can change files only in the workspace and the additional directories. "
-                 "An action that needs approval is refused in this non-interactive session, and a refusal "
-                 "ends your turn before you can reply, so your report of the work is lost. Before any "
-                 "action outside these directories, stop and report a requirement instead."]
+        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9).
+
+        These are limits of agy (the provider), not the user's policy. agy's auto mode, the
+        only mode that runs commands headless without approval, depends on its terminal sandbox
+        (agy release notes). The rule against circumventing them is a common rule, in the charter.
+        """
+        notes = ["Limit of your CLI (Antigravity CLI), not a rule of the user: in this non-interactive "
+                 "session an action that needs approval is refused automatically, and the refusal ends "
+                 "your turn before you can reply, so your report of the work is lost. Observed for "
+                 "overwriting a file outside the workspace and the additional directories. Report a "
+                 "requirement instead of attempting such an action."]
         if "--sandbox" in profile_args:
-            notes.append("Your terminal commands run in a sandbox: they can write only in the workspace, the "
-                         "additional directories and the temporary-files folder; they cannot read other "
-                         "files in the user profile; they have no network access; Git commands that write to "
-                         "the repository (git add, for one) fail there; and the Windows `py` launcher finds "
-                         "no Python there, so call interpreters by the paths in this section. If the task "
-                         "needs network access or other files, report a requirement; do not try to bypass "
-                         "the sandbox.")
+            notes.append("Limit of your CLI, not a rule of the user: your terminal commands run in its "
+                         "sandbox. They can write only in the workspace, the additional directories and the "
+                         "temporary-files folder; they cannot read other files in the user profile; they "
+                         "have no network access; Git commands that write to the repository (git add, for "
+                         "one) fail; and the Windows `py` launcher finds no Python, so call interpreters by "
+                         "the paths in this section. If the task needs something the sandbox prevents, "
+                         "report a requirement: Claude can do that step for you.")
         return notes
 
     @staticmethod
