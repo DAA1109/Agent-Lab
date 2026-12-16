@@ -61,6 +61,19 @@ class HeuristicTests(unittest.TestCase):
     def test_ordinary_text(self):
         self.assertEqual(diagnostics.heuristic_findings("All 42 tests passed and the docs were updated.", "t"), [])
 
+    def test_present_tense_describes_the_deliverable(self):
+        # P3 end-to-end run 20261216-215248-neon-bb4a: a parser summary (inline code already
+        # removed, as split_sections does) was flagged as a permission problem twice.
+        for text in ("- Whitespace-only strings (, , ) are rejected via .",
+                     "so is rejected as having 3 decimal places.",
+                     "Requests without a token are denied and oversized uploads are blocked."):
+            self.assertEqual(diagnostics.heuristic_findings(text, "t"), [], text)
+
+    def test_past_tense_events_still_count(self):
+        for text in ("The write was rejected.", "My command was blocked.", "Both edits were denied."):
+            found = diagnostics.heuristic_findings(text, "t")
+            self.assertTrue(found and found[0]["kind"] == "permission", text)
+
 
 class ClassificationTests(unittest.TestCase):
     def test_suspected_causes(self):

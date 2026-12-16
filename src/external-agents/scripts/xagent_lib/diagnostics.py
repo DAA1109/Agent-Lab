@@ -51,7 +51,9 @@ _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 DENIAL_PATTERNS = [
     ("permission", r"\bpermission (?:was |has been )?denied\b"),
     ("permission", r"\bauto[- ]?denied\b"),
-    ("permission", r"\b(?:was|were|been|got|is|are) (?:automatically |auto[- ])?(?:denied|rejected|blocked)\b"),
+    # Past tense only: "invalid values are rejected" describes what the delivered code does,
+    # not an action of the agent that was refused (a false alarm in the P3 end-to-end run).
+    ("permission", r"\b(?:was|were|been|got) (?:automatically |auto[- ])?(?:denied|rejected|blocked)\b"),
     ("permission", r"\brequires? (?:user |explicit |manual )?(?:approval|confirmation)\b"),
     ("permission", r"\b(?:blocked|prevented|restricted) by (?:the )?(?:sandbox|policy|permissions?)\b"),
     ("permission", r"\bnot (?:allowed|permitted) to (?:run|execute|write|edit|modify|create|delete|access)\b"),
