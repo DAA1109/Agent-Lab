@@ -4,7 +4,7 @@ Status: adopted 2026-12-16 from the user's instructions and revised the same day
 applies to Claude, to Neon and to every future external agent, in every project, not only in
 Agent-Lab. It is implemented in:
 
-- operating charter v5 (`src/external-agents/config/charter.md`);
+- operating charter v6 (`src/external-agents/config/charter.md`);
 - xagent 0.5.0;
 - the `external-agents` skill (`src/external-agents/SKILL.md`).
 
@@ -382,6 +382,17 @@ instructions of 2026-12-16 (§1–§6):
 - requirements and handovers;
 - the reply format;
 - the circumvention rule.
+
+### 7.4 Review of charter v6 (2026-12-16 22:18 UTC)
+
+The first review after a detected change. Charter v6 adds one sentence to the Limitations bullet: work
+that the brief assigns to someone else is not a limitation of the agent when it leaves that work to
+them (from the P3 end-to-end run, where Neon listed "none of the fixes to Claude's module were
+applied" as a limitation although the brief gave that module to Claude). The adapter refused with
+exit 12 and showed only the charter as changed, with its diff; the global CLAUDE.md was unchanged
+(`f62e75e35edb8d6f…`). The sentence does not weaken any of the user's reporting rules: every denied,
+blocked or skipped action must still be reported. Recorded with `policy accept --review-note`;
+`reviews.jsonl` in `Agent-Lab/.runtime/policy/` now holds two reviews.
 
 ## 8. Remaining inconsistencies and open questions
 
