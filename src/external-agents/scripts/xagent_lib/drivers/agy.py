@@ -141,6 +141,22 @@ class AgyDriver(Driver):
         return err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
 
     @staticmethod
+    def denied_actions(data: dict | None) -> list[str]:
+        """agy 1.5.32 lists soft-denied tool actions as
+        "denied_actions": [{"action": "write_file", "display_name": "Edit"}] (observed 2026-12-16)."""
+        items = (data or {}).get("denied_actions")
+        if not isinstance(items, list):
+            return []
+        out = []
+        for item in items:
+            if isinstance(item, dict):
+                action, label = item.get("action"), item.get("display_name")
+                out.append(f"{action} ({label})" if label and label != action else str(action))
+            else:
+                out.append(str(item))
+        return out
+
+    @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:
         template = options.get("transcript_path")
         if not template or not conversation_id or not re.fullmatch(r"[A-Za-z0-9-]{1,100}", conversation_id):

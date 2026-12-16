@@ -184,14 +184,15 @@ def parse_requirements(body: str | None, section: str) -> list[dict]:
 
 
 def heuristic_findings(text: str, source: str) -> list[dict]:
-    findings, seen = [], set()
+    findings: list[dict] = []
+    windows: list[tuple[int, int]] = []
     for kind, pattern in DENIAL_PATTERNS:
         for m in re.finditer(pattern, text, re.IGNORECASE):
             start, end = max(0, m.start() - 80), min(len(text), m.end() + 80)
+            if any(start < w_end and w_start < end for w_start, w_end in windows):
+                continue   # the same passage, matched by another pattern
+            windows.append((start, end))
             snippet = " ".join(text[start:end].split())
-            if snippet in seen:
-                continue
-            seen.add(snippet)
             findings.append({"kind": kind, "basis": "heuristic",
                              "detail": f"{source} suggests a denied or incomplete action: \u00ab{snippet}\u00bb"})
             if len(findings) >= 5:
@@ -225,6 +226,10 @@ def json_denial_findings(data: dict) -> list[dict]:
 
 FALLBACK_RE = re.compile(r"fall(?:ing|s)?[ -]?back|sandbox\b.{0,40}\b(?:unavailable|not available|disabled)|"
                          r"mode\b.{0,40}\b(?:unavailable|not available|has no effect|ignored)", re.I)
+# agy 1.5.32's notice for a soft denial (observed): 'jetski: no output produced — a tool
+# required the "write_file" permission that headless mode cannot prompt for, so it was
+# auto-denied. Add an allow-rule ...'
+AUTO_DENIED_RE = re.compile(r"auto[- ]?denied|cannot prompt for", re.I)
 
 
 def stderr_findings(stderr_text: str) -> tuple[list[dict], list[str]]:
@@ -232,12 +237,20 @@ def stderr_findings(stderr_text: str) -> tuple[list[dict], list[str]]:
     if not text:
         return [], []
     limitations = []
+    fallback_seen = False
+    other_lines = []
     for line in text.splitlines():
-        if FALLBACK_RE.search(line):
+        if AUTO_DENIED_RE.search(line):
+            limitations.append({"kind": "permission", "basis": "stderr",
+                                "detail": "agent CLI auto-denied a tool action it could not ask "
+                                          "approval for: " + line.strip()[:400]})
+        elif FALLBACK_RE.search(line) and not fallback_seen:
+            fallback_seen = True
             limitations.append({"kind": "mode_fallback", "basis": "stderr",
                                 "detail": "agent CLI reported a mode or sandbox fallback: " + line.strip()[:300]})
-            break
-    limitations += heuristic_findings(text, "agent CLI stderr")
+        else:
+            other_lines.append(line)
+    limitations += heuristic_findings("\n".join(other_lines), "agent CLI stderr")
     warnings = [] if limitations else ["agent CLI wrote to stderr: " + text[-300:]]
     return limitations, warnings
 

@@ -197,6 +197,24 @@ def reply_warnings(sections: dict, task_status: str | None, status_detail: str |
     return warnings
 
 
+def denial_stop_requirement(denied: list[str], limitations: list[dict]) -> dict:
+    """The requirement for a turn the agent CLI ended without a reply after a denial.
+
+    Observed with agy 1.5.32 in headless mode: a tool action that needs an approval it cannot
+    ask for is auto-denied, and the turn ends with status SUCCESS, exit code 0 and an empty
+    response, so the rest of the task is not done. Claude resolves it and continues.
+    """
+    steps = [l["evidence"] for l in limitations
+             if l["kind"] == "permission" and l.get("basis") == "transcript" and l.get("evidence")]
+    text = (f"the agent CLI auto-denied {', '.join(denied) or 'a tool action'} and ended the turn "
+            "without a reply, so the rest of the task was not done"
+            + (f" (denied step: {steps[0][:300]})" if steps else "")
+            + ". Claude decides: give the access (an additional directory for the target, or an allow "
+              "rule in the access profile) and continue the conversation, or continue it and tell the "
+              "agent to go on without that action.")
+    return {"severity": "blocking", "text": text, "section": "agent CLI"}
+
+
 def decide_outcome(error: XagentError | None, task_status: str | None, requirements: list[dict],
                    limitations: list[dict]) -> tuple[str, int, list[str]]:
     """Return (outcome, exit code, reasons). Precedence: failed, needs_input,
@@ -379,7 +397,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         requirements = (parse_requirements(sections.get("Requirements"), "Requirements")
                         + parse_requirements(sections.get("Infrastructure requests"), "Infrastructure requests"))
         report_evidence = "\n".join(sections.get(k) or "" for k in ("Files changed", "Commands run"))
-        if spec.use_charter and error is None:
+        if spec.use_charter and error is None and response.strip():
             warnings += reply_warnings(sections, task_status, status_detail, requirements)
         limitations += heuristic_findings(prose, "response text")
         if error is None and not response.strip():
@@ -389,6 +407,10 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     if error is None and agent_err:
         limitations.append({"kind": "agent_error_field", "basis": "agent_json",
                             "detail": f"status SUCCESS but the JSON carries an error: {agent_err[:300]}"})
+
+    if (error is None and response is not None and not response.strip()
+            and (driver.denied_actions(data) or any(l["kind"] == "permission" for l in limitations))):
+        requirements.append(denial_stop_requirement(driver.denied_actions(data), limitations))
 
     changes, events = diff_snapshots(before, after, spec.access, home, git)
     evidence = "\n".join([transcript.get("evidence") or "", report_evidence])

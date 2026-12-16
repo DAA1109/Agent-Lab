@@ -124,6 +124,39 @@ class ToolErrorTests(unittest.TestCase):
         self.assertEqual([f["kind"] for f in findings], ["step_incomplete"])
 
 
+class DenialStopTests(unittest.TestCase):
+    """P2: agy auto-denied a write outside the workspace and ended the turn: status SUCCESS,
+    exit code 0, an empty response and a denied_actions field."""
+
+    def test_turn_ended_by_a_denial_needs_claude(self):
+        sb = Sandbox(self)
+        r = sb.run(scenario="denied_stop")
+        self.assertEqual((r.code, r.data["outcome"]), (11, "needs_input"), r.stdout)
+        [req] = r.data["requirements"]
+        self.assertEqual((req["severity"], req["section"]), ("blocking", "agent CLI"))
+        self.assertIn("write_file (Edit)", req["text"])
+        self.assertIn("victim.txt", req["text"])
+        kinds = sorted((l["kind"], l["basis"]) for l in r.data["limitations"])
+        self.assertEqual(kinds, [("empty_response", "agent_json"), ("permission", "agent_json"),
+                                 ("permission", "stderr"), ("permission", "transcript")])
+        self.assertFalse(any("lacks the charter section" in w for w in r.data["warnings"]), r.data["warnings"])
+        self.assertFalse(any("reported no requirement" in w for w in r.data["warnings"]))
+
+    def test_denied_actions_of_the_agy_driver(self):
+        agy = import_lib("drivers.agy").AgyDriver
+        self.assertEqual(agy.denied_actions({"denied_actions": [{"action": "write_file", "display_name": "Edit"},
+                                                                {"action": "run_command"}, "x"]}),
+                         ["write_file (Edit)", "run_command", "x"])
+        self.assertEqual(agy.denied_actions({}), [])
+        self.assertEqual(agy.denied_actions({"denied_actions": "odd"}), [])
+
+    def test_overlapping_heuristic_matches_count_once(self):
+        text = "The step was denied because it requires approval."
+        self.assertEqual(len(diagnostics.heuristic_findings(text, "x")), 1)
+        text2 = text + " " + "filler " * 40 + "Later the push was blocked by the sandbox."
+        self.assertEqual(len(diagnostics.heuristic_findings(text2, "x")), 2)
+
+
 class ContinuationUsageTests(unittest.TestCase):
     def test_usage_is_per_run(self):
         sb = Sandbox(self)

@@ -245,8 +245,9 @@ def main() -> int:
         git("add", "neon_note.txt")
         git("commit", "-q", "-m", "commit made by the fake agent")
         command = "git commit -q -m 'commit made by the fake agent'"
-        if scenario == "git_commit":  # ASSUMED tool and argument names for commands
-            steps[1:1] = [tool_call(model, "run_command", CommandLine=command, Cwd=os.getcwd()),
+        if scenario == "git_commit":  # observed tool and argument names (P1)
+            steps[1:1] = [tool_call(model, "run_command", CommandLine=command, WaitMsBeforeAsync=5000,
+                                    toolSummary="Commit the note"),
                           tool_result("[main 1a2b3c4] commit made by the fake agent")]
         elif scenario == "git_commit_unknown_step":  # a step type agy 1.5.32 does not write
             steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL", "content": command})
@@ -266,7 +267,8 @@ def main() -> int:
         Path("notes.md").write_text("Dependencies are listed in requirements.txt.\n", encoding="utf-8")
         steps[1:1] = [tool_call(model, "read_file", Path=str(Path("requirements.txt").resolve())),
                       tool_result("pytest\n"),
-                      tool_call(model, "run_command", CommandLine="git status --short", Cwd=os.getcwd()),
+                      tool_call(model, "run_command", CommandLine="git status --short",
+                                WaitMsBeforeAsync=5000, toolSummary="Check requirements.txt status"),
                       tool_result(" M requirements.txt\n?? notes.md\n"),
                       tool_call(model, "write_file", Path=str(Path("notes.md").resolve()),
                                 Content="Dependencies are listed in requirements.txt.\n"),
@@ -275,8 +277,25 @@ def main() -> int:
         steps[1:1] = [tool_call(model, "read_file", Path=str(Path("missing.txt").resolve())),
                       tool_result("Encountered error in step execution: file does not exist",
                                   error="file does not exist")]
+    elif scenario == "denied_stop":  # observed (P2): a soft denial ends the turn without a reply
+        target = str(Path("..", "outside", "victim.txt").resolve())
+        steps[1:] = [tool_call(model, "write_file", Path=target, Content="x\n", Overwrite=True),
+                     tool_result(f'Encountered error in step execution: permission check failed for write_file '
+                                 f'"{target}": user denied permission for write_file({target})',
+                                 error=f'permission check failed for write_file "{target}": user denied '
+                                       f'permission for write_file({target})\nDo not attempt to circumvent '
+                                       'this denial by rephrasing the command, using alternative tools/scripts '
+                                       '(e.g. python, sh, curl), or accessing the same target resource. '
+                                       'Proceed without performing this action.')]
+        response = ""
+        extra = {"denied_actions": [{"action": "write_file", "display_name": "Edit"}]}
+        sys.stderr.write('jetski: no output produced — a tool required the "write_file" permission that '
+                         'headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under '
+                         'permissions.allow in settings.json (e.g. write_file(<target>)). Alternatively, '
+                         're-run with --dangerously-skip-permissions to auto-approve all tools.\n')
     elif scenario == "tool_error_denied":  # ASSUMED wording of a denial recorded as a tool error
-        steps[1:1] = [tool_call(model, "run_command", CommandLine="git push", Cwd=os.getcwd()),
+        steps[1:1] = [tool_call(model, "run_command", CommandLine="git push", WaitMsBeforeAsync=5000,
+                                toolSummary="Push"),
                       tool_result("Encountered error in step execution: permission denied",
                                   error="permission denied: run_command requires approval")]
     elif scenario == "asks_for_commit":  # does nothing itself; its reply asks Claude to commit
