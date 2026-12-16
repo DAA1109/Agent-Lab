@@ -1,0 +1,107 @@
+# xagent command-line interface (version 0.1.0)
+
+Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`. Every command prints JSON on
+stdout in UTF-8 with `\n` line endings, except `show`, which prints the stored text exactly.
+
+## Commands
+
+```
+run <agent> --brief-file PATH   Run a task.
+    [--model ID]                Default from the registry; must be in its models list.
+    [--access develop|read-only]  Default from the registry (develop).
+    [--workspace DIR]           Default: Git top level of the current directory, else the current directory.
+    [--add-dir DIR]...          Extra directories the agent may use.
+    [--timeout SECONDS]         1–14400; default from the registry (1200 for neon).
+    [--label TEXT]              Stored with the run.
+    [--no-charter]              Send the brief without the operating charter (diagnostics only).
+    [--dry-run]                 Print the planned command; start nothing and write nothing.
+
+continue <run-id> --brief-file PATH [--timeout S] [--label TEXT] [--dry-run]
+    Follow-up in the same agent conversation. Model, access, workspace and extra directories
+    are inherited from the earlier run and cannot be changed.
+
+show <run-id> [--part result|response|brief|prompt|invocation|stdout|stderr]   (default: result)
+list [--last N]          Recent runs from runs.jsonl (default 20; 0 = all).
+agents                   The registry and whether each executable is found.
+doctor [agent]           Python, record folder, charter, registry, agent CLI version and sign-in.
+                         The sign-in check runs `agy models`: a network call that uses no model tokens.
+```
+
+## Environment variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `XAGENT_HOME` | Run records | `%LOCALAPPDATA%\xagent` (Windows); `$XDG_STATE_HOME/xagent` or `~/.local/state/xagent` (others) |
+| `XAGENT_REGISTRY` | Registry file | `<skill>/config/agents.json` |
+
+## Result (`xagent.result/1`)
+
+`run` and `continue` print this object; `result.json` in the run folder holds the same data, but with the
+full response.
+
+| Field | Meaning |
+|---|---|
+| `run_id`, `parent_run_id`, `label` | Run identity; `parent_run_id` is set for `continue` |
+| `outcome` | `success`, `success_with_limitations` or `failed` |
+| `exit_code` | Same as the process exit code |
+| `agent`, `driver`, `model`, `access`, `workspace`, `add_dirs`, `transport` | What was run, and how (`transport`: `argv` or `file`) |
+| `conversation_id`, `agent_status` | From the agent CLI |
+| `response` | The agent's answer. On stdout it is cut at 20,000 characters and `response_truncated` is set; `show --part response` gives the full text |
+| `limitations[]` | Findings, each `{kind, basis, detail[, evidence]}`. Kinds: `permission`, `possibly_incomplete`, `step_incomplete`, `model_mismatch`, `mode_fallback`, `self_reported`, `empty_response`, `agent_error_field`, `governance`. Bases: `transcript`, `agent_json`, `stderr`, `agent_report`, `heuristic`, `workspace_evidence` |
+| `infrastructure_requests` | The agent's "Infrastructure requests" section, if not "none" |
+| `error` | `null`, or `{kind, message, basis, suspected_cause, retryable, stderr_tail}` |
+| `workspace_changes` | `{tracked, repository, attribution, changed_count, changed_paths[], head_before, head_after, branch_before, branch_after}`, or `{tracked: false, reason}` |
+| `transcript` | `{available, steps, by_type, by_status, models}`, or `{available: false, reason}` |
+| `usage`, `timing` | Tokens as the agent CLI reports them; `wall_s`, `agent_s`, `num_turns`, `started` |
+| `versions` | `xagent`, `agent_cli`, `charter {version, sha256}` |
+| `run_dir`, `warnings[]` | Record folder; non-blocking observations |
+
+Errors found before a run starts (usage, policy, registry) print `{schema, outcome: "failed", exit_code, error}`
+without a run record.
+
+## Exit codes
+
+| Code | Meaning | Code | Meaning |
+|---|---|---|---|
+| 0 | success | 5 | timeout |
+| 10 | success with limitations | 6 | agent CLI error (non-zero exit) |
+| 1 | internal error | 7 | output not valid JSON |
+| 2 | usage error | 8 | agent reported failure |
+| 3 | refused by policy or invalid registry | 4 | agent CLI not found |
+
+## Registry (`xagent.registry/1`)
+
+```json
+{
+  "schema": "xagent.registry/1",
+  "agents": {
+    "<name>": {
+      "display_name": "…",
+      "driver": "agy",
+      "executable": "agy",                      // name on PATH (.exe only on Windows), absolute path, or a list
+      "default_model": "…", "models": ["…"],
+      "default_access": "develop",
+      "access_profiles": {"develop": ["--mode", "auto", "--sandbox"], "read-only": ["--mode", "plan", "--sandbox"]},
+      "default_timeout_s": 1200, "kill_grace_s": 30,
+      "driver_options": {"transcript_path": "~/…/{conversation_id}/…/transcript.jsonl"},
+      "notes": "…"
+    }
+  }
+}
+```
+
+The file itself is strict JSON; the comment above is only an explanation.
+
+## Run folder
+
+```
+<XAGENT_HOME>/runs.jsonl                      one line per run (index and anomaly log)
+<XAGENT_HOME>/runs/<YYYY-MM-DD>/<run-id>/
+    brief.md          the brief exactly as given
+    prompt.md         charter + brief, exactly as sent (or as pointed to, for file transport)
+    invocation.json   command line (prompt left out), working folder, time limits, versions
+    stdout.raw        the agent CLI's stdout bytes
+    stderr.txt        the agent CLI's stderr bytes
+    response.md       the agent's response
+    result.json       the result object
+```
