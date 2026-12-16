@@ -1,0 +1,328 @@
+"""One run from specification to result: prompt composition, prompt transport,
+process execution, analysis and the result record."""
+
+from __future__ import annotations
+
+import os
+import platform
+import subprocess
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+
+from .common import (
+    ERROR_EXIT, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_OK, IS_WINDOWS, RESULT_SCHEMA,
+    XAGENT_VERSION, XagentError, decode_utf8, first_line, now_iso, print_json, write_json,
+    write_text_exact,
+)
+from .config import DEFAULT_REGISTRY, load_charter
+from .diagnostics import (
+    count_lines, heuristic_findings, json_denial_findings, meaningful, read_transcript,
+    split_sections, stderr_findings, suspect_cause, transcript_findings,
+)
+from .governance import diff_snapshots, find_git, take_snapshot
+from .process import ProcResult, resolve_executable, run_process
+from .storage import append_index, new_run_id, run_dir_for, xagent_home
+from .drivers import DRIVERS
+from .drivers.base import Driver
+
+
+# Windows limits a command line to 32,767 UTF-16 code units; keep a margin.
+MAX_INLINE_CMDLINE = 30_000 if IS_WINDOWS else 100_000
+MAX_BRIEF_BYTES = 1_000_000
+ECHO_LIMIT = 20_000            # response characters printed; the full text stays in the record
+
+FILE_POINTER_TEMPLATE = (
+    "Your complete instructions for this task are in the file below. Read the entire "
+    "file first, then follow it exactly.\n\n{path}\n"
+)
+CONTINUATION_NOTE = (
+    "(Follow-up message from Claude. The operating charter from the start of this "
+    "conversation still applies, including the reply sections it requires.)"
+)
+
+
+def compose_prompt(brief: str, charter: str | None, *, continuation: bool) -> str:
+    if charter is None:
+        prompt = brief
+    elif continuation:
+        prompt = f"{CONTINUATION_NOTE}\n\n---\n\n# Follow-up from Claude\n\n{brief.strip()}\n"
+    else:
+        prompt = f"{charter.strip()}\n\n---\n\n# Task brief\n\n{brief.strip()}\n"
+    if prompt.startswith("-"):
+        prompt = "\n" + prompt  # never let a prompt look like a command-line flag
+    return prompt
+
+
+@dataclass
+class RunSpec:
+    agent_name: str
+    cfg: dict
+    model: str
+    access: str
+    timeout_s: int
+    workspace: Path
+    add_dirs: list[str]
+    label: str | None
+    use_charter: bool
+    brief_text: str
+    conversation_id: str | None = None
+    parent_run_id: str | None = None
+
+    @property
+    def driver(self) -> Driver:
+        return DRIVERS[self.cfg["driver"]]
+
+
+def read_brief(path: Path) -> str:
+    if not path.is_file():
+        raise XagentError("usage_error", f"brief file not found: {path}")
+    data = path.read_bytes()
+    if len(data) > MAX_BRIEF_BYTES:
+        raise XagentError("usage_error", f"brief file is larger than {MAX_BRIEF_BYTES} bytes: {path}")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise XagentError("usage_error", f"brief file is not valid UTF-8 ({exc}): {path}") from None
+    if "\x00" in text:
+        raise XagentError("usage_error", f"brief file contains NUL characters: {path}")
+    if not text.strip():
+        raise XagentError("usage_error", f"brief file is empty: {path}")
+    return text
+
+
+def resolve_workspace(arg: str | None) -> Path:
+    if arg:
+        path = Path(arg).expanduser()
+        if not path.is_dir():
+            raise XagentError("usage_error", f"workspace is not a directory: {arg}")
+        return path.resolve()
+    cwd = Path.cwd()
+    git = find_git()
+    top = git.run(["rev-parse", "--show-toplevel"], cwd) if git else None
+    return Path(top.strip()).resolve() if top else cwd.resolve()
+
+
+def resolve_dirs(dirs: list[str] | None) -> list[str]:
+    out = []
+    for d in dirs or []:
+        path = Path(d).expanduser()
+        if not path.is_dir():
+            raise XagentError("usage_error", f"--add-dir is not a directory: {d}")
+        out.append(str(path.resolve()))
+    return out
+
+
+def cmdline_length(argv: list[str]) -> int:
+    if IS_WINDOWS:
+        return len(subprocess.list2cmdline(argv).encode("utf-16-le")) // 2
+    return sum(len(a.encode("utf-8")) + 1 for a in argv)
+
+
+def plan_command(spec: RunSpec, exe: list[str], prompt: str, run_dir: Path) -> tuple[list[str], str, str]:
+    """Choose how the prompt travels: as one argument, or through prompt.md."""
+    common = {"model": spec.model, "profile_args": spec.cfg["access_profiles"][spec.access],
+              "conversation_id": spec.conversation_id, "timeout_s": spec.timeout_s}
+    argv = spec.driver.build_command(exe, prompt_arg=prompt, add_dirs=spec.add_dirs, **common)
+    if cmdline_length(argv) <= MAX_INLINE_CMDLINE:
+        return argv, "argv", prompt
+    pointer = FILE_POINTER_TEMPLATE.format(path=run_dir / "prompt.md")
+    argv = spec.driver.build_command(exe, prompt_arg=pointer, add_dirs=[*spec.add_dirs, str(run_dir)], **common)
+    if cmdline_length(argv) > MAX_INLINE_CMDLINE:
+        raise XagentError("usage_error", "the command line is too long even with the prompt in a "
+                                         "file (too many or too long --add-dir paths)")
+    return argv, "file", pointer
+
+
+def displayed_argv(argv: list[str], prompt_arg: str, transport: str) -> list[str]:
+    if transport == "file":
+        return list(argv)
+    return [f"<prompt: {len(prompt_arg)} characters, see prompt.md>" if a is prompt_arg else a for a in argv]
+
+
+def classify_error(proc: ProcResult, data: dict | None, stderr_text: str,
+                   spec: RunSpec, grace: float) -> XagentError | None:
+    agent_err = spec.driver.agent_error(data)
+    status = (data or {}).get("status")
+    evidence = " ".join(filter(None, [agent_err, stderr_text[-2000:], str(status or "")]))
+    cause = suspect_cause(evidence)
+    retryable = cause in ("timeout", "quota", "network")
+    if proc.timed_out:
+        return XagentError("timeout", f"no result within {spec.timeout_s} s plus {grace:g} s grace; "
+                                      "the agent's process tree was stopped", retryable=True)
+    if proc.returncode != 0:
+        msg = agent_err or first_line(stderr_text) or "no error message"
+        if cause == "timeout":
+            return XagentError("timeout", f"agent CLI exited with code {proc.returncode}: {msg}",
+                               basis="heuristic", suspected_cause=cause, retryable=True)
+        return XagentError("agent_cli_error", f"agent CLI exited with code {proc.returncode}: {msg}",
+                           suspected_cause=cause, retryable=retryable)
+    if data is None:
+        return XagentError("invalid_output", "the agent CLI's output was not the expected JSON object",
+                           suspected_cause=cause)
+    if status != "SUCCESS":
+        msg = f"agent reported status {status!r}" + (f": {agent_err}" if agent_err else "")
+        if cause == "timeout":
+            return XagentError("timeout", msg, basis="heuristic", suspected_cause=cause, retryable=True)
+        return XagentError("agent_failed", msg, suspected_cause=cause, retryable=retryable)
+    return None
+
+
+def truncate_for_echo(result: dict) -> dict:
+    shown = dict(result)
+    response = shown.get("response")
+    if isinstance(response, str) and len(response) > ECHO_LIMIT:
+        shown["response"] = (response[:ECHO_LIMIT] + f"\n\n[... truncated: {len(response)} characters "
+                             f"in total; full text: xagent show {result['run_id']} --part response]")
+        shown["response_truncated"] = True
+    return shown
+
+
+def execute(spec: RunSpec, dry_run: bool) -> int:
+    driver = spec.driver
+    exe = resolve_executable(spec.cfg["executable"])
+    charter_text, charter_meta = load_charter() if spec.use_charter else (None, None)
+    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id))
+    home = xagent_home()
+    run_id = new_run_id(spec.agent_name)
+    run_dir = run_dir_for(home, run_id)
+    argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
+    shown = displayed_argv(argv, prompt_arg, transport)
+    grace = float(spec.cfg.get("kill_grace_s", 30))
+
+    if dry_run:
+        print_json({"schema": "xagent.dry_run/1", "dry_run": True, "agent": spec.agent_name,
+                    "model": spec.model, "access": spec.access, "workspace": str(spec.workspace),
+                    "add_dirs": spec.add_dirs, "timeout_s": spec.timeout_s, "transport": transport,
+                    "prompt_chars": len(prompt), "charter": charter_meta,
+                    "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
+                    "argv": shown, "cwd": str(spec.workspace),
+                    "run_dir": f"{run_dir} (not created in a dry run)"})
+        return EXIT_OK
+
+    run_dir.mkdir(parents=True, exist_ok=False)
+    started = now_iso()
+    write_text_exact(run_dir / "brief.md", spec.brief_text)
+    write_text_exact(run_dir / "prompt.md", prompt)
+    write_json(run_dir / "invocation.json", {
+        "run_id": run_id, "parent_run_id": spec.parent_run_id, "started": started,
+        "argv": shown, "cwd": str(spec.workspace), "transport": transport,
+        "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
+        "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
+        "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
+    })
+    base = {
+        "schema": RESULT_SCHEMA, "run_id": run_id, "parent_run_id": spec.parent_run_id,
+        "label": spec.label, "agent": spec.agent_name, "driver": driver.name, "model": spec.model,
+        "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
+        "transport": transport, "run_dir": str(run_dir),
+    }
+    try:
+        result = _execute_run(spec, exe, argv, run_dir, home, grace, started, charter_meta, base)
+    except Exception as exc:  # report, never swallow
+        error = {"kind": "internal_error", "message": f"{type(exc).__name__}: {exc}", "basis": "confirmed",
+                 "suspected_cause": None, "retryable": False, "traceback": traceback.format_exc()[-4000:]}
+        if isinstance(exc, XagentError):
+            error = exc.to_dict()
+        result = {**base, "outcome": "failed",
+                  "exit_code": ERROR_EXIT.get(error["kind"], EXIT_INTERNAL),
+                  "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
+                  "response_truncated": False, "limitations": [], "infrastructure_requests": None,
+                  "error": error, "workspace_changes": None, "transcript": None, "usage": None,
+                  "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION},
+                  "warnings": []}
+    write_json(run_dir / "result.json", result)
+    append_index(home, result)
+    print_json(truncate_for_echo(result))
+    return result["exit_code"]
+
+
+def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, home: Path,
+                 grace: float, started: str, charter_meta: dict | None, base: dict) -> dict:
+    driver = spec.driver
+    warnings: list[str] = []
+    cli_version, version_warning = driver.version(exe)
+    if version_warning:
+        warnings.append(version_warning)
+    options = spec.cfg.get("driver_options", {})
+    offset = count_lines(driver.transcript_path(options, spec.conversation_id)) if spec.conversation_id else 0
+    git = find_git()
+    before = take_snapshot(git, spec.workspace)
+
+    proc = run_process(argv, spec.workspace, spec.timeout_s + grace)
+    warnings += proc.warnings
+
+    after = take_snapshot(git, spec.workspace)
+    (run_dir / "stdout.raw").write_bytes(proc.stdout)
+    (run_dir / "stderr.txt").write_bytes(proc.stderr)
+    stdout_text = decode_utf8(proc.stdout, "agent stdout", warnings)
+    stderr_text = decode_utf8(proc.stderr, "agent stderr", warnings)
+    data, parse_warnings = driver.parse_output(stdout_text)
+    warnings += parse_warnings
+
+    error = classify_error(proc, data, stderr_text, spec, grace)
+    data = data or {}
+    conversation_id = data.get("conversation_id") or spec.conversation_id
+    response = data.get("response") if isinstance(data.get("response"), str) else None
+    if response is not None:
+        write_text_exact(run_dir / "response.md", response)
+
+    limitations: list[dict] = []
+    transcript = read_transcript(driver.transcript_path(options, conversation_id), offset)
+    t_findings, t_summary = transcript_findings(transcript, spec.model)
+    limitations += t_findings
+    if not t_summary.get("available"):
+        warnings.append("transcript unavailable, so denied steps and the model used could not be "
+                        f"verified: {t_summary.get('reason')}")
+    limitations += json_denial_findings(data)
+    s_limits, s_warnings = stderr_findings(stderr_text)
+    limitations += s_limits
+    warnings += s_warnings
+
+    infrastructure_requests = None
+    if response is not None:
+        sections, prose = split_sections(response)
+        self_reported = meaningful(sections.get("Limitations"))
+        if self_reported:
+            limitations.append({"kind": "self_reported", "basis": "agent_report", "detail": self_reported[:1500]})
+        infrastructure_requests = meaningful(sections.get("Infrastructure requests"))
+        if spec.use_charter and "Limitations" not in sections:
+            warnings.append("the reply does not contain the charter's report sections, so no "
+                            "self-reported limitations could be read")
+        limitations += heuristic_findings(prose, "response text")
+        if error is None and not response.strip():
+            limitations.append({"kind": "empty_response", "basis": "agent_json",
+                                "detail": "the agent reported success but returned an empty response"})
+    agent_err = driver.agent_error(data)
+    if error is None and agent_err:
+        limitations.append({"kind": "agent_error_field", "basis": "agent_json",
+                            "detail": f"status SUCCESS but the JSON carries an error: {agent_err[:300]}"})
+
+    changes, g_findings = diff_snapshots(before, after, spec.access, home)
+    limitations += g_findings
+    if not changes.get("tracked"):
+        warnings.append(changes["reason"])
+
+    if error is not None:
+        outcome, exit_code = "failed", error.exit_code
+    elif limitations:
+        outcome, exit_code = "success_with_limitations", EXIT_LIMITATIONS
+    else:
+        outcome, exit_code = "success", EXIT_OK
+    error_dict = None
+    if error is not None:
+        error_dict = error.to_dict()
+        error_dict["stderr_tail"] = stderr_text[-2000:]
+    return {
+        **base,
+        "outcome": outcome, "exit_code": exit_code,
+        "conversation_id": conversation_id, "agent_status": data.get("status"),
+        "response": response, "response_truncated": False,
+        "limitations": limitations, "infrastructure_requests": infrastructure_requests,
+        "error": error_dict, "workspace_changes": changes, "transcript": t_summary,
+        "usage": data.get("usage"),
+        "timing": {"started": started, "wall_s": proc.wall_s,
+                   "agent_s": data.get("duration_seconds"), "num_turns": data.get("num_turns")},
+        "versions": {"xagent": XAGENT_VERSION, "agent_cli": cli_version, "charter": charter_meta},
+        "warnings": warnings,
+    }

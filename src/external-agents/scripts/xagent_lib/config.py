@@ -1,0 +1,92 @@
+"""The agent registry (agents.json) and the operating charter (charter.md)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .common import MAX_TIMEOUT_S, MIN_TIMEOUT_S, XagentError, first_line, sha256_bytes
+from .drivers import DRIVERS
+
+
+REGISTRY_SCHEMA = "xagent.registry/1"
+
+SKILL_DIR = Path(__file__).resolve().parents[2]  # .../external-agents (scripts/xagent_lib/config.py)
+DEFAULT_REGISTRY = SKILL_DIR / "config" / "agents.json"
+CHARTER_FILE = SKILL_DIR / "config" / "charter.md"
+
+ACCESS_LEVELS = ("develop", "read-only")
+
+
+def load_registry() -> tuple[dict, Path]:
+    path = Path(os.environ.get("XAGENT_REGISTRY") or DEFAULT_REGISTRY)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise XagentError("registry_invalid", f"agent registry not found: {path}") from None
+    except (OSError, ValueError) as exc:
+        raise XagentError("registry_invalid", f"agent registry unreadable: {path}: {exc}") from None
+    if not isinstance(data, dict) or data.get("schema") != REGISTRY_SCHEMA:
+        raise XagentError("registry_invalid", f"{path}: expected schema {REGISTRY_SCHEMA!r}")
+    agents = data.get("agents")
+    if not isinstance(agents, dict) or not agents:
+        raise XagentError("registry_invalid", f"{path}: no agents defined")
+    for name, cfg in agents.items():
+        validate_agent(name, cfg)
+    return data, path
+
+
+def validate_agent(name: str, cfg: Any) -> None:
+    def bad(msg: str) -> XagentError:
+        return XagentError("registry_invalid", f"agent '{name}': {msg}")
+
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", name):
+        raise bad("invalid agent name")
+    if not isinstance(cfg, dict):
+        raise bad("entry must be an object")
+    driver = DRIVERS.get(cfg.get("driver"))
+    if driver is None:
+        raise bad(f"unknown driver {cfg.get('driver')!r} (known: {', '.join(DRIVERS)})")
+    exe = cfg.get("executable")
+    if not ((isinstance(exe, str) and exe) or
+            (isinstance(exe, list) and exe and all(isinstance(x, str) and x for x in exe))):
+        raise bad("executable must be a string or a list of strings")
+    models = cfg.get("models")
+    if not (isinstance(models, list) and models and all(isinstance(m, str) and m for m in models)):
+        raise bad("models must be a non-empty list of strings")
+    if cfg.get("default_model") not in models:
+        raise bad("default_model must be one of models")
+    profiles = cfg.get("access_profiles")
+    if not isinstance(profiles, dict) or not profiles:
+        raise bad("access_profiles must be a non-empty object")
+    for pname, pargs in profiles.items():
+        if pname not in ACCESS_LEVELS:
+            raise bad(f"unknown access profile {pname!r} (known: {', '.join(ACCESS_LEVELS)})")
+        if not (isinstance(pargs, list) and all(isinstance(x, str) for x in pargs)):
+            raise bad(f"access profile {pname!r} must be a list of strings")
+        problem = driver.check_profile_args(pargs)
+        if problem:
+            raise bad(f"access profile {pname!r}: {problem}")
+    if cfg.get("default_access") not in profiles:
+        raise bad("default_access must be one of access_profiles")
+    timeout = cfg.get("default_timeout_s")
+    if not (isinstance(timeout, int) and MIN_TIMEOUT_S <= timeout <= MAX_TIMEOUT_S):
+        raise bad(f"default_timeout_s must be an integer from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S}")
+    grace = cfg.get("kill_grace_s", 30)
+    if not (isinstance(grace, (int, float)) and 0 <= grace <= 300):
+        raise bad("kill_grace_s must be a number from 0 to 300")
+    if not isinstance(cfg.get("driver_options", {}), dict):
+        raise bad("driver_options must be an object")
+
+
+def load_charter() -> tuple[str, dict]:
+    try:
+        raw = CHARTER_FILE.read_bytes()
+    except OSError as exc:
+        raise XagentError("registry_invalid", f"operating charter unreadable: {CHARTER_FILE}: {exc}") from None
+    text = raw.decode("utf-8")
+    match = re.search(r"\(v(\d+)\)", first_line(text))
+    return text, {"version": match.group(1) if match else None, "sha256": sha256_bytes(raw)[:16]}

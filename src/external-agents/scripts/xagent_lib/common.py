@@ -1,0 +1,112 @@
+"""Shared constants, exit codes, the XagentError type and UTF-8 input/output helpers."""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+
+XAGENT_VERSION = "0.1.0"
+RESULT_SCHEMA = "xagent.result/1"
+
+IS_WINDOWS = os.name == "nt"
+
+MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 4 * 3600
+
+EXIT_OK, EXIT_INTERNAL, EXIT_USAGE, EXIT_POLICY = 0, 1, 2, 3
+EXIT_NOT_FOUND, EXIT_TIMEOUT, EXIT_CLI_ERROR, EXIT_BAD_OUTPUT = 4, 5, 6, 7
+EXIT_AGENT_FAILED, EXIT_LIMITATIONS = 8, 10
+
+ERROR_EXIT = {
+    "internal_error": EXIT_INTERNAL,
+    "usage_error": EXIT_USAGE,
+    "policy_refused": EXIT_POLICY,
+    "registry_invalid": EXIT_POLICY,
+    "cli_not_found": EXIT_NOT_FOUND,
+    "timeout": EXIT_TIMEOUT,
+    "agent_cli_error": EXIT_CLI_ERROR,
+    "invalid_output": EXIT_BAD_OUTPUT,
+    "agent_failed": EXIT_AGENT_FAILED,
+}
+
+
+class XagentError(Exception):
+    """An error with a stable kind, mapped to an exit code."""
+
+    def __init__(self, kind: str, message: str, *, basis: str = "confirmed",
+                 suspected_cause: str | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.message = message
+        self.basis = basis
+        self.suspected_cause = suspected_cause
+        self.retryable = retryable
+
+    @property
+    def exit_code(self) -> int:
+        return ERROR_EXIT.get(self.kind, EXIT_INTERNAL)
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "message": self.message, "basis": self.basis,
+                "suspected_cause": self.suspected_cause, "retryable": self.retryable}
+
+
+def now_iso() -> str:
+    return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_text_exact(path: Path, text: str) -> None:
+    """Write UTF-8 text without newline translation."""
+    path.write_text(text, encoding="utf-8", newline="")
+
+
+def write_json(path: Path, obj: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    write_text_exact(tmp, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def print_json(obj: Any) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+    sys.stdout.flush()
+
+
+def decode_utf8(data: bytes, what: str, warnings: list[str]) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        warnings.append(f"{what} was not valid UTF-8; undecodable bytes were replaced")
+        return data.decode("utf-8", errors="replace")
+
+
+def first_line(text: str, limit: int = 300) -> str:
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()[:limit]
+    return ""
+
+
+def force_utf8_stdio() -> None:
+    """UTF-8 output with "\\n" kept as is (no CRLF translation on Windows)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
+        except (AttributeError, ValueError):
+            pass
+
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False

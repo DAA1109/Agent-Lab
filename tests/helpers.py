@@ -8,7 +8,7 @@ real agent CLI is started.
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import json
 import os
 import shutil
@@ -21,19 +21,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-XAGENT = ROOT / "src" / "external-agents" / "scripts" / "xagent.py"
+SCRIPTS = ROOT / "src" / "external-agents" / "scripts"
+XAGENT = SCRIPTS / "xagent.py"
 FAKE_AGY = ROOT / "tests" / "fakes" / "fake_agy.py"
 CHARTER = ROOT / "src" / "external-agents" / "config" / "charter.md"
 GIT_ID = ["-c", "user.name=xagent-test", "-c", "user.email=xagent-test@example.invalid"]
 
 
-def load_xagent():
-    """Import xagent.py as a module (its folder name is not a Python package)."""
-    spec = importlib.util.spec_from_file_location("xagent_under_test", XAGENT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["xagent_under_test"] = module
-    spec.loader.exec_module(module)
-    return module
+def import_lib(module: str):
+    """Import a module of the adapter package (xagent_lib) from the source tree.
+
+    Bytecode writing is switched off first, as in the entry script, so the tests
+    leave no __pycache__ in the skill folder.
+    """
+    sys.dont_write_bytecode = True
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    return importlib.import_module(f"xagent_lib.{module}")
 
 
 def remove_tree(path: Path) -> None:
