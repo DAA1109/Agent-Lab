@@ -32,12 +32,28 @@ Two hierarchies are kept apart.
   - shared tooling configuration;
   - final integration and validation of deliverables.
 - Neon may *inspect* infrastructure (Git status, diffs, history, environment information). It sends
-  infrastructure needs to Claude as "Infrastructure requests". Claude handles them under the user's
+  infrastructure needs to Claude as *requirements* (below). Claude handles them under the user's
   existing rules.
 - The user's existing restrictions (protected installations, system changes, credentials, research
   data, approvals) apply to both agents.
 
 These principles apply to every external agent and every project, not only to Agent-Lab.
+
+**Genuine operational requirements.** Neon should not settle for a workaround just because it lacks a
+permission, dependency, tool, resource, access or piece of information. It reports what would
+materially improve correctness, functionality, performance or maintainability as a requirement:
+
+| Severity | Meaning | Adapter outcome |
+|---|---|---|
+| `[blocking]` | The task cannot be done properly without it | `needs_input` (exit 11) |
+| `[quality]` | Neon could continue only with a workaround that materially compromises the result | `success_with_limitations` (exit 10) if Neon nevertheless completed; Neon is asked to pause instead |
+| `[optional]` | Would help; the result is sound without it | Reported; outcome unchanged |
+
+For a blocking or quality-impacting requirement, Neon does the safe preparatory work, then pauses
+(status `paused`, outcome `needs_input`) *before* committing to the inferior approach. Claude resolves
+the requirement within its authority (for example `continue --add-dir`, a dependency installed under
+the user's rules, an answer) or escalates it to the user, then resumes the same Neon conversation with
+`continue`. Technically equivalent alternatives remain Neon's own decision.
 
 ## 3. Components
 
@@ -48,9 +64,9 @@ User ── natural language ──▶ Claude Code  (interface, orchestrator, in
                                │ 1. brief → a file          (file tool: no shell involved)
                                │ 2. adapter → Git Bash      (only flags and paths on the command line)
                                ▼
-                  xagent.py   (Invocation Adapter: Python 3.10+, standard library only)
+                  xagent.py + xagent_lib/  (Invocation Adapter: Python 3.10+, standard library only)
                     registry → driver → direct process start (no shell)
-                    charter + brief → prompt → argv or file
+                    charter + Environment section + brief → prompt → argv or file
                     timeouts · JSON parsing · limitation detection · run record
                                ▼
                   agy.exe     (separate harness: own sign-in and own configuration, never modified)
@@ -61,11 +77,27 @@ User ── natural language ──▶ Claude Code  (interface, orchestrator, in
 | Component | Location (deployable unit) | Responsibility |
 |---|---|---|
 | Delegation skill | `src/external-agents/SKILL.md` + `reference/` (Phase 3) | Recognise explicit requests, choose a collaboration pattern, write self-contained briefs, coordinate exchanges, integrate and verify results |
-| Invocation Adapter | `src/external-agents/scripts/xagent.py` | Reliable invocation, prompt handling, model and access selection, timeouts, JSON parsing, error and limitation reporting, run records |
+| Invocation Adapter | `src/external-agents/scripts/xagent.py` (entry) and `scripts/xagent_lib/` | Reliable invocation, prompt handling, model and access selection, workspace parity, timeouts, JSON parsing, error, limitation and requirement reporting, run records |
 | Agent registry | `src/external-agents/config/agents.json` | Agent names, drivers, executables, allowed models, access profiles, defaults |
 | Operating charter | `src/external-agents/config/charter.md` | Governance rules and the reply format, added to every task |
 
 The folder `src/external-agents/` is self-contained: no path in it refers to Agent-Lab.
+
+**Adapter modules** (Phase 1.5; one module per responsibility, in dependency order):
+
+| Module | Responsibility |
+|---|---|
+| `xagent.py` | Entry point only: puts its own folder first on `sys.path` (needed under `-I`), switches off bytecode writing, calls `cli.main` |
+| `common` | Constants, exit codes, `XagentError`, UTF-8 input/output helpers |
+| `drivers/` | Provider-specific invocation: `base.Driver` (the interface), `agy.AgyDriver`, the `DRIVERS` registry |
+| `config` | Agent registry and operating charter |
+| `process` | Executable lookup, Windows Job Object, `run_process`, the record of leftover processes |
+| `diagnostics` | Reply sections, task status, requirements, denial heuristics, stderr, transcript and its evidence |
+| `governance` | Git snapshots, change events and their attribution |
+| `workspace` | Workspace parity: Claude's additional directories, the Environment section |
+| `storage` | `XAGENT_HOME`, run ids, run folders, `runs.jsonl` |
+| `runner` | One run from specification to result, including the outcome decision |
+| `cli` | The commands |
 
 ## 4. Invocation path
 
@@ -73,8 +105,8 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
    appears on a command line, so neither PowerShell's quoting bug nor shell expansion can alter it.
 2. Claude runs `py -3.13 -I <skill>/scripts/xagent.py run neon --brief-file <path>` through the Bash
    tool. Only flags and paths appear on that command line.
-3. The adapter builds the prompt: **charter + brief** (or a short follow-up note + brief for
-   `continue`).
+3. The adapter builds the prompt: **charter + Environment section + brief** (or, for `continue`, a short
+   follow-up note, an "Environment update" if `--add-dir` granted new directories, and the brief).
 4. The adapter starts `agy.exe` directly with an argument list. Python quotes the arguments for
    Windows' standard rules; no shell is involved.
    - If the command line would exceed the Windows limit (32,767 UTF-16 code units; the adapter uses a
@@ -93,6 +125,19 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 - **Workspace (default):** the Git top level of Claude's current directory, otherwise the current
   directory. This is the shared project workspace; `--workspace` overrides it. Already-authorised extra
   directories are passed with `--add-dir`.
+- **Parity before the run (Phase 1.5).** Equal access is set up in advance rather than only detected
+  afterwards:
+  - the directories Claude Code is configured to use besides the project
+    (`permissions.additionalDirectories` in Claude's user settings and in the project's
+    `.claude/settings.json` and `settings.local.json`) are passed to Neon as `--add-dir`. The settings
+    are only read. `--no-inherit-dirs` switches this off;
+  - the first prompt carries an **Environment section**: operating system, workspace, Git branch, extra
+    directories, the project's virtual-environment interpreter, and the instruction to report a
+    requirement rather than work around missing access, tools or packages;
+  - `continue --add-dir` grants further directories in the middle of a task, for example to resolve a
+    requirement;
+  - whether these give Neon *effective* access equal to Claude's is verified live in Phase 2, not
+    assumed.
 - **Access profiles** are defined in the registry, and each is an allow-listed set of `agy` flags:
 
 | Profile | `agy` flags | Use |
@@ -107,31 +152,47 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 
 ## 5. Governance: instruction, detection, limits
 
-**Instruction.** The charter (`config/charter.md`, version 1) is placed before every brief. It sets out:
+**Instruction.** The charter (`config/charter.md`, version 2) is placed before every brief. It sets out:
 - Neon's development scope;
 - the tasks reserved for Claude;
+- how to report requirements, and when to pause (section 2);
 - the user's standing restrictions;
-- a fixed reply format ending in Summary, Files changed, Commands run, Limitations, Infrastructure
-  requests and Open questions.
+- a fixed reply format: Status, Summary, Files changed, Commands run, Requirements, Limitations and
+  Open questions. (Version 1's "Infrastructure requests" is still read, as requirements of unspecified
+  severity.)
 
 **Detection.** After each run the adapter compares two Git snapshots of the workspace, taken before and
-after the run. These governance events give the outcome `success_with_limitations` (exit code 10):
+after the run, plus the files changed by any commits made during the run. These are governance events:
 - HEAD moved;
 - the current branch or references changed;
 - the repository's Git configuration or hooks changed;
-- an environment directory (`.venv`, `venv`, `env`, `node_modules`) changed;
+- an environment directory (`.venv`, `venv`, `env` with `pyvenv.cfg` or `conda-meta`, or
+  `node_modules`) changed;
 - infrastructure files changed (for example `.claude/`, `requirements*.txt`, `pyproject.toml`,
   `.gitignore`, `CLAUDE.md`);
 - any file changed during a `read-only` run.
 
-Every changed path is also listed for Claude to check against Neon's "Files changed" section.
+**Attribution (Phase 1.5).** Claude or the user may work in the workspace at the same time, so each event
+is attributed before it is reported:
+
+| Attribution | When | Reported as |
+|---|---|---|
+| `agent` | Neon's transcript steps or its own "Files changed" / "Commands run" report mention the file, a state-changing Git command, or a package-management command | Governance limitation (exit 10), with the evidence |
+| `unknown` | No such evidence, and the transcript could not be read | Governance limitation (conservative) |
+| `unattributed` | No such evidence, although the transcript was read | Warning and `workspace_changes.attribution`; not a limitation |
+
+The brief, Neon's thinking and its prose are not evidence: a reply asking Claude to run `git commit` is
+not evidence that Neon committed. Every changed path is listed, split into `agent_paths` and
+`other_paths`.
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
 
 1. Nothing *prevents* Neon from running `git commit` or `pip install`. The adapter detects such actions
    afterwards, and Claude handles the consequences.
-2. Changes are observed, not attributed. Claude's or the user's simultaneous edits are reported too.
+2. Attribution rests on evidence of Neon's actions. A change that Neon made without any trace in its
+   transcript or report (for example through a script that writes a file it never names) is reported
+   only as unattributed. How `agy` logs tool calls is verified in Phase 2.
 3. Package installation is detected only coarsely: through the timestamps of environment folders inside
    the workspace. Installations elsewhere (user or global sites) are not seen.
 4. Ignored files (for example `.runtime/`, `.venv/` contents) are outside `git status` and are not
@@ -152,12 +213,16 @@ of evidence; any finding gives the outcome `success_with_limitations` and exit c
 | `transcript` | `agy`'s per-conversation `transcript.jsonl`: any step whose status is not `DONE`; also the model that actually answered | Structured. Its location is documented by `agy`; its schema is not, so the status names for denied steps are confirmed in Phase 2 |
 | `agent_json` | Denial-like fields in `agy`'s JSON, an `error` field next to `SUCCESS`, an empty response | Structured |
 | `stderr` | A mode or sandbox fallback warning (`agy` documents one for `--mode auto`) | Text pattern |
-| `agent_report` | The "Limitations" section required by the charter | Neon's own report |
+| `agent_report` | The "Limitations" section required by the charter; also the Status and Requirements sections, which decide `needs_input` | Neon's own report |
 | `heuristic` | Denial or inability phrases in Neon's prose. Code blocks and the reported sections are excluded | Text pattern; false positives are possible and are labelled as heuristic |
 | `workspace_evidence` | The Git snapshots in section 5 | Structured |
 
 If the transcript can't be found, the result carries a warning saying that denied steps and the model
-could not be verified.
+could not be verified. If denied or blocked actions are found but Neon reported no requirement, a
+warning says to check whether the result relies on a workaround.
+
+**Outcome precedence:** `failed` > `needs_input` (exit 11) > `success_with_limitations` (exit 10) >
+`success` (exit 0). `outcome_reasons` explains every outcome other than `success`.
 
 ## 7. Errors
 
@@ -165,6 +230,7 @@ could not be verified.
 |---|---|
 | 0 | Success with no findings |
 | 10 | `success_with_limitations`: findings to review |
+| 11 | `needs_input`: Neon paused or reported a blocking requirement; resolve it and `continue` |
 | 2 | Usage error |
 | 3 | Refused by policy, or invalid registry |
 | 4 | Agent CLI not found |
@@ -186,7 +252,9 @@ could not be verified.
   2. the adapter's clock (timeout plus `kill_grace_s`, default 30 s), which ends the whole process tree;
   3. a Windows Job Object with "kill on close". If the adapter itself is stopped (for example when Claude
      Code stops a background task), Windows ends the agent and everything it started.
-- When a run ends, processes the agent left running are also ended.
+- When a run ends, processes the agent left running are also ended. They are recorded first
+  (`leftover_processes`, with a warning). Only processes the agent CLI started are in the job; other
+  processes on the machine, including the user's interactive `agy` sessions, are never ended.
 - On Windows only `.exe` files are started. Batch files would bring back `cmd.exe` quoting.
 - The current directory is never searched for the executable.
 - Claude Code's foreground commands stop after 10 minutes. Delegations expected to take longer must be
@@ -208,7 +276,8 @@ could not be verified.
 ## 10. Extending to other agents
 
 - **New agent on an existing CLI:** a registry entry.
-- **New CLI:** a driver class implementing:
+- **New CLI:** a subclass of `drivers/base.Driver` in its own module, registered in
+  `drivers/__init__.py`, implementing:
   - `check_profile_args`;
   - `build_command`;
   - `version`;
@@ -239,7 +308,7 @@ could not be verified.
 
 ## 12. Deployment (Phase 5)
 
-- **Install:** copy `src/external-agents/` (without `__pycache__/`, which the tests create there) to
+- **Install:** copy `src/external-agents/` (the adapter and the tests no longer write `__pycache__/` into it) to
   `~/.claude/skills/external-agents/`. Add the allow rule
   to `~/.claude/settings.json` (backed up first, approved by you).
 - **Run records:** go to `%LOCALAPPDATA%\xagent`.

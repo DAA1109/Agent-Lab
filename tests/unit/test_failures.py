@@ -95,19 +95,20 @@ class DetectionEndToEndTests(unittest.TestCase):
         self.assertEqual(r.code, 10)
         self.assertIn(("model_mismatch", "transcript"), self.kinds(r))
 
-    def test_self_reported_limitations_and_infrastructure_requests(self):
+    def test_self_reported_limitations_and_requirements(self):
         sb = Sandbox(self)
         r = sb.run(scenario="self_limitations")
         self.assertEqual(r.code, 10)
         self.assertIn(("self_reported", "agent_report"), self.kinds(r))
-        self.assertIn("pytest", r.data["infrastructure_requests"])
+        self.assertEqual([(q["severity"], "pytest" in q["text"]) for q in r.data["requirements"]],
+                         [("optional", True)])
 
     def test_heuristic_denial_in_prose(self):
         sb = Sandbox(self)
         r = sb.run(scenario="heuristic_denial")
         self.assertEqual(r.code, 10)
         self.assertIn(("permission", "heuristic"), self.kinds(r))
-        self.assertTrue(any("report sections" in w for w in r.data["warnings"]))
+        self.assertTrue(any("lacks the charter section" in w for w in r.data["warnings"]))
 
     def test_code_blocks_do_not_trigger_heuristics(self):
         sb = Sandbox(self)

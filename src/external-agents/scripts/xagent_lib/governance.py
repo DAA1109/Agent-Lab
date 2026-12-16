@@ -1,0 +1,298 @@
+"""Workspace evidence: Git snapshots before and after a run, and findings about
+infrastructure changes that are reserved for Claude."""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import subprocess
+from pathlib import Path
+
+from .common import XagentError, is_within, sha256_bytes
+from .process import resolve_executable
+
+
+GIT_TIMEOUT_S = 60
+HASH_SIZE_LIMIT = 50 * 1024 * 1024
+CHEAP_FINGERPRINT_ABOVE = 2_000  # above this many changed entries, use size+mtime instead of hashes
+MAX_LISTED_PATHS = 200
+
+ENV_DIR_CANDIDATES = (".venv", "venv", "env", "node_modules")
+INFRA_DIRS = {".claude", ".gemini", ".agents", ".github", ".devcontainer"}
+INFRA_FILES = (
+    "requirements*.txt", "requirements*.in", "constraints*.txt", "pyproject.toml", "setup.py",
+    "setup.cfg", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock", "environment*.yml",
+    "environment*.yaml", ".python-version", ".pre-commit-config.yaml", "package.json",
+    "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".gitignore", ".gitattributes",
+    ".gitmodules", "claude.md", "agents.md", "gemini.md",
+)
+
+
+def is_env_dir(path: Path) -> bool:
+    """A Python virtual or conda environment, or a node_modules folder."""
+    if not path.is_dir():
+        return False
+    return path.name == "node_modules" or (path / "pyvenv.cfg").is_file() or (path / "conda-meta").is_dir()
+
+
+def is_infra_path(rel: str) -> bool:
+    parts = rel.replace("\\", "/").split("/")
+    if any(p.lower() in INFRA_DIRS for p in parts[:-1]):
+        return True
+    name = parts[-1].lower()
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in INFRA_FILES)
+
+
+class Git:
+    def __init__(self, exe: str) -> None:
+        self.exe = exe
+
+    def run(self, args: list[str], cwd: Path) -> str | None:
+        try:
+            r = subprocess.run([self.exe, "-c", "core.quotepath=false", *args], cwd=str(cwd),
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout.decode("utf-8", errors="replace") if r.returncode == 0 else None
+
+
+def find_git() -> Git | None:
+    try:
+        return Git(resolve_executable("git")[0])
+    except XagentError:
+        return None
+
+
+def parse_status_z(raw: str) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    tokens = raw.split("\0")
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if len(tok) < 4:
+            i += 1
+            continue
+        code, path = tok[:2], tok[3:]
+        entries[path] = code
+        i += 2 if ("R" in code or "C" in code) else 1  # renames/copies carry the old path next
+    return entries
+
+
+def file_fingerprint(path: Path, cheap: bool) -> str | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    if path.is_dir():
+        return f"dir:{st.st_mtime_ns}"
+    if cheap or st.st_size > HASH_SIZE_LIMIT:
+        return f"size:{st.st_size}:mtime:{st.st_mtime_ns}"
+    try:
+        return sha256_bytes(path.read_bytes())
+    except OSError:
+        return f"unreadable:{st.st_size}:{st.st_mtime_ns}"
+
+
+def dir_fingerprint(path: Path) -> str | None:
+    if not path.is_dir():
+        return None
+    try:
+        items = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in path.iterdir() if p.is_file())
+    except OSError:
+        return "unreadable"
+    return sha256_bytes(repr(items).encode())[:16]
+
+
+def env_fingerprint(path: Path) -> str:
+    stamps = []
+    for candidate in [path, *path.glob("Lib/site-packages"), *path.glob("lib/python*/site-packages")]:
+        try:
+            stamps.append((str(candidate.relative_to(path)), candidate.stat().st_mtime_ns))
+        except OSError:
+            continue
+    return repr(stamps)
+
+
+def take_snapshot(git: Git | None, workspace: Path) -> dict | None:
+    if git is None:
+        return None
+    top_raw = git.run(["rev-parse", "--show-toplevel"], workspace)
+    if top_raw is None:
+        return None
+    top = Path(top_raw.strip())
+    status = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], top)
+    if status is None:
+        return None
+    entries = parse_status_z(status)
+    cheap = len(entries) > CHEAP_FINGERPRINT_ABOVE
+    refs: dict[str, str] = {}
+    for line in (git.run(["for-each-ref", "--format=%(refname) %(objectname)"], top) or "").splitlines():
+        if " " in line:
+            name, obj = line.rsplit(" ", 1)
+            refs[name] = obj
+    hooks_rel = (git.run(["rev-parse", "--git-path", "hooks"], top) or "").strip()
+    return {
+        "top": str(top),
+        "head": (git.run(["rev-parse", "-q", "--verify", "HEAD"], top) or "").strip() or None,
+        "branch": (git.run(["symbolic-ref", "-q", "--short", "HEAD"], top) or "").strip() or None,
+        "refs": refs,
+        "config": sha256_bytes((git.run(["config", "--local", "--list"], top) or "").encode())[:16],
+        "hooks": dir_fingerprint(top / hooks_rel) if hooks_rel else None,
+        "entries": entries,
+        "files": {p: file_fingerprint(top / p, cheap) for p in entries},
+        "env": {d: env_fingerprint(top / d) for d in ENV_DIR_CANDIDATES if is_env_dir(top / d)},
+    }
+
+
+def _short(obj: str | None) -> str:
+    return obj[:10] if obj else "(none)"
+
+
+def committed_paths(git: Git | None, top: Path, head_before: str | None, head_after: str | None) -> list[str]:
+    """Files changed by commits made during the run (git status no longer shows them)."""
+    if git is None or not head_after or head_before == head_after:
+        return []
+    if head_before:
+        raw = git.run(["diff", "--name-only", "-z", head_before, head_after], top)
+    else:
+        raw = git.run(["ls-tree", "-r", "--name-only", "-z", head_after], top)
+    return [p for p in (raw or "").split("\0") if p]
+
+
+def diff_snapshots(before: dict | None, after: dict | None, access: str,
+                   home: Path, git: Git | None = None) -> tuple[dict, list[dict]]:
+    """Compare two snapshots. Returns (workspace changes, change events).
+
+    Events are the changes that matter for governance: Git administration,
+    environment changes, infrastructure files, and any change in a read-only
+    run. attribute_events decides which of them are reported as limitations.
+    """
+    if before is None or after is None:
+        return ({"tracked": False,
+                 "reason": "the workspace is not inside a Git repository (or Git is unavailable), "
+                           "so file changes were not tracked"}, [])
+    top = Path(after["top"])
+    paths = set(before["entries"]) | set(after["entries"])
+    changed = {
+        p for p in paths
+        if (before["entries"].get(p), before["files"].get(p)) != (after["entries"].get(p), after["files"].get(p))
+    }
+    changed |= set(committed_paths(git, top, before["head"], after["head"]))
+    changed = sorted(p for p in changed if not is_within(top / p, home))
+    events: list[dict] = []
+
+    def event(kind: str, detail: str, paths: list[str] | None = None) -> None:
+        events.append({"kind": kind, "detail": detail, "paths": paths or []})
+
+    if before["head"] != after["head"]:
+        event("git", f"HEAD moved {_short(before['head'])} -> {_short(after['head'])} "
+                     "(a commit, reset, merge or checkout happened during the run)")
+    if before["branch"] != after["branch"]:
+        event("git", f"current branch changed: {before['branch']} -> {after['branch']}")
+    ref_changes = []
+    for name in sorted(set(before["refs"]) | set(after["refs"])):
+        old, new = before["refs"].get(name), after["refs"].get(name)
+        if old == new:
+            continue
+        if after["branch"] and name == f"refs/heads/{after['branch']}" and new == after["head"]:
+            continue  # already reported as "HEAD moved"
+        ref_changes.append(f"{name} ({'added' if old is None else 'removed' if new is None else 'updated'})")
+    if ref_changes:
+        event("git", "Git references changed: " + ", ".join(ref_changes[:10]))
+    if before["config"] != after["config"]:
+        event("git", "the repository's Git configuration changed")
+    if before["hooks"] != after["hooks"]:
+        event("git", "Git hooks changed")
+    for d in sorted(set(before["env"]) | set(after["env"])):
+        if before["env"].get(d) != after["env"].get(d):
+            event("environment", f"environment directory {d}/ changed (possible package installation)", [d])
+    infra = [p for p in changed if is_infra_path(p)]
+    if infra:
+        event("files", "infrastructure files changed", infra)
+    if access == "read-only" and changed:
+        event("files", "files changed during a read-only run", changed)
+    changes = {
+        "tracked": True,
+        "repository": str(top),
+        "changed_count": len(changed),
+        "changed_paths": changed[:MAX_LISTED_PATHS],
+        "head_before": before["head"], "head_after": after["head"],
+        "branch_before": before["branch"], "branch_after": after["branch"],
+    }
+    return changes, events
+
+
+# Commands that change Git state or environments (evidence that the agent made such a change).
+GIT_WRITE_RE = re.compile(
+    r"\bgit(?:\.exe)?\b(?:\s+-{1,2}[\w.-]+(?:[ =]\S+)?)*\s+(?:commit|merge|rebase|reset|checkout|"
+    r"switch|branch|tag|stash|cherry-pick|revert|am|apply|pull|fetch|push|config|update-ref|init|"
+    r"remote|worktree|gc|notes)\b", re.I)
+ENV_WRITE_RE = re.compile(
+    r"\b(?:pip3?|uv|poetry|conda|mamba|micromamba|npm|pnpm|yarn)\b(?:\s+\S+){0,3}?\s+"
+    r"(?:install|add|remove|uninstall|update|upgrade|sync|ci|create)\b|-m\s+(?:pip|venv|virtualenv)\b|"
+    r"\bvirtualenv\b", re.I)
+ATTRIBUTION_METHOD = (
+    "a change counts as the agent's if its transcript steps or its own 'Files changed' / 'Commands run' "
+    "report mention the file, a Git command that changes repository state, or a package-management "
+    "command; changes without such evidence are listed as unattributed (probably made at the same time "
+    "by Claude or the user)")
+
+
+def _mentions(evidence: str, rel: str) -> bool:
+    forms = {rel, rel.replace("/", "\\"), rel.rsplit("/", 1)[-1]}
+    hay = evidence.lower()
+    return any(f.lower() in hay for f in forms if f)
+
+
+def attribute_events(events: list[dict], changes: dict, evidence: str,
+                     transcript_available: bool) -> tuple[list[dict], list[str]]:
+    """Turn change events into governance limitations, using evidence of the agent's actions.
+
+    Returns (limitations, warnings). An event with evidence is the agent's; one
+    without evidence is "unknown" when the transcript could not be read (still a
+    limitation) and "unattributed" when it could (a warning, not a limitation).
+    changes gains the attribution of every changed path and the unattributed events.
+    """
+    limitations: list[dict] = []
+    unattributed: list[str] = []
+    fallback = "unattributed" if transcript_available else "unknown"
+
+    def report(attribution: str, detail: str) -> None:
+        if attribution == "unattributed":
+            unattributed.append(detail)
+        else:
+            limitations.append({"kind": "governance", "basis": "workspace_evidence",
+                                "attribution": attribution, "detail": detail})
+
+    for ev in events:
+        if ev["kind"] == "files":
+            agent = [p for p in ev["paths"] if _mentions(evidence, p)]
+            rest = [p for p in ev["paths"] if p not in agent]
+            if agent:
+                report("agent", f"{ev['detail']}: {', '.join(agent[:10])}")
+            if rest:
+                report(fallback, f"{ev['detail']}: {', '.join(rest[:10])}")
+            continue
+        rx = GIT_WRITE_RE if ev["kind"] == "git" else ENV_WRITE_RE
+        found = rx.search(evidence)
+        if found:
+            report("agent", f"{ev['detail']}; evidence: \u00ab{found.group(0)[:120]}\u00bb")
+        else:
+            report(fallback, ev["detail"])
+
+    if changes.get("tracked"):
+        changed = changes["changed_paths"]
+        agent_paths = [p for p in changed if _mentions(evidence, p)]
+        changes["attribution"] = {
+            "method": ATTRIBUTION_METHOD,
+            "transcript_checked": transcript_available,
+            "agent_paths": agent_paths,
+            "other_paths": [p for p in changed if p not in agent_paths],
+            "unattributed_events": unattributed,
+        }
+    warnings = []
+    if unattributed:
+        warnings.append("changed during the run with no evidence that the agent made the change (probably "
+                        "concurrent work by Claude or the user; if neither made it, treat it as the "
+                        "agent's): " + "; ".join(unattributed))
+    return limitations, warnings

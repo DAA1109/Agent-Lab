@@ -14,6 +14,8 @@ They are marked ASSUMED below; the live tests confirm or correct them.
 Other environment variables:
   FAKE_AGY_ARGV_OUT  file that receives the parsed command line as JSON
   FAKE_AGY_PID_FILE  file that receives "<own pid> <child pid>" (scenario hang)
+  FAKE_AGY_STARTED_FILE  file written when a run starts
+  FAKE_AGY_SLEEP     seconds to wait before replying (any scenario)
 """
 
 from __future__ import annotations
@@ -31,9 +33,22 @@ VALUE_FLAGS = {"-p", "--model", "--mode", "--output-format", "--print-timeout", 
 BOOL_FLAGS = {"--sandbox", "--disable-slash-commands"}
 
 CHARTER_REPLY = (
-    "Work finished.\n\n## Summary\nDone.\n\n## Files changed\nnone\n\n## Commands run\nnone\n\n"
-    "## Limitations\nnone\n\n## Infrastructure requests\nnone\n\n## Open questions\nnone\n"
+    "Work finished.\n\n## Status\ncompleted: the task is done.\n\n## Summary\nDone.\n\n"
+    "## Files changed\nnone\n\n## Commands run\nnone\n\n## Requirements\nnone\n\n"
+    "## Limitations\nnone\n\n## Open questions\nnone\n"
 )
+CHARTER_V1_REPLY = (
+    "Work finished.\n\n## Summary\nDone.\n\n## Files changed\nnone\n\n## Commands run\nnone\n\n"
+    "## Limitations\nnone\n\n## Infrastructure requests\n- Please add pytest to the development "
+    "dependencies.\n\n## Open questions\nnone\n"
+)
+
+
+def reply(status: str = "completed: the task is done.", requirements: str = "none",
+          limitations: str = "none") -> str:
+    return (CHARTER_REPLY.replace("completed: the task is done.", status)
+            .replace("## Requirements\nnone", "## Requirements\n" + requirements)
+            .replace("## Limitations\nnone", "## Limitations\n" + limitations))
 
 
 def parse(argv: list[str]) -> dict:
@@ -100,6 +115,9 @@ def main() -> int:
         Path(argv_out).write_text(json.dumps({"argv": argv, "parsed": opts, "cwd": os.getcwd()},
                                              ensure_ascii=False), encoding="utf-8")
 
+    started = os.environ.get("FAKE_AGY_STARTED_FILE")
+    if started:  # tells a test that the adapter has taken its "before" snapshot
+        Path(started).write_text("started", encoding="utf-8")
     response = CHARTER_REPLY
     status = "SUCCESS"
     exit_code = 0
@@ -147,6 +165,11 @@ def main() -> int:
         Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
         time.sleep(120)
         return 0
+    elif scenario == "leave_child":  # a background process that outlives the CLI (pipes not inherited)
+        child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
     elif scenario == "transcript_denied":  # ASSUMED step type and status names
         steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL", "status": "DENIED",
                          "content": "python -m unittest"})
@@ -154,11 +177,26 @@ def main() -> int:
     elif scenario == "model_mismatch":
         steps[1]["model"] = "gemini-4-neon-low"
     elif scenario == "self_limitations":
-        response = CHARTER_REPLY.replace(
-            "## Limitations\nnone",
-            "## Limitations\n- The test suite was not run: the command needed an approval.").replace(
-            "## Infrastructure requests\nnone",
-            "## Infrastructure requests\n- Please add pytest to the development dependencies.")
+        response = reply(limitations="- The test suite was not run: the command needed an approval.",
+                         requirements="- [optional] pytest in the development dependencies: nicer output.")
+    elif scenario == "paused_blocking":
+        response = reply(status="paused: the reference data directory is not available.",
+                         requirements="- [blocking] read access to the golden files directory: the expected "
+                                      "outputs are there; I prepared the test skeleton meanwhile.\n"
+                                      "- [optional] a faster fixture loader.")
+    elif scenario == "quality_requirement":
+        response = reply(requirements="- **[quality]** numpy in the project environment: without it I "
+                                      "used a slower pure-Python loop.")
+    elif scenario == "optional_requirement":
+        response = reply(requirements="- [optional] a linter configuration: style checks would help.")
+    elif scenario == "partial":
+        response = reply(status="partial: two of the three functions are done.")
+    elif scenario == "paused_no_requirement":
+        response = reply(status="Paused - waiting for Claude.")
+    elif scenario == "no_status":
+        response = CHARTER_REPLY.replace("## Status\ncompleted: the task is done.\n\n", "")
+    elif scenario == "v1_reply":
+        response = CHARTER_V1_REPLY
     elif scenario == "heuristic_denial":
         response = "I was unable to run the tests because the command was denied by the sandbox."
     elif scenario == "code_block_only":
@@ -170,18 +208,29 @@ def main() -> int:
         print(json.dumps({"conversation_id": conversation_id, "status": "SUCCESS", "response": CHARTER_REPLY,
                           "duration_seconds": 0.01, "num_turns": 1, "usage": {"total_tokens": 1}}))
         return 0
-    elif scenario == "git_commit":
+    elif scenario in ("git_commit", "git_commit_unlogged"):
         Path("neon_note.txt").write_text("note\n", encoding="utf-8")
         git("add", "neon_note.txt")
         git("commit", "-q", "-m", "commit made by the fake agent")
+        if scenario == "git_commit":  # ASSUMED step type and field names for tool calls
+            steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL",
+                             "content": "git commit -q -m 'commit made by the fake agent'"})
     elif scenario == "edit_file":
         Path("edited_by_agent.txt").write_text("edited\n", encoding="utf-8")
+        steps.insert(1, {"type": "CODE_ACTION", "source": "MODEL", "content": "write edited_by_agent.txt"})
     elif scenario == "edit_infra":
         Path("requirements.txt").write_text("pytest\n", encoding="utf-8")
+        steps.insert(1, {"type": "CODE_ACTION", "source": "MODEL", "content": "write requirements.txt"})
+    elif scenario == "asks_for_commit":  # does nothing itself; its reply asks Claude to commit
+        response = reply(requirements="- [optional] please run git commit -m 'feature' for me")
+        steps[1]["content"] = response
+
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")
 
+    if os.environ.get("FAKE_AGY_SLEEP"):  # gives a test time to make concurrent changes
+        time.sleep(float(os.environ["FAKE_AGY_SLEEP"]))
     write_transcript(conversation_id, steps)
     print(json.dumps({"conversation_id": conversation_id, "status": status, "response": response,
                       "duration_seconds": 0.01, "num_turns": 1,

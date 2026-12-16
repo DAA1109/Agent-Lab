@@ -8,7 +8,7 @@ real agent CLI is started.
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import json
 import os
 import shutil
@@ -21,19 +21,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-XAGENT = ROOT / "src" / "external-agents" / "scripts" / "xagent.py"
+SCRIPTS = ROOT / "src" / "external-agents" / "scripts"
+XAGENT = SCRIPTS / "xagent.py"
 FAKE_AGY = ROOT / "tests" / "fakes" / "fake_agy.py"
 CHARTER = ROOT / "src" / "external-agents" / "config" / "charter.md"
 GIT_ID = ["-c", "user.name=xagent-test", "-c", "user.email=xagent-test@example.invalid"]
 
 
-def load_xagent():
-    """Import xagent.py as a module (its folder name is not a Python package)."""
-    spec = importlib.util.spec_from_file_location("xagent_under_test", XAGENT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["xagent_under_test"] = module
-    spec.loader.exec_module(module)
-    return module
+def import_lib(module: str):
+    """Import a module of the adapter package (xagent_lib) from the source tree.
+
+    Bytecode writing is switched off first, as in the entry script, so the tests
+    leave no __pycache__ in the skill folder.
+    """
+    sys.dont_write_bytecode = True
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    return importlib.import_module(f"xagent_lib.{module}")
 
 
 def remove_tree(path: Path) -> None:
@@ -75,6 +79,7 @@ class Sandbox:
         self.dir = Path(tempfile.mkdtemp(prefix="xagent-test-"))
         testcase.addCleanup(remove_tree, self.dir)
         self.home = self.dir / "home"
+        self.claude_dir = self.dir / "claude-config"
         self.ws = self.dir / "workspace"
         self.ws.mkdir()
         self.argv_out = self.dir / "fake_argv.json"
@@ -106,6 +111,8 @@ class Sandbox:
     def env(self, scenario: str, extra: dict | None = None) -> dict:
         env = dict(os.environ)
         env.update({"XAGENT_HOME": str(self.home), "XAGENT_REGISTRY": str(self.registry),
+                    # Claude's user settings are read for additionalDirectories: use a test folder
+                    "CLAUDE_CONFIG_DIR": str(self.claude_dir),
                     "FAKE_AGY_SCENARIO": scenario, "FAKE_AGY_ARGV_OUT": str(self.argv_out),
                     "FAKE_AGY_PID_FILE": str(self.pid_file),
                     "FAKE_AGY_TRANSCRIPT_TEMPLATE": self.transcript_template})
@@ -118,8 +125,9 @@ class Sandbox:
         return path
 
     def xagent(self, *args: str, scenario: str = "success", cwd: Path | None = None,
-               env_extra: dict | None = None, timeout: float = 120) -> Result:
-        r = subprocess.run([sys.executable, "-I", str(XAGENT), *args], cwd=cwd or self.ws,
+               env_extra: dict | None = None, timeout: float = 120,
+               script: Path = XAGENT) -> Result:
+        r = subprocess.run([sys.executable, "-I", str(script), *args], cwd=cwd or self.ws,
                            env=self.env(scenario, env_extra), capture_output=True, timeout=timeout)
         stdout = r.stdout.decode("utf-8")  # strict on purpose: xagent must always write UTF-8
         try:

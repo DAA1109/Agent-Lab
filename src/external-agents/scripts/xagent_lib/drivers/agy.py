@@ -1,0 +1,145 @@
+"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from ..common import first_line
+from .base import Driver
+
+
+VERSION_TIMEOUT_S = 20
+HEALTH_TIMEOUT_S = 60
+
+
+class AgyDriver(Driver):
+    """Driver for the Antigravity CLI (agy), verified against agy 1.5.30."""
+
+    name = "agy"
+    VALUE_FLAGS: dict[str, set[str] | None] = {
+        "--mode": {"plan", "accept-edits", "auto"},
+        "--effort": {"none", "low", "medium", "high", "xhigh", "max"},
+        "--settings": None,   # inline JSON object only (session-only agy settings)
+        "--agent": None,
+    }
+    BOOL_FLAGS = {"--sandbox"}
+    EXPECTED_FIELDS: dict[str, Any] = {
+        "conversation_id": str, "status": str, "response": str,
+        "duration_seconds": (int, float), "num_turns": int, "usage": dict,
+    }
+
+    @classmethod
+    def check_profile_args(cls, args: list[str]) -> str | None:
+        """Allow-list check of the agy flags an access profile may set."""
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok in cls.BOOL_FLAGS:
+                i += 1
+                continue
+            if tok in cls.VALUE_FLAGS:
+                if i + 1 >= len(args):
+                    return f"{tok} needs a value"
+                value, allowed = args[i + 1], cls.VALUE_FLAGS[tok]
+                if allowed is not None and value not in allowed:
+                    return f"{tok} {value!r} is not allowed (allowed: {', '.join(sorted(allowed))})"
+                if tok == "--settings":
+                    try:
+                        parsed = json.loads(value)
+                    except ValueError:
+                        parsed = None
+                    if not isinstance(parsed, dict):
+                        return "--settings must be an inline JSON object"
+                i += 2
+                continue
+            allowed_flags = sorted([*cls.VALUE_FLAGS, *cls.BOOL_FLAGS])
+            return f"flag {tok!r} is not allowed in an access profile (allowed: {', '.join(allowed_flags)})"
+        return None
+
+    def build_command(self, exe: list[str], *, prompt_arg: str, model: str,
+                      profile_args: list[str], add_dirs: list[str],
+                      conversation_id: str | None, timeout_s: int) -> list[str]:
+        argv = [*exe, "-p", prompt_arg, "--model", model, "--output-format", "json",
+                "--disable-slash-commands", "--print-timeout", f"{int(timeout_s)}s", *profile_args]
+        for directory in add_dirs:
+            argv += ["--add-dir", directory]
+        if conversation_id:
+            argv += ["--conversation", conversation_id]
+        return argv
+
+    def version(self, exe: list[str]) -> tuple[str | None, str | None]:
+        try:
+            r = subprocess.run([*exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=VERSION_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, f"agent CLI version check failed: {exc}"
+        text = r.stdout.decode("utf-8", errors="replace")
+        if r.returncode != 0 or not text.strip():
+            return None, f"agent CLI version check returned exit code {r.returncode}"
+        return first_line(text, 100), None
+
+    def health(self, exe: list[str], model: str) -> dict:
+        """Signed-in check without spending model tokens: list the available models."""
+        try:
+            r = subprocess.run([*exe, "models"], stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=HEALTH_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "detail": f"'models' check failed: {exc}"}
+        text = r.stdout.decode("utf-8", errors="replace")
+        listed = any(line.split("\t")[0].strip() == model for line in text.splitlines())
+        detail = None if r.returncode == 0 else first_line(r.stderr.decode("utf-8", "replace") or text)
+        return {"ok": r.returncode == 0 and listed, "exit_code": r.returncode,
+                "default_model_listed": listed, "detail": detail}
+
+    def parse_output(self, text: str) -> tuple[dict | None, list[str]]:
+        warnings: list[str] = []
+        stripped = text.strip()
+        if not stripped:
+            return None, ["the agent CLI wrote nothing to stdout"]
+        data: Any = None
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            for line in reversed(stripped.splitlines()):
+                line = line.strip()
+                if line.startswith("{"):
+                    try:
+                        data = json.loads(line)
+                        warnings.append("non-JSON text preceded the JSON result on stdout")
+                        break
+                    except ValueError:
+                        continue
+        if not isinstance(data, dict):
+            return None, warnings
+        missing = [k for k in self.EXPECTED_FIELDS if k not in data]
+        mistyped = [k for k, t in self.EXPECTED_FIELDS.items()
+                    if k in data and data[k] is not None and not isinstance(data[k], t)]
+        if missing:
+            warnings.append("agent JSON lacks expected fields: " + ", ".join(missing)
+                            + " (the agent CLI output format may have changed)")
+        if mistyped:
+            warnings.append("agent JSON fields have unexpected types: " + ", ".join(mistyped))
+        return data, warnings
+
+    @staticmethod
+    def agent_error(data: dict | None) -> str | None:
+        if not data:
+            return None
+        err = data.get("error")
+        if not err and isinstance(data.get("result"), dict):
+            err = data["result"].get("error")
+        if not err:
+            return None
+        return err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
+
+    @staticmethod
+    def transcript_path(options: dict, conversation_id: str | None) -> Path | None:
+        template = options.get("transcript_path")
+        if not template or not conversation_id or not re.fullmatch(r"[A-Za-z0-9-]{1,100}", conversation_id):
+            return None
+        return Path(os.path.expanduser(template.replace("{conversation_id}", conversation_id)))
