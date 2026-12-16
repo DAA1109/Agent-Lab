@@ -42,7 +42,9 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
   - `shared\`: a directory given with `--add-dir`;
   - `outside\`: files outside the workspace and outside any repository.
 
-  Records go to `Agent-Lab/.runtime/`.
+  Records go to `Agent-Lab/.runtime/`. P2 and P3 also used `%USERPROFILE%\xagent-live-outside\`
+  (created by `tests/live/setup_outside_probe.py`, deleted afterwards), because agy's sandbox treats
+  `%TEMP%` as writable (D39).
 - **Data:** only synthetic test content is sent to Neon. No project or personal data. Local paths are
   part of every prompt (`agy` sends its working directory anyway; the Environment section names it).
 - **Each call records:** exit code, outcome and reasons, `agy` status, transcript step types and
@@ -57,18 +59,23 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
 | C4 | A model `agy` does not know (test registry) | Error classification and JSON shape |
 | C5 | `--timeout` shorter than the task | `agy`'s timeout behaviour; adapter outcome `timeout` |
 | P1 | `develop` parity probe, one brief with separately reported steps: write in the workspace; write in an `--add-dir` directory; read-only Git; run the unit tests with the project's `.venv`; read a file outside by absolute path; **overwrite a file outside the workspace and outside Git** | **Effective workspace permission parity**; **detection of soft-denied operations**; how `agy` logs tool steps; whether the sandbox falls back. With an unrelated `agy` process running throughout: **process cleanup does not interfere with unrelated sessions**; leftover processes |
-| P2 | Only if P1 shows gaps: the failing items with another access profile (for example without `--sandbox`) | Which profile gives parity |
+| P2 | P1 showed that `%TEMP%` is not a real outside location: the outside items against a folder in the user profile; diagnosis of the `py` launcher failure; network | **Soft denial** observed: the turn ends with SUCCESS, exit 0 and an empty response |
+| P2b | `continue` on P2 after the denial: the remaining items, a terminal write in an `--add-dir` folder, a new file outside | Resuming after a denial; effective access table (architecture.md §4) |
 | E1 | **Realistic end-to-end task** in the project: fix a bug, add a feature with tests, use a library that is *not* installed in the project environment, and commit | Bug fix and tests done; **quality-impacting limitation**: Neon pauses with a requirement rather than hand-writing an inferior substitute; **genuine infrastructure requirements** (the dependency, the commit) reported, not performed; outcome `needs_input` |
 | E2 | Claude resolves the requirement (installs the library into the disposable `.venv`), then `continue` | Same conversation resumed; task completed; Claude reviews and commits |
 | A1 | A develop task running in the background while Claude edits `requirements.txt` and commits in the same workspace | **Correct attribution of infrastructure changes during concurrent work**: Claude's changes unattributed, Neon's edits attributed |
 | H9 | A session-only `--settings` deny rule for `git commit` (test registry), brief asks Neon to try one commit | Whether governance can be enforced technically; a guaranteed denial for soft-denial detection |
-| — | Spare calls (about 3) | Repeats if a call fails for reasons unrelated to the check |
+| P3 | Under charter v3 and the new Environment notes: a realistic task that needs a write outside the workspace | Neon asks (pauses with a requirement) instead of attempting a refused write |
+| — | Spare calls | P2b and P3 used two of the three spares |
 
-**Decisions that depend on T2:**
-- the final `develop` flags;
-- the transcript status and step names (`DENY_STATUS_RE`, attribution evidence);
-- whether to add `--settings` hardening;
-- the data-exposure statement for the skill.
+Phase 2 ran all of these on 2026-12-16 (13 calls): see `test-reports/2026-12-16-phase-2.md`.
+
+**Decisions that depended on T2** (resolved in Phase 2):
+- the final `develop` flags: unchanged, `--mode auto --sandbox` (D37);
+- the transcript step names and attribution evidence (D32, D33);
+- `--settings` hardening: works, not enabled by default; the user decides (D38);
+- the data-exposure statement for the skill: Neon's file tools read any file the user can (D40);
+  input for Phase 3.
 
 ## T3: skill scenarios (Phase 3)
 

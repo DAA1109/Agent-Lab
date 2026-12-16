@@ -114,11 +114,13 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
      receives a short pointer to it, and the folder is added with `--add-dir` (*file transport*).
 5. Fixed `agy` flags:
    - `--output-format json`;
-   - `--disable-slash-commands` (a brief starting with "/" is never run as a command);
    - `--print-timeout <timeout>s`;
    - `--model`;
    - the access profile's flags;
    - `--conversation <id>` for follow-ups.
+
+   `--disable-slash-commands` is not used: with agy 1.5.32 it makes `--mode plan` ineffective (live C1).
+   Instead, a brief that starts with "/" gets a one-line guard so it is never run as a slash command.
 
 ### Workspace and access
 
@@ -132,17 +134,17 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
     `.claude/settings.json` and `settings.local.json`) are passed to Neon as `--add-dir`. The settings
     are only read. `--no-inherit-dirs` switches this off;
   - the first prompt carries an **Environment section**: operating system, workspace, Git branch, extra
-    directories, the project's virtual-environment interpreter, and the instruction to report a
-    requirement rather than work around missing access, tools or packages;
+    directories, the project's virtual-environment interpreter, the base interpreter by path, the
+    driver's notes on what the agent's tools cannot do under the access profile (Phase 2), and the
+    instruction to report a requirement rather than work around missing access, tools or packages;
   - `continue --add-dir` grants further directories in the middle of a task, for example to resolve a
     requirement;
-  - whether these give Neon *effective* access equal to Claude's is verified live in Phase 2, not
-    assumed.
+  - effective access was verified live in Phase 2 (table below).
 - **Access profiles** are defined in the registry, and each is an allow-listed set of `agy` flags:
 
 | Profile | `agy` flags | Use |
 |---|---|---|
-| `develop` (default) | `--mode auto --sandbox` | Ordinary development. `agy`'s auto mode approves routine actions and escalates risky ones. Headless, an escalation is denied, and the adapter detects the denial. **Provisional** until the Phase 2 tests. |
+| `develop` (default) | `--mode auto --sandbox` | Ordinary development. Validated live in Phase 2 (agy 1.5.32): see below. |
 | `read-only` | `--mode plan --sandbox` | Tasks whose deliverable is analysis only (verified headless on 2026-12-14) |
 
 - **Profile flag allow-list:** `--mode` (`plan`, `accept-edits`, `auto`), `--sandbox`, `--effort`,
@@ -150,9 +152,28 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 - **Never allowed, whatever the registry says:** `--dangerously-skip-permissions`, `--continue`,
   `--remote-agent` and any other flag outside the allow-list.
 
+**Effective access under `develop`** (live, agy 1.5.32, Windows 11, 2026-12-16; P1, P2, P2b, H9):
+
+| Operation | File tools | Sandboxed terminal |
+|---|---|---|
+| Read and write in the workspace and `--add-dir` folders | yes | yes |
+| Run the project's tests with its `.venv` interpreter | — | yes |
+| Read files elsewhere (user profile, `%TEMP%`) | **yes, without asking** | profile: no ("Access is denied") |
+| Overwrite a file elsewhere in the user profile | **auto-denied; the turn ends** | no |
+| Create a new file elsewhere in the user profile | yes (agy's "non-replacing addition on a safe path") | no |
+| Write under `%TEMP%` | yes | yes |
+| Git commands that write to the repository (`git add`, `git commit`) | — | no (`.git/index.lock`: permission denied) |
+| Network | — | no (name resolution fails) |
+| `py` launcher | — | finds no Python (registry blocked); the interpreter works by path |
+
+Consequences built into the adapter: the Environment section states these limits and names the
+interpreters by path, and charter v3 asks Neon to report a requirement instead of attempting an action
+it expects to be refused (live P3: it did). Git administration and dependency installation are
+blocked by the sandbox itself, which backs up the charter's reservation for Claude.
+
 ## 5. Governance: instruction, detection, limits
 
-**Instruction.** The charter (`config/charter.md`, version 2) is placed before every brief. It sets out:
+**Instruction.** The charter (`config/charter.md`, version 3) is placed before every brief. It sets out:
 - Neon's development scope;
 - the tasks reserved for Claude;
 - how to report requirements, and when to pause (section 2);
@@ -177,42 +198,56 @@ is attributed before it is reported:
 
 | Attribution | When | Reported as |
 |---|---|---|
-| `agent` | Neon's transcript steps or its own "Files changed" / "Commands run" report mention the file, a state-changing Git command, or a package-management command | Governance limitation (exit 10), with the evidence |
+| `agent` | The paths and commands of Neon's state-changing tool calls, or its own "Files changed" / "Commands run" report, mention the file, a state-changing Git command, or a package-management command | Governance limitation (exit 10), with the evidence |
 | `unknown` | No such evidence, and the transcript could not be read | Governance limitation (conservative) |
 | `unattributed` | No such evidence, although the transcript was read | Warning and `workspace_changes.attribution`; not a limitation |
 
 The brief, Neon's thinking and its prose are not evidence: a reply asking Claude to run `git commit` is
-not evidence that Neon committed. Every changed path is listed, split into `agent_paths` and
+not evidence that Neon committed. Nor are file text, tool output (for example `git status` output,
+which names files Claude changed meanwhile), tool summaries and read-only tools (Phase 2, live C2/P1;
+confirmed in live A1). Every changed path is listed, split into `agent_paths` and
 `other_paths`.
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
 
-1. Nothing *prevents* Neon from running `git commit` or `pip install`. The adapter detects such actions
-   afterwards, and Claude handles the consequences.
+1. Under `develop` the sandbox happens to block Git writes and network access from Neon's terminal
+   (Phase 2, H9 and P2b), so `git commit` and `pip install` fail there. This is a property of agy's
+   sandbox, not a rule of ours: a profile without `--sandbox`, or a future agy version, would not block
+   them, and nothing blocks Neon's file tools from editing an infrastructure file. The adapter detects
+   such changes afterwards, and Claude handles the consequences.
 2. Attribution rests on evidence of Neon's actions. A change that Neon made without any trace in its
-   transcript or report (for example through a script that writes a file it never names) is reported
-   only as unattributed. How `agy` logs tool calls is verified in Phase 2.
+   tool calls or report (for example through a script that writes a file it never names) is reported
+   only as unattributed. A command that merely *names* a file Claude changed at the same time (for
+   example `Get-Content requirements.txt`) would wrongly attribute that change to Neon; this errs on the
+   side of reporting.
 3. Package installation is detected only coarsely: through the timestamps of environment folders inside
    the workspace. Installations elsewhere (user or global sites) are not seen.
 4. Ignored files (for example `.runtime/`, `.venv/` contents) are outside `git status` and are not
    listed.
-5. Optional hardening, to evaluate in Phase 2: `agy`'s session-only `--settings` could deny specific
-   commands (for example `git commit`). The rules would then be enforced and the denials would show in
-   the transcript, without changing `agy`'s own configuration. The access profiles already accept
-   `--settings`.
+5. Optional hardening, evaluated in Phase 2 (H9) and not enabled: a session-only `--settings` deny rule
+   (`command(regex:…git…commit…)`) refused `git commit` with "Matches user-configured deny rule". Unlike
+   an auto-denial it did not end the turn, and the transcript showed it. It would enforce the
+   reservation even without the sandbox, at the cost of maintaining command patterns. Decision for the
+   user (D38).
 
 ## 6. Detecting soft denials and incomplete work
 
 `agy` documents that headless runs *auto-deny* actions that need approval and still finish
-successfully. The adapter therefore never trusts `status: SUCCESS` alone. It combines several sources
-of evidence; any finding gives the outcome `success_with_limitations` and exit code 10.
+successfully. Observed in Phase 2 (P2), it is worse: the turn **ends** at the denial, with status
+`SUCCESS`, exit code 0, an empty response, a `denied_actions` field in the JSON and a notice on stderr;
+the rest of the task is not done. The adapter therefore never trusts `status: SUCCESS` alone. It
+combines several sources of evidence; any finding gives the outcome `success_with_limitations` and exit
+code 10, and a turn ended by a denial gives `needs_input` (exit 11) with a blocking requirement in the
+section `agent CLI` that names the denied action and step. Claude resolves it (for example with
+`continue --add-dir`) or tells Neon to go on without it; the conversation resumes normally (P2b).
+A denial by an explicit deny rule does not end the turn (H9).
 
 | Basis | Source | Strength |
 |---|---|---|
-| `transcript` | `agy`'s per-conversation `transcript.jsonl`: any step whose status is not `DONE`; also the model that actually answered | Structured. Its location is documented by `agy`; its schema is not, so the status names for denied steps are confirmed in Phase 2 |
-| `agent_json` | Denial-like fields in `agy`'s JSON, an `error` field next to `SUCCESS`, an empty response | Structured |
-| `stderr` | A mode or sandbox fallback warning (`agy` documents one for `--mode auto`) | Text pattern |
+| `transcript` | `agy`'s per-conversation `transcript.jsonl`. A tool step (`GENERIC`) with status `ERROR` is a permission finding if its error says so (observed: "permission check failed … user denied permission for write_file(…)", "Permission denied for command(…). Matches user-configured deny rule."); other tool errors are counted in `transcript.tool_errors`. Other non-`DONE` steps (e.g. a `CANCELED` planner step at a timeout) are `step_incomplete`. Also the model that answered | Structured; step names observed in Phase 2 |
+| `agent_json` | Denial-like fields in `agy`'s JSON (observed: `denied_actions`), an `error` field next to `SUCCESS`, an empty response | Structured |
+| `stderr` | agy's auto-deny notice (observed: "… headless mode cannot prompt for, so it was auto-denied"), a mode or sandbox fallback warning | Text pattern |
 | `agent_report` | The "Limitations" section required by the charter; also the Status and Requirements sections, which decide `needs_input` | Neon's own report |
 | `heuristic` | Denial or inability phrases in Neon's prose. Code blocks and the reported sections are excluded | Text pattern; false positives are possible and are labelled as heuristic |
 | `workspace_evidence` | The Git snapshots in section 5 | Structured |
