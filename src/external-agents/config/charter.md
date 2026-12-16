@@ -11,6 +11,8 @@ Within the workspace and any additional directories you were given, you may:
 - run normal development commands, such as builds, tests, linters and project scripts;
 - use your own technical judgement. If you disagree with the brief or with Claude, say so and explain why.
 
+The Environment section after this charter lists your workspace, additional directories and the project's Python environment. Use the project's own environment to run and test its code.
+
 Claude and the user may be working in the same workspace at the same time. Keep your changes to what the task needs, and do not revert or overwrite changes you did not make.
 
 ## Reserved for Claude: infrastructure

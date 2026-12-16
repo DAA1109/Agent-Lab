@@ -8,7 +8,7 @@ import platform
 import subprocess
 import traceback
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .common import (
@@ -44,13 +44,17 @@ CONTINUATION_NOTE = (
 )
 
 
-def compose_prompt(brief: str, charter: str | None, *, continuation: bool) -> str:
+def compose_prompt(brief: str, charter: str | None, *, continuation: bool,
+                   context: str | None = None) -> str:
+    """Charter, then the environment context, then the brief. Without the charter
+    (diagnostic runs) the brief is sent exactly as written."""
+    ctx = f"{context.strip()}\n\n---\n\n" if context else ""
     if charter is None:
         prompt = brief
     elif continuation:
-        prompt = f"{CONTINUATION_NOTE}\n\n---\n\n# Follow-up from Claude\n\n{brief.strip()}\n"
+        prompt = f"{CONTINUATION_NOTE}\n\n---\n\n{ctx}# Follow-up from Claude\n\n{brief.strip()}\n"
     else:
-        prompt = f"{charter.strip()}\n\n---\n\n# Task brief\n\n{brief.strip()}\n"
+        prompt = f"{charter.strip()}\n\n---\n\n{ctx}# Task brief\n\n{brief.strip()}\n"
     if prompt.startswith("-"):
         prompt = "\n" + prompt  # never let a prompt look like a command-line flag
     return prompt
@@ -70,6 +74,9 @@ class RunSpec:
     brief_text: str
     conversation_id: str | None = None
     parent_run_id: str | None = None
+    inherited_dirs: list[dict] = field(default_factory=list)   # from Claude's settings, with source
+    context: str | None = None                                 # Environment section or update note
+    setup_warnings: list[str] = field(default_factory=list)
 
     @property
     def driver(self) -> Driver:
@@ -228,7 +235,8 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     driver = spec.driver
     exe = resolve_executable(spec.cfg["executable"])
     charter_text, charter_meta = load_charter() if spec.use_charter else (None, None)
-    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id))
+    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
+                            context=spec.context)
     home = xagent_home()
     run_id = new_run_id(spec.agent_name)
     run_dir = run_dir_for(home, run_id)
@@ -239,7 +247,8 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     if dry_run:
         print_json({"schema": "xagent.dry_run/1", "dry_run": True, "agent": spec.agent_name,
                     "model": spec.model, "access": spec.access, "workspace": str(spec.workspace),
-                    "add_dirs": spec.add_dirs, "timeout_s": spec.timeout_s, "transport": transport,
+                    "add_dirs": spec.add_dirs, "inherited_dirs": spec.inherited_dirs,
+                    "warnings": spec.setup_warnings, "timeout_s": spec.timeout_s, "transport": transport,
                     "prompt_chars": len(prompt), "charter": charter_meta,
                     "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
                     "argv": shown, "cwd": str(spec.workspace),
@@ -261,7 +270,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "schema": RESULT_SCHEMA, "run_id": run_id, "parent_run_id": spec.parent_run_id,
         "label": spec.label, "agent": spec.agent_name, "driver": driver.name, "model": spec.model,
         "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
-        "transport": transport, "run_dir": str(run_dir),
+        "inherited_dirs": spec.inherited_dirs, "transport": transport, "run_dir": str(run_dir),
     }
     try:
         result = _execute_run(spec, exe, argv, run_dir, home, grace, started, charter_meta, base)
@@ -276,7 +285,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "response_truncated": False, "task_status": None, "requirements": [],
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION},
-                  "warnings": []}
+                  "warnings": list(spec.setup_warnings)}
     write_json(run_dir / "result.json", result)
     append_index(home, result)
     print_json(truncate_for_echo(result))
@@ -286,7 +295,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
 def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, home: Path,
                  grace: float, started: str, charter_meta: dict | None, base: dict) -> dict:
     driver = spec.driver
-    warnings: list[str] = []
+    warnings: list[str] = list(spec.setup_warnings)
     cli_version, version_warning = driver.version(exe)
     if version_warning:
         warnings.append(version_warning)

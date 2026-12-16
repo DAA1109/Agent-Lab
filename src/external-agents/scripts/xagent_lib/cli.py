@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import sys
 import tempfile
@@ -20,6 +21,10 @@ from .governance import find_git
 from .process import resolve_executable
 from .runner import RunSpec, execute, read_brief, resolve_dirs, resolve_workspace
 from .storage import load_result, run_dir_for, xagent_home
+from .workspace import (
+    added_dirs_note, claude_additional_dirs, environment_context, git_context,
+    project_environments,
+)
 from .drivers import DRIVERS
 
 
@@ -39,11 +44,31 @@ def cmd_run(args: argparse.Namespace) -> int:
     timeout_s = args.timeout if args.timeout is not None else cfg["default_timeout_s"]
     if not MIN_TIMEOUT_S <= timeout_s <= MAX_TIMEOUT_S:
         raise XagentError("usage_error", f"--timeout must be from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S} seconds")
+    workspace = resolve_workspace(args.workspace)
+    explicit_dirs = resolve_dirs(args.add_dir)
+    git_top, branch = git_context(find_git(), workspace)
+    inherited, setup_warnings = ([], []) if args.no_inherit_dirs else claude_additional_dirs(workspace, git_top)
+    add_dirs = merge_dirs(explicit_dirs, [d["path"] for d in inherited])
+    explicit_keys = {os.path.normcase(d) for d in explicit_dirs}
+    inherited = [d for d in inherited if os.path.normcase(d["path"]) not in explicit_keys]
+    context = environment_context(workspace, add_dirs, git_top, branch,
+                                  project_environments(workspace, git_top))
     spec = RunSpec(agent_name=args.agent, cfg=cfg, model=model, access=access, timeout_s=timeout_s,
-                   workspace=resolve_workspace(args.workspace), add_dirs=resolve_dirs(args.add_dir),
-                   label=args.label, use_charter=not args.no_charter,
-                   brief_text=read_brief(Path(args.brief_file)))
+                   workspace=workspace, add_dirs=add_dirs, label=args.label,
+                   use_charter=not args.no_charter, brief_text=read_brief(Path(args.brief_file)),
+                   inherited_dirs=inherited, context=context, setup_warnings=setup_warnings)
     return execute(spec, args.dry_run)
+
+
+def merge_dirs(first: list[str], second: list[str]) -> list[str]:
+    """Concatenate directory lists, dropping repeats (case-insensitively on Windows)."""
+    out, seen = [], set()
+    for d in [*first, *second]:
+        key = os.path.normcase(d)
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
@@ -64,11 +89,16 @@ def cmd_continue(args: argparse.Namespace) -> int:
     if not MIN_TIMEOUT_S <= timeout_s <= MAX_TIMEOUT_S:
         raise XagentError("usage_error", f"--timeout must be from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S} seconds")
     charter_used = bool((parent.get("versions") or {}).get("charter"))
+    parent_dirs = resolve_dirs(parent.get("add_dirs"))
+    add_dirs = merge_dirs(parent_dirs, resolve_dirs(args.add_dir))
+    new_dirs = add_dirs[len(parent_dirs):]
     spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
-                   timeout_s=timeout_s, workspace=workspace, add_dirs=resolve_dirs(parent.get("add_dirs")),
+                   timeout_s=timeout_s, workspace=workspace, add_dirs=add_dirs,
                    label=args.label or parent.get("label"), use_charter=charter_used,
                    brief_text=read_brief(Path(args.brief_file)),
-                   conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"])
+                   conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"],
+                   inherited_dirs=parent.get("inherited_dirs") or [],
+                   context=added_dirs_note(new_dirs) if new_dirs else None)
     return execute(spec, args.dry_run)
 
 
@@ -203,6 +233,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--add-dir", action="append", help="additional directory the agent may use (repeatable)")
     p.add_argument("--timeout", type=int, help="seconds before the agent CLI stops the turn")
     p.add_argument("--label", help="short label stored with the run")
+    p.add_argument("--no-inherit-dirs", action="store_true",
+                   help="do not give the agent the additional directories from Claude's settings")
     p.add_argument("--no-charter", action="store_true", help="send the brief without the operating charter (diagnostics only)")
     p.add_argument("--dry-run", action="store_true", help="show the planned command without running it")
     p.set_defaults(func=cmd_run)
@@ -210,6 +242,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("continue", help="send a follow-up in the conversation of an earlier run")
     p.add_argument("run_id")
     p.add_argument("--brief-file", required=True)
+    p.add_argument("--add-dir", action="append",
+                   help="give the agent another directory from now on, e.g. to resolve a requirement (repeatable)")
     p.add_argument("--timeout", type=int)
     p.add_argument("--label")
     p.add_argument("--dry-run", action="store_true")

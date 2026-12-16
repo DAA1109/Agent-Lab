@@ -79,6 +79,7 @@ class Sandbox:
         self.dir = Path(tempfile.mkdtemp(prefix="xagent-test-"))
         testcase.addCleanup(remove_tree, self.dir)
         self.home = self.dir / "home"
+        self.claude_dir = self.dir / "claude-config"
         self.ws = self.dir / "workspace"
         self.ws.mkdir()
         self.argv_out = self.dir / "fake_argv.json"
@@ -110,6 +111,8 @@ class Sandbox:
     def env(self, scenario: str, extra: dict | None = None) -> dict:
         env = dict(os.environ)
         env.update({"XAGENT_HOME": str(self.home), "XAGENT_REGISTRY": str(self.registry),
+                    # Claude's user settings are read for additionalDirectories: use a test folder
+                    "CLAUDE_CONFIG_DIR": str(self.claude_dir),
                     "FAKE_AGY_SCENARIO": scenario, "FAKE_AGY_ARGV_OUT": str(self.argv_out),
                     "FAKE_AGY_PID_FILE": str(self.pid_file),
                     "FAKE_AGY_TRANSCRIPT_TEMPLATE": self.transcript_template})
