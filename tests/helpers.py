@@ -122,8 +122,9 @@ class Sandbox:
         return path
 
     def xagent(self, *args: str, scenario: str = "success", cwd: Path | None = None,
-               env_extra: dict | None = None, timeout: float = 120) -> Result:
-        r = subprocess.run([sys.executable, "-I", str(XAGENT), *args], cwd=cwd or self.ws,
+               env_extra: dict | None = None, timeout: float = 120,
+               script: Path = XAGENT) -> Result:
+        r = subprocess.run([sys.executable, "-I", str(script), *args], cwd=cwd or self.ws,
                            env=self.env(scenario, env_extra), capture_output=True, timeout=timeout)
         stdout = r.stdout.decode("utf-8")  # strict on purpose: xagent must always write UTF-8
         try:
