@@ -80,6 +80,8 @@ override another agent's technical conclusions.
 
 Before every invocation the adapter compares the global CLAUDE.md (with its imports) and the charter
 with the last reviewed baseline. A change stops external delegation until Claude has reviewed whether
-the charter or the skill must change and recorded the review (`policy accept --review-note`). A
+the charter or the skill must change and recorded the review (`policy accept --review-note`).
+Changes go into the skill's source and are reinstalled, never edited in an installed copy; a
+reinstall under `~/.claude/` needs the user's approval. A
 missing or unreadable policy file is reported to the user. A change is never accepted only because it
 was detected, and the user's CLAUDE.md is never edited by this mechanism.

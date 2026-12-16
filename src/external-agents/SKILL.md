@@ -156,7 +156,11 @@ the charter with the last reviewed baseline. If it exits `12` with `policy_revie
 
 1. `policy status`: read what changed (diffs included).
 2. Decide whether the charter, this skill or the integration instructions must change so that they
-   still communicate the user's rules faithfully. Make the changes (they are yours to make).
+   still communicate the user's rules faithfully. Such changes are yours to make, in the skill's
+   source (the `source` folder in `.install-manifest.json` next to this file), never in this
+   installed copy: then reinstall with that repository's `tools/install.py`. Writing to an
+   installation under `~/.claude/` needs the user's approval: ask for that step, and keep the
+   delegation paused until the updated copy is installed. If nothing needs to change, go on.
 3. `policy accept --review-note "<what you checked and changed>"`. Never accept merely because a
    change was detected.
 4. Rerun the refused command, and tell the user in your report that a review took place and what it

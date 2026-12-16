@@ -337,8 +337,12 @@ When an invocation is refused with `policy_review_required`:
 2. Decide, rule by rule, whether the charter, the skill or the integration instructions must change.
    The test of §1.1 applies, and changes that are reserved or that need the user's approval follow the
    usual rules.
-3. Make the changes within Claude's authority. If the charter changes, that changes its digest too,
-   which is part of the same review.
+3. Make the changes within Claude's authority, in the skill's source (Agent-Lab's
+   `src/external-agents`, named as `source` in the installed copy's `.install-manifest.json`), never
+   in an installed copy, and reinstall. After user-level deployment the installed copy is under
+   `~/.claude/skills/`, so the reinstall needs the user's approval under the global CLAUDE.md; the
+   delegation stays paused until then. If the charter changes, that changes its digest too, which
+   is part of the same review.
 4. Record the review with `xagent policy accept --review-note "<what was checked and changed>"`. The
    note is required. A change is never accepted only because it was detected.
 5. Rerun the refused invocation automatically, because the task is still authorised. Tell the user in
