@@ -145,7 +145,8 @@ class AgyDriver(Driver):
 
     @staticmethod
     def environment_notes(profile_args: list[str]) -> list[str]:
-        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9).
+        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9) and the
+        Phase 3 live tests (L2: plan mode refuses every terminal command).
 
         These are limits of agy (the provider), not the user's policy. agy's auto mode, the
         only mode that runs commands headless without approval, depends on its terminal sandbox
@@ -156,7 +157,15 @@ class AgyDriver(Driver):
                  "your turn before you can reply, so your report of the work is lost. Observed for "
                  "overwriting a file outside the workspace and the additional directories. Report a "
                  "requirement instead of attempting such an action."]
-        if "--sandbox" in profile_args:
+        mode = profile_args[profile_args.index("--mode") + 1] if "--mode" in profile_args[:-1] else None
+        if mode == "plan":  # observed in Phase 3, L2: a read-only listing command was refused
+            notes.append("Limit of your CLI, not a rule of the user: this session runs in your CLI's plan "
+                         "mode, in which every terminal command needs an approval that cannot be given here, "
+                         "so any terminal command, even a read-only one such as listing files, is refused and "
+                         "ends your turn. Use your file tools (reading files, listing folders, searching) "
+                         "instead. If the task needs a command to be run, report a requirement: Claude can run "
+                         "it for you.")
+        elif "--sandbox" in profile_args:
             notes.append("Limit of your CLI, not a rule of the user: your terminal commands run in its "
                          "sandbox. They can write only in the workspace, the additional directories and the "
                          "temporary-files folder; they cannot read other files in the user profile; they "

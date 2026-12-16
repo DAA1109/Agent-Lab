@@ -112,6 +112,15 @@ class ProviderLimitTests(unittest.TestCase):
         self.assertIn("Claude can do that step for you", notes[1])
         self.assertNotIn("bypass", " ".join(notes))  # the rule against circumventing is common, in the charter
 
+    def test_plan_mode_note_replaces_the_sandbox_note(self):
+        """Phase 3 L2: in plan mode every terminal command is refused, so the auto-mode sandbox note
+        (commands run, but without network) would mislead."""
+        notes = agy.AgyDriver.environment_notes(["--mode", "plan", "--sandbox"])
+        self.assertEqual(len(notes), 2)
+        self.assertIn("plan mode", notes[1])
+        self.assertIn("Use your file tools", notes[1])
+        self.assertNotIn("no network access", " ".join(notes))
+
 
 if __name__ == "__main__":
     unittest.main()
