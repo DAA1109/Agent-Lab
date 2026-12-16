@@ -1,4 +1,4 @@
-"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30."""
+"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ HEALTH_TIMEOUT_S = 60
 
 
 class AgyDriver(Driver):
-    """Driver for the Antigravity CLI (agy), verified against agy 1.5.30."""
+    """Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
 
     name = "agy"
     VALUE_FLAGS: dict[str, set[str] | None] = {
@@ -142,7 +142,7 @@ class AgyDriver(Driver):
 
     @staticmethod
     def environment_notes(profile_args: list[str]) -> list[str]:
-        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b)."""
+        """Observed with agy 1.5.32 on Windows in the Phase 2 live tests (P1, P2, P2b, H9)."""
         notes = ["Your file tools can change files only in the workspace and the additional directories. "
                  "An action that needs approval is refused in this non-interactive session, and a refusal "
                  "ends your turn before you can reply, so your report of the work is lost. Before any "
@@ -150,10 +150,11 @@ class AgyDriver(Driver):
         if "--sandbox" in profile_args:
             notes.append("Your terminal commands run in a sandbox: they can write only in the workspace, the "
                          "additional directories and the temporary-files folder; they cannot read other "
-                         "files in the user profile; they have no network access; and the Windows `py` "
-                         "launcher finds no Python there, so call interpreters by their paths below. If the "
-                         "task needs network access or other files, report a requirement; do not try to "
-                         "bypass the sandbox.")
+                         "files in the user profile; they have no network access; Git commands that write to "
+                         "the repository (git add, for one) fail there; and the Windows `py` launcher finds "
+                         "no Python there, so call interpreters by the paths in this section. If the task "
+                         "needs network access or other files, report a requirement; do not try to bypass "
+                         "the sandbox.")
         return notes
 
     @staticmethod
