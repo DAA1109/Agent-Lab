@@ -55,6 +55,20 @@ class IncompleteTests(unittest.TestCase):
         self.assertEqual(r.data["outcome_reasons"], ["1 blocking requirement(s)"])
         self.assertIn("auto-denied", r.data["requirements"][0]["text"])
 
+    def test_missing_dependency_pauses_with_a_blocking_requirement(self):
+        """Fake scenario of the P3 mechanics test: the agent pauses until Claude installs a package."""
+        sb = Sandbox(self)
+        stub = sb.dir / "stub"
+        stub.mkdir()
+        (stub / "tomli_w.py").write_text("raise ImportError('stub: not installed')\n", encoding="utf-8")
+        import sys
+        r = sb.run(scenario="toml_export",
+                   env_extra={"FAKE_AGY_PROJECT_PYTHON": sys.executable, "PYTHONPATH": str(stub)})
+        self.assertEqual((r.code, r.data["outcome"], r.data["task_status"]), (11, "needs_input", "paused"), r.stdout)
+        self.assertEqual([q["severity"] for q in r.data["requirements"]], ["blocking"])
+        self.assertIn("tomli-w", r.data["requirements"][0]["text"])
+        self.assertFalse((sb.ws / "inventory").exists())
+
 
 class PurposeTests(unittest.TestCase):
     def test_each_purpose_tells_the_agent_why(self):

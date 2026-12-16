@@ -23,6 +23,7 @@ Other environment variables:
   FAKE_AGY_PID_FILE  file that receives "<own pid> <child pid>" (scenario hang)
   FAKE_AGY_STARTED_FILE  file written when a run starts
   FAKE_AGY_SLEEP     seconds to wait before replying (any scenario)
+  FAKE_AGY_PROJECT_PYTHON  interpreter checked by scenario toml_export (default .venv/Scripts/python.exe)
 """
 
 from __future__ import annotations
@@ -328,6 +329,68 @@ def main() -> int:
         response = CHARTER_REPLY.replace(
             "## Commands run\nnone", "## Commands run\n- git diff requirements.txt\n- Get-Content requirements.txt")
 
+    elif scenario == "toml_export":
+        # A dependency requirement that only Claude can resolve (P3 mechanics test): pause while
+        # tomli-w is missing from the project environment; once it is installed, write the module
+        # and its tests, run the tests and hand the commit and the dependency record over.
+        python = os.environ.get("FAKE_AGY_PROJECT_PYTHON", ".venv/Scripts/python.exe")
+        check = [python, "-c", "import tomli_w"]
+        found = subprocess.run(check, capture_output=True, text=True).returncode == 0
+        steps[1:1] = [tool_call(model, "run_command", CommandLine=" ".join(check), WaitMsBeforeAsync=5000,
+                                toolSummary="Check for a TOML writer"),
+                      tool_result("" if found else "ModuleNotFoundError: No module named 'tomli_w'")]
+        if not found:
+            response = reply(
+                status="paused: the TOML writer package is not installed in the project environment.",
+                requirements="- [blocking] the `tomli-w` package in the project environment (`.venv`): "
+                             "the standard library reads TOML but cannot write it, and a hand-written "
+                             "writer risks invalid escaping; I will write inventory/export.py and its "
+                             "tests once it is installed.").replace(
+                "## Commands run\nnone", f"## Commands run\n- `{' '.join(check)}` (failed: no module tomli_w)")
+        else:
+            files = {
+                "inventory/export.py": (
+                    "# Part of the inventory project.\n\"\"\"Export inventory items as TOML.\"\"\"\n\n"
+                    "from collections.abc import Iterable\n\nimport tomli_w\n\nfrom inventory.model import Item\n\n\n"
+                    "def items_to_toml(items: Iterable[Item]) -> str:\n"
+                    "    \"\"\"Return the items as a TOML document, one [[items]] table per item, sorted by SKU.\n\n"
+                    "    unit_price is written as a string so that no decimal digits are lost.\n    \"\"\"\n"
+                    "    rows = [{\"sku\": i.sku, \"name\": i.name, \"quantity\": i.quantity,\n"
+                    "             \"unit_price\": str(i.unit_price)} for i in sorted(items, key=lambda i: i.sku)]\n"
+                    "    return tomli_w.dumps({\"items\": rows})\n"),
+                "tests/test_export.py": (
+                    "# Part of the inventory project.\nimport tomllib\nimport unittest\nfrom decimal import Decimal\n\n"
+                    "from inventory.export import items_to_toml\nfrom inventory.model import Item\n\n\n"
+                    "class ExportTests(unittest.TestCase):\n    def test_round_trip(self):\n"
+                    "        items = [Item(\"B-2\", 'Bolt \"M4\"', 10, Decimal(\"0.25\")),\n"
+                    "                 Item(\"A-1\", \"Anchor\", 3, Decimal(\"1.50\"))]\n"
+                    "        data = tomllib.loads(items_to_toml(items))\n"
+                    "        self.assertEqual([r[\"sku\"] for r in data[\"items\"]], [\"A-1\", \"B-2\"])\n"
+                    "        self.assertEqual(data[\"items\"][1][\"name\"], 'Bolt \"M4\"')\n"
+                    "        self.assertEqual(data[\"items\"][0][\"unit_price\"], \"1.50\")\n"),
+            }
+            for name, text in files.items():
+                Path(name).write_text(text, encoding="utf-8", newline="\n")
+                steps[-1:-1] = [tool_call(model, "write_file", Path=str(Path(name).resolve()), Content=text,
+                                          Overwrite=True), tool_result("Created file.")]
+            test_cmd = [python, "-m", "unittest", "discover", "-s", "tests", "-t", "."]
+            tests = subprocess.run(test_cmd, capture_output=True, text=True)
+            outcome = (tests.stderr.strip().splitlines() or ["(no output)"])[-1]
+            steps[-1:-1] = [tool_call(model, "run_command", CommandLine=" ".join(test_cmd),
+                                      WaitMsBeforeAsync=5000, toolSummary="Run the tests"),
+                            tool_result(tests.stderr[-2000:])]
+            response = (reply(
+                status="completed: the TOML export and its test are written and the suite passes."
+                       if tests.returncode == 0 else "partial: the export is written but the tests fail.",
+                requirements="- [handover] review and commit inventory/export.py and tests/test_export.py, "
+                             "and record tomli-w in requirements.txt: commits and dependency declarations "
+                             "are Claude's.")
+                .replace("## Summary\nDone.", "## Summary\nitems_to_toml() writes one [[items]] table per "
+                         "item, sorted by SKU, with tomli-w; unit_price is a string so that no digits are "
+                         "lost (TOML floats are binary). The test reads the output back with tomllib.")
+                .replace("## Files changed\nnone", "## Files changed\n- inventory/export.py\n- tests/test_export.py")
+                .replace("## Commands run\nnone", f"## Commands run\n- `{' '.join(check)}`\n"
+                         f"- `{' '.join(test_cmd)}` ({outcome})"))
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")
