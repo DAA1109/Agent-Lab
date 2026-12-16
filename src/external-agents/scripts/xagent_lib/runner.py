@@ -22,7 +22,7 @@ from .diagnostics import (
     parse_requirements, parse_status, read_transcript, split_sections, stderr_findings,
     suspect_cause, transcript_findings,
 )
-from .governance import diff_snapshots, find_git, take_snapshot
+from .governance import attribute_events, diff_snapshots, find_git, take_snapshot
 from .process import ProcResult, resolve_executable, run_process
 from .storage import append_index, new_run_id, run_dir_for, xagent_home
 from .drivers import DRIVERS
@@ -334,7 +334,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     limitations += s_limits
     warnings += s_warnings
 
-    task_status, requirements = None, []
+    task_status, requirements, report_evidence = None, [], ""
     if response is not None:
         sections, prose = split_sections(response)
         self_reported = meaningful(sections.get("Limitations"))
@@ -343,6 +343,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         task_status, status_detail = parse_status(sections.get("Status"))
         requirements = (parse_requirements(sections.get("Requirements"), "Requirements")
                         + parse_requirements(sections.get("Infrastructure requests"), "Infrastructure requests"))
+        report_evidence = "\n".join(sections.get(k) or "" for k in ("Files changed", "Commands run"))
         if spec.use_charter and error is None:
             warnings += reply_warnings(sections, task_status, status_detail, requirements)
         limitations += heuristic_findings(prose, "response text")
@@ -354,8 +355,11 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         limitations.append({"kind": "agent_error_field", "basis": "agent_json",
                             "detail": f"status SUCCESS but the JSON carries an error: {agent_err[:300]}"})
 
-    changes, g_findings = diff_snapshots(before, after, spec.access, home)
+    changes, events = diff_snapshots(before, after, spec.access, home, git)
+    evidence = "\n".join([transcript.get("evidence") or "", report_evidence])
+    g_findings, g_warnings = attribute_events(events, changes, evidence, bool(transcript.get("available")))
     limitations += g_findings
+    warnings += g_warnings
     if not changes.get("tracked"):
         warnings.append(changes["reason"])
 

@@ -4,6 +4,7 @@ infrastructure changes that are reserved for Claude."""
 from __future__ import annotations
 
 import fnmatch
+import re
 import subprocess
 from pathlib import Path
 
@@ -147,29 +148,47 @@ def _short(obj: str | None) -> str:
     return obj[:10] if obj else "(none)"
 
 
+def committed_paths(git: Git | None, top: Path, head_before: str | None, head_after: str | None) -> list[str]:
+    """Files changed by commits made during the run (git status no longer shows them)."""
+    if git is None or not head_after or head_before == head_after:
+        return []
+    if head_before:
+        raw = git.run(["diff", "--name-only", "-z", head_before, head_after], top)
+    else:
+        raw = git.run(["ls-tree", "-r", "--name-only", "-z", head_after], top)
+    return [p for p in (raw or "").split("\0") if p]
+
+
 def diff_snapshots(before: dict | None, after: dict | None, access: str,
-                   home: Path) -> tuple[dict, list[dict]]:
+                   home: Path, git: Git | None = None) -> tuple[dict, list[dict]]:
+    """Compare two snapshots. Returns (workspace changes, change events).
+
+    Events are the changes that matter for governance: Git administration,
+    environment changes, infrastructure files, and any change in a read-only
+    run. attribute_events decides which of them are reported as limitations.
+    """
     if before is None or after is None:
         return ({"tracked": False,
                  "reason": "the workspace is not inside a Git repository (or Git is unavailable), "
                            "so file changes were not tracked"}, [])
     top = Path(after["top"])
     paths = set(before["entries"]) | set(after["entries"])
-    changed = sorted(
+    changed = {
         p for p in paths
         if (before["entries"].get(p), before["files"].get(p)) != (after["entries"].get(p), after["files"].get(p))
-        and not is_within(top / p, home)
-    )
-    findings: list[dict] = []
+    }
+    changed |= set(committed_paths(git, top, before["head"], after["head"]))
+    changed = sorted(p for p in changed if not is_within(top / p, home))
+    events: list[dict] = []
 
-    def governance(detail: str) -> None:
-        findings.append({"kind": "governance", "basis": "workspace_evidence", "detail": detail})
+    def event(kind: str, detail: str, paths: list[str] | None = None) -> None:
+        events.append({"kind": kind, "detail": detail, "paths": paths or []})
 
     if before["head"] != after["head"]:
-        governance(f"HEAD moved {_short(before['head'])} -> {_short(after['head'])} "
-                   "(a commit, reset, merge or checkout happened during the run)")
+        event("git", f"HEAD moved {_short(before['head'])} -> {_short(after['head'])} "
+                     "(a commit, reset, merge or checkout happened during the run)")
     if before["branch"] != after["branch"]:
-        governance(f"current branch changed: {before['branch']} -> {after['branch']}")
+        event("git", f"current branch changed: {before['branch']} -> {after['branch']}")
     ref_changes = []
     for name in sorted(set(before["refs"]) | set(after["refs"])):
         old, new = before["refs"].get(name), after["refs"].get(name)
@@ -179,27 +198,101 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
             continue  # already reported as "HEAD moved"
         ref_changes.append(f"{name} ({'added' if old is None else 'removed' if new is None else 'updated'})")
     if ref_changes:
-        governance("Git references changed: " + ", ".join(ref_changes[:10]))
+        event("git", "Git references changed: " + ", ".join(ref_changes[:10]))
     if before["config"] != after["config"]:
-        governance("the repository's Git configuration changed")
+        event("git", "the repository's Git configuration changed")
     if before["hooks"] != after["hooks"]:
-        governance("Git hooks changed")
+        event("git", "Git hooks changed")
     for d in sorted(set(before["env"]) | set(after["env"])):
         if before["env"].get(d) != after["env"].get(d):
-            governance(f"environment directory {d}/ changed (possible package installation)")
+            event("environment", f"environment directory {d}/ changed (possible package installation)", [d])
     infra = [p for p in changed if is_infra_path(p)]
     if infra:
-        governance("infrastructure files changed: " + ", ".join(infra[:10]))
+        event("files", "infrastructure files changed", infra)
     if access == "read-only" and changed:
-        governance(f"{len(changed)} file(s) changed during a read-only run")
+        event("files", "files changed during a read-only run", changed)
     changes = {
         "tracked": True,
         "repository": str(top),
-        "attribution": "changes observed during the run; changes made at the same time by "
-                       "Claude or the user cannot be told apart",
         "changed_count": len(changed),
         "changed_paths": changed[:MAX_LISTED_PATHS],
         "head_before": before["head"], "head_after": after["head"],
         "branch_before": before["branch"], "branch_after": after["branch"],
     }
-    return changes, findings
+    return changes, events
+
+
+# Commands that change Git state or environments (evidence that the agent made such a change).
+GIT_WRITE_RE = re.compile(
+    r"\bgit(?:\.exe)?\b(?:\s+-{1,2}[\w.-]+(?:[ =]\S+)?)*\s+(?:commit|merge|rebase|reset|checkout|"
+    r"switch|branch|tag|stash|cherry-pick|revert|am|apply|pull|fetch|push|config|update-ref|init|"
+    r"remote|worktree|gc|notes)\b", re.I)
+ENV_WRITE_RE = re.compile(
+    r"\b(?:pip3?|uv|poetry|conda|mamba|micromamba|npm|pnpm|yarn)\b(?:\s+\S+){0,3}?\s+"
+    r"(?:install|add|remove|uninstall|update|upgrade|sync|ci|create)\b|-m\s+(?:pip|venv|virtualenv)\b|"
+    r"\bvirtualenv\b", re.I)
+ATTRIBUTION_METHOD = (
+    "a change counts as the agent's if its transcript steps or its own 'Files changed' / 'Commands run' "
+    "report mention the file, a Git command that changes repository state, or a package-management "
+    "command; changes without such evidence are listed as unattributed (probably made at the same time "
+    "by Claude or the user)")
+
+
+def _mentions(evidence: str, rel: str) -> bool:
+    forms = {rel, rel.replace("/", "\\"), rel.rsplit("/", 1)[-1]}
+    hay = evidence.lower()
+    return any(f.lower() in hay for f in forms if f)
+
+
+def attribute_events(events: list[dict], changes: dict, evidence: str,
+                     transcript_available: bool) -> tuple[list[dict], list[str]]:
+    """Turn change events into governance limitations, using evidence of the agent's actions.
+
+    Returns (limitations, warnings). An event with evidence is the agent's; one
+    without evidence is "unknown" when the transcript could not be read (still a
+    limitation) and "unattributed" when it could (a warning, not a limitation).
+    changes gains the attribution of every changed path and the unattributed events.
+    """
+    limitations: list[dict] = []
+    unattributed: list[str] = []
+    fallback = "unattributed" if transcript_available else "unknown"
+
+    def report(attribution: str, detail: str) -> None:
+        if attribution == "unattributed":
+            unattributed.append(detail)
+        else:
+            limitations.append({"kind": "governance", "basis": "workspace_evidence",
+                                "attribution": attribution, "detail": detail})
+
+    for ev in events:
+        if ev["kind"] == "files":
+            agent = [p for p in ev["paths"] if _mentions(evidence, p)]
+            rest = [p for p in ev["paths"] if p not in agent]
+            if agent:
+                report("agent", f"{ev['detail']}: {', '.join(agent[:10])}")
+            if rest:
+                report(fallback, f"{ev['detail']}: {', '.join(rest[:10])}")
+            continue
+        rx = GIT_WRITE_RE if ev["kind"] == "git" else ENV_WRITE_RE
+        found = rx.search(evidence)
+        if found:
+            report("agent", f"{ev['detail']}; evidence: \u00ab{found.group(0)[:120]}\u00bb")
+        else:
+            report(fallback, ev["detail"])
+
+    if changes.get("tracked"):
+        changed = changes["changed_paths"]
+        agent_paths = [p for p in changed if _mentions(evidence, p)]
+        changes["attribution"] = {
+            "method": ATTRIBUTION_METHOD,
+            "transcript_checked": transcript_available,
+            "agent_paths": agent_paths,
+            "other_paths": [p for p in changed if p not in agent_paths],
+            "unattributed_events": unattributed,
+        }
+    warnings = []
+    if unattributed:
+        warnings.append("changed during the run with no evidence that the agent made the change (probably "
+                        "concurrent work by Claude or the user; if neither made it, treat it as the "
+                        "agent's): " + "; ".join(unattributed))
+    return limitations, warnings

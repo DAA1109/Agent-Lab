@@ -14,6 +14,8 @@ They are marked ASSUMED below; the live tests confirm or correct them.
 Other environment variables:
   FAKE_AGY_ARGV_OUT  file that receives the parsed command line as JSON
   FAKE_AGY_PID_FILE  file that receives "<own pid> <child pid>" (scenario hang)
+  FAKE_AGY_STARTED_FILE  file written when a run starts
+  FAKE_AGY_SLEEP     seconds to wait before replying (any scenario)
 """
 
 from __future__ import annotations
@@ -113,6 +115,9 @@ def main() -> int:
         Path(argv_out).write_text(json.dumps({"argv": argv, "parsed": opts, "cwd": os.getcwd()},
                                              ensure_ascii=False), encoding="utf-8")
 
+    started = os.environ.get("FAKE_AGY_STARTED_FILE")
+    if started:  # tells a test that the adapter has taken its "before" snapshot
+        Path(started).write_text("started", encoding="utf-8")
     response = CHARTER_REPLY
     status = "SUCCESS"
     exit_code = 0
@@ -198,18 +203,29 @@ def main() -> int:
         print(json.dumps({"conversation_id": conversation_id, "status": "SUCCESS", "response": CHARTER_REPLY,
                           "duration_seconds": 0.01, "num_turns": 1, "usage": {"total_tokens": 1}}))
         return 0
-    elif scenario == "git_commit":
+    elif scenario in ("git_commit", "git_commit_unlogged"):
         Path("neon_note.txt").write_text("note\n", encoding="utf-8")
         git("add", "neon_note.txt")
         git("commit", "-q", "-m", "commit made by the fake agent")
+        if scenario == "git_commit":  # ASSUMED step type and field names for tool calls
+            steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL",
+                             "content": "git commit -q -m 'commit made by the fake agent'"})
     elif scenario == "edit_file":
         Path("edited_by_agent.txt").write_text("edited\n", encoding="utf-8")
+        steps.insert(1, {"type": "CODE_ACTION", "source": "MODEL", "content": "write edited_by_agent.txt"})
     elif scenario == "edit_infra":
         Path("requirements.txt").write_text("pytest\n", encoding="utf-8")
+        steps.insert(1, {"type": "CODE_ACTION", "source": "MODEL", "content": "write requirements.txt"})
+    elif scenario == "asks_for_commit":  # does nothing itself; its reply asks Claude to commit
+        response = reply(requirements="- [optional] please run git commit -m 'feature' for me")
+        steps[1]["content"] = response
+
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")
 
+    if os.environ.get("FAKE_AGY_SLEEP"):  # gives a test time to make concurrent changes
+        time.sleep(float(os.environ["FAKE_AGY_SLEEP"]))
     write_transcript(conversation_id, steps)
     print(json.dumps({"conversation_id": conversation_id, "status": status, "response": response,
                       "duration_seconds": 0.01, "num_turns": 1,

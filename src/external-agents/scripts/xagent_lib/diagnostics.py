@@ -242,6 +242,7 @@ def stderr_findings(stderr_text: str) -> tuple[list[dict], list[str]]:
 
 
 OK_STEP_STATUSES = {"DONE"}
+MAX_EVIDENCE_CHARS = 2_000_000
 DENY_STATUS_RE = re.compile(r"DENI|REJECT|BLOCK|PERMISSION|DISALLOW|FORBID", re.I)
 
 
@@ -265,7 +266,7 @@ def read_transcript(path: Path | None, offset: int) -> dict:
         return {"available": False,
                 "reason": f"transcript has {len(lines)} lines, fewer than the {offset} recorded before "
                           "the run (it may have been compacted), so this run's steps cannot be located"}
-    steps, unparsed = [], 0
+    steps, unparsed, evidence, evidence_len = [], 0, [], 0
     for line in lines[offset:]:
         if not line.strip():
             continue
@@ -278,7 +279,16 @@ def read_transcript(path: Path | None, offset: int) -> dict:
             step = {k: item.get(k) for k in ("step_index", "type", "status", "source", "model")}
             step["content"] = str(item.get("content") or "")[:300]
             steps.append(step)
-    return {"available": True, "path": str(path), "steps": steps, "unparsed_lines": unparsed}
+            if item.get("type") != "USER_INPUT" and evidence_len < MAX_EVIDENCE_CHARS:
+                # Evidence of what the agent did. Not evidence: the brief (USER_INPUT), the
+                # agent's thinking, and its prose (PLANNER_RESPONSE content), which may ask
+                # Claude to run a command rather than report running it.
+                skip = {"thinking"} | ({"content"} if item.get("type") == "PLANNER_RESPONSE" else set())
+                text = json.dumps({k: v for k, v in item.items() if k not in skip}, ensure_ascii=False)
+                evidence.append(text)
+                evidence_len += len(text)
+    return {"available": True, "path": str(path), "steps": steps, "unparsed_lines": unparsed,
+            "evidence": "\n".join(evidence)[:MAX_EVIDENCE_CHARS]}
 
 
 def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[dict], dict]:
