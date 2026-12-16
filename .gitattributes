@@ -1,0 +1,6 @@
+# Store and check out text files with LF line endings, overriding the machine-wide
+# core.autocrlf=true, so the deployable skill files are byte-identical everywhere.
+* text=auto eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf

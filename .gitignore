@@ -1,0 +1,53 @@
+# Agent-Lab .gitignore
+# Keep runtime records, temporary files and anything secret out of version control.
+
+# --- Runtime records -------------------------------------------------------
+# xagent run folders and the run index (XAGENT_HOME during the pilot).
+.runtime/
+
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Temporary files -------------------------------------------------------
+tmp/
+temp/
+scratch/
+*.tmp
+*.temp
+*.bak
+*.orig
+*.swp
+*~
+
+# --- Operating system ------------------------------------------------------
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- Claude Code: personal, machine-local settings -------------------------
+# (.claude/settings.json is shared project configuration and stays versioned.)
+.claude/settings.local.json
+
+# --- Credentials and secrets -----------------------------------------------
+.env
+.env.*
+!.env.example
+.credentials.json
+credentials*.json
+secrets*.json
+token.json
+tokens.json
+*.secret
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
