@@ -77,10 +77,11 @@ class ClassificationTests(unittest.TestCase):
             self.assertEqual(diagnostics.suspect_cause(text), cause, text)
 
     def test_infrastructure_paths(self):
-        for path in (".claude/settings.json", "sub/requirements-dev.txt", "pyproject.toml", "CLAUDE.md",
-                     ".github/workflows/ci.yml", ".gitignore"):
+        for path in (".claude/settings.json", "sub/requirements-dev.txt", "CLAUDE.md", ".gitignore"):
             self.assertTrue(governance.is_infra_path(path), path)
-        for path in ("src/app.py", "docs/requirements.md", "data/processed/out.csv"):
+        # project deliverables (governance principle 2): CI pipelines, containers, manifests
+        for path in ("src/app.py", "docs/requirements.md", "data/processed/out.csv",
+                     ".github/workflows/ci.yml", "Dockerfile", "pyproject.toml", "infra/main.tf"):
             self.assertFalse(governance.is_infra_path(path), path)
 
     def test_status_parsing_with_rename(self):

@@ -171,7 +171,7 @@ class ProactiveEnvironmentTests(unittest.TestCase):
         env = self.environment(sb, r)
         self.assertIn(f"Base Python, outside any project environment (call it by this path): ", env)
         self.assertIn(f"(Python {sys.version.split()[0]})", env)
-        self.assertIn("a refusal ends your turn", env)
+        self.assertIn("refusal ends your turn", env)
         self.assertIn("no network access", env)
         self.assertIn("`py`", env)
 
@@ -179,13 +179,13 @@ class ProactiveEnvironmentTests(unittest.TestCase):
         sb = Sandbox(self, agent_overrides={"access_profiles": {"develop": ["--mode", "auto"],
                                                                 "read-only": ["--mode", "plan"]}})
         env = self.environment(sb, sb.run("Fix it."))
-        self.assertIn("a refusal ends your turn", env)
+        self.assertIn("refusal ends your turn", env)
         self.assertNotIn("no network access", env)
 
-    def test_charter_v3_asks_before_refused_actions(self):
+    def test_charter_asks_before_refused_actions(self):
         charter = import_lib("config").load_charter()[0]
-        self.assertIn("(v3)", charter.splitlines()[0])
-        self.assertIn("Do not attempt an action you expect to be refused", charter)
+        self.assertIn("(v4)", charter.splitlines()[0])  # v3 introduced the rule; v4 keeps it
+        self.assertIn("If the Environment section says an action will be refused, do not attempt it", charter)
 
 
 class ContinuationUsageTests(unittest.TestCase):

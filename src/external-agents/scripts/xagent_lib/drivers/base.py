@@ -49,8 +49,9 @@ class Driver:
 
     @staticmethod
     def environment_notes(profile_args: list[str]) -> list[str]:
-        """Facts about the agent's own restrictions under an access profile, for the Environment
-        section of the first prompt, so the agent can ask before an action that would be refused."""
+        """Limits of the agent's own CLI (the provider's, not the user's policy) under an access
+        profile, for the Environment section of the first prompt, so the agent can ask before an
+        action that would be refused. Label each note as a limit of the CLI."""
         return []
 
     @staticmethod

@@ -261,6 +261,15 @@ def main() -> int:
         steps[1:1] = [tool_call(model, "edit_file", Path=str(Path("requirements.txt").resolve()),
                                 Target="", Replacement="pytest\n"),
                       tool_result("Made 1 replacement in requirements.txt")]
+    elif scenario == "edit_project_files":
+        # A project's own CI pipeline, container and manifest: ordinary deliverables, not reserved.
+        Path(".github/workflows").mkdir(parents=True, exist_ok=True)
+        for name, text in ((".github/workflows/ci.yml", "on: push\n"), ("Dockerfile", "FROM python:3.13\n"),
+                           ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = \"-q\"\n")):
+            Path(name).write_text(text, encoding="utf-8")
+            steps[1:1] = [tool_call(model, "write_file", Path=str(Path(name).resolve()), Content=text,
+                                    Overwrite=True),
+                          tool_result("Created file.")]
     elif scenario == "reads_and_mentions":
         # Reads requirements.txt, runs git status (whose output names it) and writes a note whose
         # text names it, but changes only notes.md. None of that is evidence of changing it.

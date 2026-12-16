@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0: governance revision (2026-12-16, branch `governance`)
+
+Applies the user's governance principles of 2026-12-16 (`docs/governance.md`, decisions D41–D48).
+
+- **Charter v4:** roles (Claude's duties are organisational and give no technical superiority; the
+  agent's role is set in the brief; it uses its own judgement, tools and subagents); common rules that
+  bind every agent, Claude included ("where Claude would need the user's approval, report a
+  requirement"); the reservation limited to the development environment's infrastructure, with a
+  project's own deliverables (backend, databases, infrastructure code, CI pipelines, containers) named
+  as open to every agent; the user may assign a reserved task in the brief; the research-data rule in
+  the user's wording; deliberately deferred actions go under Requirements, not Limitations.
+- **Detection:** reserved infrastructure is reported by category (agent configuration, Git
+  configuration, dependencies, development environment, shared tooling). `.github/` is no longer
+  flagged. Project manifests (`pyproject.toml`, `package.json`, `setup.py`, `setup.cfg`) changed by the
+  agent give a warning to check their dependency sections instead of a governance limitation.
+- **Environment section:** lists the project's instruction files (`CLAUDE.md`, `.claude/CLAUDE.md`,
+  `AGENTS.md`, `GEMINI.md`). agy's notes are labelled as limits of the CLI, not rules of the user, and
+  say that Claude can do a blocked step; the rule against circumventing them moved to the charter.
+- No change to access profiles, flags, the result schema (`xagent.result/3`) or the command line.
+- 159 offline tests (150 before).
+
 ## 0.3.0: Phase 2 live tests (2026-12-16, branch `phase-2`)
 
 Changes driven by 13 live calls to Neon (agy 1.5.32); details in

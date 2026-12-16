@@ -8,10 +8,13 @@ detecting denials afterwards:
   (permissions.additionalDirectories in Claude's user and project settings) are
   given to the agent too. The settings files are only read, never changed.
 * The prompt gets a short, factual Environment section: workspace, Git branch,
-  additional directories, the project's own Python environment, the base
-  interpreter by path, and the driver's notes on what the agent's tools cannot do
-  under the access profile (so the agent asks before an action that would be
-  refused; with agy a refusal ends the turn).
+  additional directories, the project's instruction files (the user's
+  instructions for every agent on the project, which Claude reads by itself), the
+  project's own Python environment, the base interpreter by path, and the
+  driver's notes on what the agent's own CLI cannot do under the access profile.
+  Those notes are provider limits, labelled as such, not the user's policy (so the
+  agent asks before an action that would be refused; with agy a refusal ends the
+  turn).
 """
 
 from __future__ import annotations
@@ -26,6 +29,9 @@ from .common import IS_WINDOWS
 from .governance import Git
 
 PROJECT_ENV_DIRS = (".venv", "venv", "env")
+# Project instruction files that Claude Code or other agents read. CLAUDE.local.md is left out:
+# it holds the user's personal notes for Claude, not instructions for every agent.
+INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", "GEMINI.md")
 
 
 def claude_settings_files(workspace: Path, git_top: Path | None) -> list[tuple[Path, Path | None]]:
@@ -113,6 +119,18 @@ def project_environments(workspace: Path, git_top: Path | None) -> list[str]:
     return out
 
 
+def instruction_files(workspace: Path, git_top: Path | None) -> list[str]:
+    """The project's instruction files at the top of the workspace and of its repository."""
+    out = []
+    roots = [workspace] + ([git_top] if git_top and git_top != workspace else [])
+    for root in roots:
+        for name in INSTRUCTION_FILES:
+            path = root / name
+            if path.is_file() and str(path) not in out:
+                out.append(str(path))
+    return out
+
+
 def git_context(git: Git | None, workspace: Path) -> tuple[Path | None, str | None]:
     """The Git top level and current branch of the workspace, if it is a repository."""
     if git is None:
@@ -132,7 +150,8 @@ def base_python() -> str:
 
 def environment_context(workspace: Path, add_dirs: list[str], git_top: Path | None,
                         branch: str | None, envs: list[str], base: str | None = None,
-                        agent_notes: list[str] | None = None) -> str:
+                        agent_notes: list[str] | None = None,
+                        instructions: list[str] | None = None) -> str:
     """The Environment section of the first prompt."""
     lines = ["# Environment", "",
              f"- Operating system: {platform.system()} {platform.release()} ({platform.platform()})",
@@ -146,6 +165,12 @@ def environment_context(workspace: Path, add_dirs: list[str], git_top: Path | No
         lines += [f"  - {d}" for d in add_dirs]
     else:
         lines.append("- Additional directories you may use: none")
+    if instructions:
+        lines.append("- Project instruction files (the user's instructions for every agent on this project; "
+                     "read and follow them):")
+        lines += [f"  - {f}" for f in instructions]
+    else:
+        lines.append("- Project instruction files: none found")
     if envs:
         lines.append("- Project Python environment (use it to run and test the project's code):")
         lines += [f"  - {e}" for e in envs]
