@@ -402,7 +402,26 @@ blocked or skipped action must still be reported. Recorded with `policy accept -
    exempt. The integration applies the provider-neutral reading. The user may want to reword CLAUDE.md,
    for example: "Do not transmit research data to any external service, including AI providers, without
    my explicit approval or a standing authorisation". Claude does not change CLAUDE.md. A change would
-   trigger a consistency review automatically.
+   trigger a consistency review automatically. **The user decided on 2026-12-16 to keep CLAUDE.md
+   unchanged for now** (§9); the provider-neutral reading continues to apply.
 2. The charter names the ArcGIS installation path relative to the user profile. A deployment for
    another user, or a moved installation, would need the charter updated. The consistency check would
    catch that only if CLAUDE.md changes with it.
+
+## 9. Refinement approach (user's decision, 2026-12-16)
+
+The global CLAUDE.md stays unchanged for now. Natural-language rules always leave some room for
+interpretation, and more detailed rules do not by themselves give more consistent behaviour, so
+governance is refined from evidence, not in anticipation of every possible ambiguity.
+
+- The global CLAUDE.md is retained together with the agreed principles: unified operational
+  permissions; provider-neutral data governance; exclusive infrastructure administration by Claude;
+  centralised human alignment and coordination by Claude; distributed technical leadership;
+  independent technical judgement; final delivery accountability and explainability by Claude.
+- During practical use Claude watches for interpretative disagreements, unexpected behaviour and
+  operational inconsistencies. For each, it determines where the issue originates (task brief,
+  charter, skill, adapter, provider limitation or global policy) and addresses it at that level.
+- Amendments to the global CLAUDE.md are proposed only when a need has been demonstrated.
+- Where an ambiguity concerns disclosure of sensitive data, an irreversible operation or an existing
+  human approval requirement, Claude asks the user before proceeding.
+- The SHA-256 consistency check is retained.

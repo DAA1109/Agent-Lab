@@ -3,7 +3,9 @@
 ## 0.5.0: Phase 3, the delegation skill (2026-12-16, branch `phase-3`)
 
 Applies the user's Phase 3 instructions (governance, data, accountability, consistency checking,
-natural-language delegation, coordination). Decisions D49–D67.
+natural-language delegation, coordination). Decisions D49–D67. Accepted by the user on 2026-12-16
+as the stable pilot baseline for Phase 4 (D68–D70: governance refinement approach, production
+deployment requirements, baseline).
 
 - **Skill:** `SKILL.md` with explicit-only activation, the governance summary, adapter use, procedure,
   automatic resolution and resumption by exit code, consistency review, shared workspace and Git, and

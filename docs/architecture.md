@@ -450,3 +450,19 @@ are checked with `xagent data-auth check`.
   skill with the same name, so the pilot copy is removed at deployment
   (`tools/install.py --project . --uninstall`).
 - **Not included in v1:** MCP, ACP, plugins, hooks and external orchestration frameworks.
+
+**Production deployment requirements (user's decision, 2026-12-16; not yet designed or implemented).**
+
+- Agent-Lab stays the permanent development, testing and maintenance environment of the
+  orchestration infrastructure. Development, experiments and upgrades happen there, independently
+  of the production installation.
+- After practical validation the production version is installed once at user level and is
+  available in every project without project-specific configuration.
+- The production adapter has a stable, trusted installation path. Where technically feasible, the
+  Claude Code permission rule names that installed adapter exactly, instead of allowing any script
+  whose path happens to end in the same folder and file names (the pilot rule
+  `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)` matches any such path).
+- The location of the trusted adapter is distinct from the working directory of the delegated task.
+- Machine-specific installation paths are resolved at deployment time, not written into the source.
+- A validated new version may replace the production version, keeping the stable entry point and
+  allowing rollback.

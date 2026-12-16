@@ -4,8 +4,9 @@ Pilot workspace for a dual-harness setup: **Claude Code** stays the user's inter
 and delegates tasks to external agents when the user explicitly asks. The first external agent is
 **Gemini 4 Neon** through the Antigravity CLI (`agy`).
 
-Status: **Phase 3 complete, awaiting the user's review.** The `external-agents` skill is installed at
-project level in this folder; adapter 0.5.0, charter v6. User-level deployment is Phase 5.
+Status: **Phase 3 complete and merged; stable pilot baseline for Phase 4 (practical use).** The
+`external-agents` skill is installed at project level in this folder; adapter 0.5.0, charter v6.
+User-level deployment is Phase 5 (requirements in docs/architecture.md §12).
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Governance policy: [docs/governance.md](docs/governance.md)

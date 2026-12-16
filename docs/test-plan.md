@@ -125,6 +125,25 @@ Phase 2 ran all of these on 2026-12-16 (13 calls): see `test-reports/2026-12-16-
 | PowerShell never used | Done: every adapter call went through Bash |
 | Long runs in the background | Done with the fake agent (M1, chosen by the session); live end-to-end runs were in the foreground at the user's request |
 
+## Phase 4: practical validation (observation list)
+
+Genuine development tasks with practical value, started in Claude Code from Agent-Lab. No scripted
+test scenarios; each item is observed when a task gives the occasion, and findings are traced to
+their origin (governance.md §9). Offline regression tests are added where a finding allows one.
+Additional paid test sessions are avoided; their expected cost is stated before any are planned.
+
+- interactive natural-language delegation;
+- cross-turn permission behaviour (after a background run, after the user's next message);
+- genuine background execution and parallel development;
+- Neon-led technical development;
+- automatic mid-task infrastructure coordination;
+- conversation continuity and automatic resumption;
+- reciprocal peer review;
+- independent technical judgement;
+- governance consistency during practical use;
+- delivery accountability and explainability;
+- token consumption, execution time and operational efficiency.
+
 ## T4: deployment (Phase 5)
 
 - **Installation:** dry run, then installation at user level.
