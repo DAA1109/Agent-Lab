@@ -179,7 +179,7 @@ class ConsistencyCheckTests(unittest.TestCase):
         digest = baseline["sources"][0]["sha256"]
         copy = sb.home / "policy" / "reviewed" / f"{digest}.txt"
         self.assertEqual(copy.read_text(encoding="utf-8"), SYNTHETIC_POLICY)
-        self.assertEqual(baseline["charter"]["version"], "5")
+        self.assertEqual(baseline["charter"]["version"], import_lib("config").load_charter()[1]["version"])
 
 
 class ImportSyntaxTests(unittest.TestCase):

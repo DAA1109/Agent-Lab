@@ -310,7 +310,7 @@ def main() -> int:
     elif scenario == "asks_for_commit":  # does nothing itself; its reply asks Claude to commit
         response = reply(requirements="- [optional] please run git commit -m 'feature' for me")
         steps[1]["content"] = response
-    elif scenario == "handover":  # finishes the work and hands the commit over to Claude (charter v5)
+    elif scenario == "handover":  # finishes the work and hands the commit over to Claude (charter v5 and later)
         Path("feature.py").write_text("VALUE = 1\n", encoding="utf-8")
         steps[1:1] = [tool_call(model, "write_file", Path=str(Path("feature.py").resolve()),
                                 Content="VALUE = 1\n"),
