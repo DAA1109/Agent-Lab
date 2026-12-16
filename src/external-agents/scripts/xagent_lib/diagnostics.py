@@ -187,6 +187,10 @@ def read_transcript(path: Path | None, offset: int) -> dict:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as exc:
         return {"available": False, "reason": f"transcript unreadable: {exc}"}
+    if offset > len(lines):
+        return {"available": False,
+                "reason": f"transcript has {len(lines)} lines, fewer than the {offset} recorded before "
+                          "the run (it may have been compacted), so this run's steps cannot be located"}
     steps, unparsed = [], 0
     for line in lines[offset:]:
         if not line.strip():

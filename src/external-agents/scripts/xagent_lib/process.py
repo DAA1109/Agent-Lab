@@ -149,30 +149,38 @@ class ProcResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _kill_tree(proc: subprocess.Popen, job: _WinJob | None) -> None:
+def _kill_tree(proc: subprocess.Popen, job: _WinJob | None) -> list[str]:
+    """Stop the agent's whole process tree; return a warning for every method that failed."""
+    problems: list[str] = []
     if job is not None:
         try:
             job.terminate()
-            return
-        except OSError:
-            pass
+            return problems
+        except OSError as exc:
+            problems.append(f"ending the agent's job object failed ({exc}); used taskkill instead")
     if IS_WINDOWS:
         taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
         try:
-            subprocess.run([str(taskkill), "/PID", str(proc.pid), "/T", "/F"],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+            r = subprocess.run([str(taskkill), "/PID", str(proc.pid), "/T", "/F"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30)
+            if r.returncode not in (0, 128):  # 128: the process had already ended
+                problems.append(f"taskkill exited with code {r.returncode}; some of the agent's "
+                                "processes may still be running")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            problems.append(f"taskkill failed ({exc}); some of the agent's processes may still be running")
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        except ProcessLookupError:
+            pass  # the process group has already ended: nothing left to stop
+        except PermissionError as exc:
+            problems.append(f"could not stop the agent's process group ({exc})")
     try:
         proc.kill()
-    except OSError:
-        pass
+    except OSError as exc:
+        problems.append(f"could not stop the agent CLI process ({exc})")
+    return problems
 
 
 def run_process(argv: list[str], cwd: Path, hard_timeout_s: float) -> ProcResult:
@@ -214,7 +222,7 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float) -> ProcResult
             out, err = proc.communicate(timeout=hard_timeout_s)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _kill_tree(proc, job)
+            warnings += _kill_tree(proc, job)
             try:
                 out, err = proc.communicate(timeout=15)
             except subprocess.TimeoutExpired:

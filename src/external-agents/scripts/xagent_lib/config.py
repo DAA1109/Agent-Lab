@@ -87,6 +87,9 @@ def load_charter() -> tuple[str, dict]:
         raw = CHARTER_FILE.read_bytes()
     except OSError as exc:
         raise XagentError("registry_invalid", f"operating charter unreadable: {CHARTER_FILE}: {exc}") from None
-    text = raw.decode("utf-8")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise XagentError("registry_invalid", f"operating charter is not valid UTF-8: {CHARTER_FILE}: {exc}") from None
     match = re.search(r"\(v(\d+)\)", first_line(text))
     return text, {"version": match.group(1) if match else None, "sha256": sha256_bytes(raw)[:16]}

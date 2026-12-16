@@ -91,13 +91,18 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 def cmd_list(args: argparse.Namespace) -> int:
     index = xagent_home() / "runs.jsonl"
-    entries = []
+    entries, unreadable = [], 0
     if index.is_file():
-        for line in index.read_text(encoding="utf-8").splitlines():
+        for line in index.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
             try:
                 entries.append(json.loads(line))
             except ValueError:
-                continue
+                unreadable += 1
+    if unreadable:
+        sys.stderr.write(f"xagent: warning: {unreadable} line(s) of {index} could not be read "
+                         "and are not listed\n")
     print_json(entries[-args.last:] if args.last > 0 else entries)
     return EXIT_OK
 
@@ -153,6 +158,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         report["ok"] = False
         print_json(report)
         return EXIT_INTERNAL
+    if args.agent and args.agent not in registry["agents"]:
+        raise XagentError("policy_refused", f"unknown agent '{args.agent}' "
+                                            f"(registered: {', '.join(sorted(registry['agents']))})")
     report["agents"] = {}
     for name, cfg in registry["agents"].items():
         if args.agent and name != args.agent:

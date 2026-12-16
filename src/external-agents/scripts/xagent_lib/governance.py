@@ -27,6 +27,13 @@ INFRA_FILES = (
 )
 
 
+def is_env_dir(path: Path) -> bool:
+    """A Python virtual or conda environment, or a node_modules folder."""
+    if not path.is_dir():
+        return False
+    return path.name == "node_modules" or (path / "pyvenv.cfg").is_file() or (path / "conda-meta").is_dir()
+
+
 def is_infra_path(rel: str) -> bool:
     parts = rel.replace("\\", "/").split("/")
     if any(p.lower() in INFRA_DIRS for p in parts[:-1]):
@@ -132,7 +139,7 @@ def take_snapshot(git: Git | None, workspace: Path) -> dict | None:
         "hooks": dir_fingerprint(top / hooks_rel) if hooks_rel else None,
         "entries": entries,
         "files": {p: file_fingerprint(top / p, cheap) for p in entries},
-        "env": {d: env_fingerprint(top / d) for d in ENV_DIR_CANDIDATES if (top / d).is_dir()},
+        "env": {d: env_fingerprint(top / d) for d in ENV_DIR_CANDIDATES if is_env_dir(top / d)},
     }
 
 

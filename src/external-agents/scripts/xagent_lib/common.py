@@ -98,10 +98,9 @@ def first_line(text: str, limit: int = 300) -> str:
 def force_utf8_stdio() -> None:
     """UTF-8 output with "\\n" kept as is (no CRLF translation on Windows)."""
     for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
-        except (AttributeError, ValueError):
-            pass
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:  # absent when a caller replaced the stream, e.g. with StringIO
+            reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
 
 
 def is_within(path: Path, root: Path) -> bool:
