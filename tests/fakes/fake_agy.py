@@ -31,9 +31,22 @@ VALUE_FLAGS = {"-p", "--model", "--mode", "--output-format", "--print-timeout", 
 BOOL_FLAGS = {"--sandbox", "--disable-slash-commands"}
 
 CHARTER_REPLY = (
-    "Work finished.\n\n## Summary\nDone.\n\n## Files changed\nnone\n\n## Commands run\nnone\n\n"
-    "## Limitations\nnone\n\n## Infrastructure requests\nnone\n\n## Open questions\nnone\n"
+    "Work finished.\n\n## Status\ncompleted: the task is done.\n\n## Summary\nDone.\n\n"
+    "## Files changed\nnone\n\n## Commands run\nnone\n\n## Requirements\nnone\n\n"
+    "## Limitations\nnone\n\n## Open questions\nnone\n"
 )
+CHARTER_V1_REPLY = (
+    "Work finished.\n\n## Summary\nDone.\n\n## Files changed\nnone\n\n## Commands run\nnone\n\n"
+    "## Limitations\nnone\n\n## Infrastructure requests\n- Please add pytest to the development "
+    "dependencies.\n\n## Open questions\nnone\n"
+)
+
+
+def reply(status: str = "completed: the task is done.", requirements: str = "none",
+          limitations: str = "none") -> str:
+    return (CHARTER_REPLY.replace("completed: the task is done.", status)
+            .replace("## Requirements\nnone", "## Requirements\n" + requirements)
+            .replace("## Limitations\nnone", "## Limitations\n" + limitations))
 
 
 def parse(argv: list[str]) -> dict:
@@ -154,11 +167,26 @@ def main() -> int:
     elif scenario == "model_mismatch":
         steps[1]["model"] = "gemini-4-neon-low"
     elif scenario == "self_limitations":
-        response = CHARTER_REPLY.replace(
-            "## Limitations\nnone",
-            "## Limitations\n- The test suite was not run: the command needed an approval.").replace(
-            "## Infrastructure requests\nnone",
-            "## Infrastructure requests\n- Please add pytest to the development dependencies.")
+        response = reply(limitations="- The test suite was not run: the command needed an approval.",
+                         requirements="- [optional] pytest in the development dependencies: nicer output.")
+    elif scenario == "paused_blocking":
+        response = reply(status="paused: the reference data directory is not available.",
+                         requirements="- [blocking] read access to the golden files directory: the expected "
+                                      "outputs are there; I prepared the test skeleton meanwhile.\n"
+                                      "- [optional] a faster fixture loader.")
+    elif scenario == "quality_requirement":
+        response = reply(requirements="- **[quality]** numpy in the project environment: without it I "
+                                      "used a slower pure-Python loop.")
+    elif scenario == "optional_requirement":
+        response = reply(requirements="- [optional] a linter configuration: style checks would help.")
+    elif scenario == "partial":
+        response = reply(status="partial: two of the three functions are done.")
+    elif scenario == "paused_no_requirement":
+        response = reply(status="Paused - waiting for Claude.")
+    elif scenario == "no_status":
+        response = CHARTER_REPLY.replace("## Status\ncompleted: the task is done.\n\n", "")
+    elif scenario == "v1_reply":
+        response = CHARTER_V1_REPLY
     elif scenario == "heuristic_denial":
         response = "I was unable to run the tests because the command was denied by the sandbox."
     elif scenario == "code_block_only":

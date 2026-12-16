@@ -45,6 +45,8 @@ def append_index(home: Path, result: dict) -> None:
         "access": result["access"], "workspace": result["workspace"], "label": result.get("label"),
         "outcome": result["outcome"], "exit_code": result["exit_code"],
         "error_kind": (result.get("error") or {}).get("kind"),
+        "task_status": result.get("task_status"),
+        "requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []}),
         "limitation_kinds": sorted({l["kind"] for l in result.get("limitations", [])}),
         "conversation_id": result.get("conversation_id"),
         "total_tokens": (result.get("usage") or {}).get("total_tokens"),

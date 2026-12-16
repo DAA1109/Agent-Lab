@@ -27,13 +27,20 @@ def suspect_cause(text: str) -> str | None:
     return None
 
 
-CHARTER_SECTIONS = ("Summary", "Files changed", "Commands run", "Limitations",
-                    "Infrastructure requests", "Open questions")
+# Reply sections of charter v2. "Infrastructure requests" is the v1 name of
+# "Requirements"; it is still read for conversations started under v1.
+CHARTER_SECTIONS = ("Status", "Summary", "Files changed", "Commands run", "Requirements",
+                    "Limitations", "Infrastructure requests", "Open questions")
+REQUIRED_SECTIONS = ("Status", "Requirements", "Limitations")
+NOT_PROSE_SECTIONS = ("Status", "Requirements", "Limitations", "Infrastructure requests")
 _NAMES = "|".join(re.escape(s) for s in CHARTER_SECTIONS)
+# "Status:" is common in ordinary prose, so the plain "Name: text" form is not
+# accepted for it; it needs a heading or bold text.
+_COLON_NAMES = "|".join(re.escape(s) for s in CHARTER_SECTIONS if s != "Status")
 _SECTION_HEADING_RES = [
     re.compile(rf"^[ \t]*#{{1,6}}[ \t]+(?:\*\*|__)?({_NAMES})[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*$()", re.I),
     re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)({_NAMES})[ \t]*:?[ \t]*(?:\*\*|__)[ \t]*:?[ \t]*(.*)$", re.I),
-    re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?({_NAMES})[ \t]*:[ \t]*(.*)$", re.I),
+    re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?({_COLON_NAMES})[ \t]*:[ \t]*(.*)$", re.I),
 ]
 _OTHER_HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]+\S")
 _NONE_RE = re.compile(r"^(?:none|n/?a|nothing(?: to report)?|no limitations?|no issues)"
@@ -64,8 +71,8 @@ def _canonical_section(name: str) -> str:
 def split_sections(text: str) -> tuple[dict[str, str], str]:
     """Return the charter report sections and the remaining prose for heuristics.
 
-    The remaining prose excludes fenced code, inline code, and the "Limitations"
-    and "Infrastructure requests" sections, which are evaluated separately.
+    The remaining prose excludes fenced code, inline code, and the sections in
+    NOT_PROSE_SECTIONS, which are evaluated separately.
     """
     sections: dict[str, list[str]] = {}
     current: str | None = None
@@ -92,7 +99,7 @@ def split_sections(text: str) -> tuple[dict[str, str], str]:
             current = None
         if current:
             sections[current].append(line)
-        if current not in ("Limitations", "Infrastructure requests"):
+        if current not in NOT_PROSE_SECTIONS:
             prose.append(_INLINE_CODE_RE.sub("", line))
     return {k: "\n".join(v).strip() for k, v in sections.items()}, "\n".join(prose)
 
@@ -106,6 +113,73 @@ def meaningful(body: str | None) -> str | None:
     if not lines or all(_NONE_RE.match(ln) for ln in lines):
         return None
     return body.strip()
+
+
+TASK_STATUSES = ("completed", "paused", "partial", "not_completed")
+_STATUS_RES = [  # order matters: "not completed" and "partially completed" before "completed"
+    ("not_completed", re.compile(r"^(?:not[ -]?completed?|incomplete|not done|failed|"
+                                 r"could not (?:be )?complete[d]?)\b", re.I)),
+    ("partial", re.compile(r"^partial(?:ly)?\b", re.I)),
+    ("paused", re.compile(r"^(?:paused|on hold|waiting)\b", re.I)),
+    ("completed", re.compile(r"^(?:completed?|done|finished)\b", re.I)),
+]
+_MARKUP_RE = re.compile(r"[*_`]+")
+_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$")
+_SEVERITY_RE = re.compile(r"^(?:\*\*|__)?[\[(]?[ \t]*(blocking|quality(?:[- ]impacting)?|optional)[ \t]*[\])]?"
+                          r"(?:\*\*|__)?[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$", re.I | re.S)
+MAX_REQUIREMENTS = 20
+
+
+def parse_status(body: str | None) -> tuple[str | None, str | None]:
+    """Return (task status, explanation) from the reply's Status section.
+
+    The status is one of TASK_STATUSES, "unrecognised" if the section says
+    something else, or None if there is no Status section.
+    """
+    if body is None:
+        return None, None
+    text = " ".join(_MARKUP_RE.sub("", body).split())
+    text = re.sub(r"^[-+]\s*", "", text)
+    for status, rx in _STATUS_RES:
+        m = rx.match(text)
+        if m:
+            return status, text[m.end():].lstrip(" .:;,\u2013\u2014-") or None
+    return "unrecognised", text[:300] or None
+
+
+def parse_requirements(body: str | None, section: str) -> list[dict]:
+    """Return the requirements listed in a reply section, one per list item.
+
+    Severity is blocking, quality, optional, or "unspecified" if the item has no tag.
+    """
+    if meaningful(body) is None:
+        return []
+    items: list[str] = []
+    for line in body.splitlines():
+        m = _ITEM_RE.match(line)
+        if m:
+            items.append(m.group(1).strip())
+        elif line.strip():
+            if items:
+                items[-1] += " " + line.strip()   # continuation of the previous item
+            else:
+                items.append(line.strip())
+    out = []
+    for item in items:
+        if _NONE_RE.match(item):
+            continue
+        m = _SEVERITY_RE.match(item)
+        if m:
+            tag, text = m.group(1).lower(), m.group(2)
+            severity = "quality" if tag.startswith("quality") else tag
+        else:
+            severity, text = "unspecified", item
+        out.append({"severity": severity, "text": text.strip()[:1000], "section": section})
+    if len(out) > MAX_REQUIREMENTS:
+        extra = len(out) - MAX_REQUIREMENTS
+        out = out[:MAX_REQUIREMENTS] + [{"severity": "unspecified", "section": section,
+                                         "text": f"... and {extra} more (see the full response)"}]
+    return out
 
 
 def heuristic_findings(text: str, source: str) -> list[dict]:

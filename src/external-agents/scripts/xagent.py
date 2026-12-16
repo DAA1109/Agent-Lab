@@ -19,6 +19,9 @@ Design points:
   actions, or of infrastructure changes, gets the outcome
   ``success_with_limitations`` and exit code 10. These problems are always
   reported.
+* A run in which the agent paused, or reported a blocking requirement, gets
+  the outcome ``needs_input`` and exit code 11: Claude resolves the
+  requirement and resumes the conversation with ``continue``.
 
 Commands: run, continue, show, list, agents, doctor. Run ``xagent.py -h``.
 

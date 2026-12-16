@@ -7,18 +7,20 @@ import os
 import platform
 import subprocess
 import traceback
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 from .common import (
-    ERROR_EXIT, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_OK, IS_WINDOWS, RESULT_SCHEMA,
+    ERROR_EXIT, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS, RESULT_SCHEMA,
     XAGENT_VERSION, XagentError, decode_utf8, first_line, now_iso, print_json, write_json,
     write_text_exact,
 )
 from .config import DEFAULT_REGISTRY, load_charter
 from .diagnostics import (
-    count_lines, heuristic_findings, json_denial_findings, meaningful, read_transcript,
-    split_sections, stderr_findings, suspect_cause, transcript_findings,
+    REQUIRED_SECTIONS, count_lines, heuristic_findings, json_denial_findings, meaningful,
+    parse_requirements, parse_status, read_transcript, split_sections, stderr_findings,
+    suspect_cause, transcript_findings,
 )
 from .governance import diff_snapshots, find_git, take_snapshot
 from .process import ProcResult, resolve_executable, run_process
@@ -168,6 +170,50 @@ def classify_error(proc: ProcResult, data: dict | None, stderr_text: str,
     return None
 
 
+def reply_warnings(sections: dict, task_status: str | None, status_detail: str | None,
+                   requirements: list[dict]) -> list[str]:
+    """Warnings about a reply that does not follow the charter's reply format."""
+    warnings = []
+    missing = [s for s in REQUIRED_SECTIONS if s not in sections
+               and not (s == "Requirements" and "Infrastructure requests" in sections)]
+    if missing:
+        warnings.append("the reply lacks the charter section(s) " + ", ".join(missing)
+                        + ", so the task status, requirements or limitations may be incomplete")
+    if task_status == "unrecognised":
+        warnings.append(f"the Status section does not say completed, paused, partial or not completed: "
+                        f"{status_detail}")
+    if task_status == "paused" and not requirements:
+        warnings.append("the agent paused but listed no requirement; read its reply for what it needs")
+    return warnings
+
+
+def decide_outcome(error: XagentError | None, task_status: str | None, requirements: list[dict],
+                   limitations: list[dict]) -> tuple[str, int, list[str]]:
+    """Return (outcome, exit code, reasons). Precedence: failed, needs_input,
+    success_with_limitations, success."""
+    if error is not None:
+        return "failed", error.exit_code, ["error: " + error.kind]
+    counts = Counter(r["severity"] for r in requirements)
+    reasons = []
+    if task_status == "paused":
+        reasons.append("the agent paused for Claude")
+    if counts["blocking"]:
+        reasons.append(f"{counts['blocking']} blocking requirement(s)")
+    if reasons:
+        return "needs_input", EXIT_NEEDS_INPUT, reasons
+    if task_status in ("partial", "not_completed"):
+        reasons.append(f"task status: {task_status}")
+    for severity in ("quality", "unspecified"):
+        if counts[severity]:
+            reasons.append(f"{counts[severity]} {severity} requirement(s)")
+    if limitations:
+        kinds = Counter(l["kind"] for l in limitations)
+        reasons.append("limitations: " + ", ".join(f"{k} x{n}" for k, n in sorted(kinds.items())))
+    if reasons:
+        return "success_with_limitations", EXIT_LIMITATIONS, reasons
+    return "success", EXIT_OK, []
+
+
 def truncate_for_echo(result: dict) -> dict:
     shown = dict(result)
     response = shown.get("response")
@@ -227,8 +273,8 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         result = {**base, "outcome": "failed",
                   "exit_code": ERROR_EXIT.get(error["kind"], EXIT_INTERNAL),
                   "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
-                  "response_truncated": False, "limitations": [], "infrastructure_requests": None,
-                  "error": error, "workspace_changes": None, "transcript": None, "usage": None,
+                  "response_truncated": False, "task_status": None, "requirements": [],
+                  "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION},
                   "warnings": []}
     write_json(run_dir / "result.json", result)
@@ -279,16 +325,17 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     limitations += s_limits
     warnings += s_warnings
 
-    infrastructure_requests = None
+    task_status, requirements = None, []
     if response is not None:
         sections, prose = split_sections(response)
         self_reported = meaningful(sections.get("Limitations"))
         if self_reported:
             limitations.append({"kind": "self_reported", "basis": "agent_report", "detail": self_reported[:1500]})
-        infrastructure_requests = meaningful(sections.get("Infrastructure requests"))
-        if spec.use_charter and "Limitations" not in sections:
-            warnings.append("the reply does not contain the charter's report sections, so no "
-                            "self-reported limitations could be read")
+        task_status, status_detail = parse_status(sections.get("Status"))
+        requirements = (parse_requirements(sections.get("Requirements"), "Requirements")
+                        + parse_requirements(sections.get("Infrastructure requests"), "Infrastructure requests"))
+        if spec.use_charter and error is None:
+            warnings += reply_warnings(sections, task_status, status_detail, requirements)
         limitations += heuristic_findings(prose, "response text")
         if error is None and not response.strip():
             limitations.append({"kind": "empty_response", "basis": "agent_json",
@@ -303,12 +350,10 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     if not changes.get("tracked"):
         warnings.append(changes["reason"])
 
-    if error is not None:
-        outcome, exit_code = "failed", error.exit_code
-    elif limitations:
-        outcome, exit_code = "success_with_limitations", EXIT_LIMITATIONS
-    else:
-        outcome, exit_code = "success", EXIT_OK
+    if error is None and not requirements and any(l["kind"] == "permission" for l in limitations):
+        warnings.append("denied or blocked actions were detected but the agent reported no requirement; "
+                        "check whether the result relies on a workaround")
+    outcome, exit_code, reasons = decide_outcome(error, task_status, requirements, limitations)
     error_dict = None
     if error is not None:
         error_dict = error.to_dict()
@@ -318,8 +363,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         "outcome": outcome, "exit_code": exit_code,
         "conversation_id": conversation_id, "agent_status": data.get("status"),
         "response": response, "response_truncated": False,
-        "limitations": limitations, "infrastructure_requests": infrastructure_requests,
-        "error": error_dict, "workspace_changes": changes, "transcript": t_summary,
+        "task_status": task_status, "requirements": requirements, "outcome_reasons": reasons,
+        "limitations": limitations, "error": error_dict, "workspace_changes": changes, "transcript": t_summary,
         "usage": data.get("usage"),
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": data.get("duration_seconds"), "num_turns": data.get("num_turns")},
