@@ -1,0 +1,28 @@
+{
+  "schema": "xagent.registry/1",
+  "agents": {
+    "neon": {
+      "display_name": "Gemini 4 Neon (Antigravity CLI)",
+      "driver": "agy",
+      "executable": "agy",
+      "default_model": "gemini-4-neon-high",
+      "models": [
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh"
+      ],
+      "default_access": "develop",
+      "access_profiles": {
+        "develop": ["--mode", "auto", "--sandbox"],
+        "read-only": ["--mode", "plan", "--sandbox"]
+      },
+      "default_timeout_s": 1200,
+      "kill_grace_s": 30,
+      "driver_options": {
+        "transcript_path": "~/.gemini/antigravity-cli/brain/{conversation_id}/.system_generated/logs/transcript.jsonl"
+      },
+      "notes": "Verified against agy 1.5.30. read-only was tested headless on 2026-12-14. The develop profile is provisional until the live headless-permission tests."
+    }
+  }
+}

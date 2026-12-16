@@ -1,0 +1,168 @@
+"""Input validation, registry policy and command construction (dry runs)."""
+
+from __future__ import annotations
+
+import os
+import unittest
+from pathlib import Path
+
+from tests.helpers import Sandbox
+
+
+def same_path(a, b) -> bool:
+    return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+
+
+class ValidationTests(unittest.TestCase):
+    def test_unknown_agent_is_refused(self):
+        sb = Sandbox(self, git=False)
+        r = sb.xagent("run", "codex", "--brief-file", str(sb.brief("x")))
+        self.assertEqual(r.code, 3)
+        self.assertEqual(r.data["error"]["kind"], "policy_refused")
+
+    def test_model_outside_registry_is_refused(self):
+        sb = Sandbox(self, git=False)
+        r = sb.run("x", "--model", "gemini-9-ultra")
+        self.assertEqual(r.code, 3)
+        self.assertIn("not allowed", r.data["error"]["message"])
+
+    def test_missing_brief_file(self):
+        sb = Sandbox(self, git=False)
+        r = sb.xagent("run", "neon", "--brief-file", str(sb.dir / "missing.md"))
+        self.assertEqual((r.code, r.data["error"]["kind"]), (2, "usage_error"))
+
+    def test_empty_brief(self):
+        sb = Sandbox(self, git=False)
+        self.assertEqual(sb.run("  \n\t").code, 2)
+
+    def test_brief_must_be_utf8(self):
+        sb = Sandbox(self, git=False)
+        path = sb.dir / "latin1.md"
+        path.write_bytes(b"caf\xe9")
+        r = sb.xagent("run", "neon", "--brief-file", str(path))
+        self.assertEqual(r.code, 2)
+        self.assertIn("UTF-8", r.data["error"]["message"])
+
+    def test_brief_with_nul_is_rejected(self):
+        sb = Sandbox(self, git=False)
+        self.assertEqual(sb.run("abc\x00def").code, 2)
+
+    def test_timeout_range(self):
+        sb = Sandbox(self, git=False)
+        self.assertEqual(sb.run("x", "--timeout", "0").code, 2)
+
+    def test_missing_workspace(self):
+        sb = Sandbox(self, git=False)
+        self.assertEqual(sb.run("x", "--workspace", str(sb.dir / "nope")).code, 2)
+
+    def test_missing_add_dir(self):
+        sb = Sandbox(self, git=False)
+        self.assertEqual(sb.run("x", "--add-dir", str(sb.dir / "nope")).code, 2)
+
+    def test_argument_errors_are_reported_as_json(self):
+        sb = Sandbox(self, git=False)
+        r = sb.xagent("run")
+        self.assertEqual(r.code, 2)
+        self.assertEqual(r.data["error"]["kind"], "usage_error")
+
+    def test_registry_missing(self):
+        sb = Sandbox(self, git=False)
+        r = sb.run("x", env_extra={"XAGENT_REGISTRY": str(sb.dir / "none.json")})
+        self.assertEqual((r.code, r.data["error"]["kind"]), (3, "registry_invalid"))
+
+
+class RegistryPolicyTests(unittest.TestCase):
+    def assert_profile_rejected(self, profile_args, fragment):
+        sb = Sandbox(self, git=False,
+                     agent_overrides={"access_profiles": {"develop": profile_args,
+                                                          "read-only": ["--mode", "plan"]}})
+        r = sb.run("x")
+        self.assertEqual((r.code, r.data["error"]["kind"]), (3, "registry_invalid"), r.stdout)
+        self.assertIn(fragment, r.data["error"]["message"])
+
+    def test_skip_permissions_flag_is_never_allowed(self):
+        self.assert_profile_rejected(["--dangerously-skip-permissions"], "not allowed")
+
+    def test_continue_flag_is_never_allowed(self):
+        self.assert_profile_rejected(["--continue"], "not allowed")
+
+    def test_unknown_mode_value(self):
+        self.assert_profile_rejected(["--mode", "yolo"], "not allowed")
+
+    def test_settings_must_be_inline_json_object(self):
+        self.assert_profile_rejected(["--settings", "settings.json"], "inline JSON object")
+
+    def test_settings_json_object_is_accepted(self):
+        sb = Sandbox(self, git=False, agent_overrides={"access_profiles": {
+            "develop": ["--mode", "auto", "--settings", '{"permissions": {"deny": []}}'],
+            "read-only": ["--mode", "plan"]}})
+        self.assertEqual(sb.run("x", "--dry-run").code, 0)
+
+    def test_default_model_must_be_listed(self):
+        sb = Sandbox(self, git=False, agent_overrides={"default_model": "other"})
+        self.assertEqual(sb.run("x").code, 3)
+
+
+class DryRunTests(unittest.TestCase):
+    def test_default_command(self):
+        sb = Sandbox(self)
+        r = sb.run("Task text", "--dry-run")
+        self.assertEqual(r.code, 0, r.stdout)
+        argv = r.data["argv"]
+        for token in ("-p", "--model", "gemini-4-neon-high", "--output-format", "json",
+                      "--disable-slash-commands", "--print-timeout", "60s", "--mode", "auto", "--sandbox"):
+            self.assertIn(token, argv)
+        self.assertTrue(argv[argv.index("-p") + 1].startswith("<prompt:"))
+        self.assertEqual((r.data["transport"], r.data["access"]), ("argv", "develop"))
+        self.assertTrue(same_path(r.data["workspace"], sb.ws))
+        self.assertFalse((sb.home / "runs").exists(), "a dry run must not create records")
+
+    def test_read_only_profile(self):
+        sb = Sandbox(self)
+        argv = sb.run("x", "--access", "read-only", "--dry-run").data["argv"]
+        self.assertEqual(argv[argv.index("--mode") + 1], "plan")
+
+    def test_model_and_add_dir(self):
+        sb = Sandbox(self)
+        extra = sb.dir / "shared"
+        extra.mkdir()
+        argv = sb.run("x", "--model", "gemini-4-neon-low", "--add-dir", str(extra), "--dry-run").data["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-neon-low")
+        self.assertTrue(same_path(argv[argv.index("--add-dir") + 1], extra))
+
+    def test_long_brief_uses_file_transport(self):
+        sb = Sandbox(self)
+        r = sb.run("y" * 40_000, "--dry-run")
+        self.assertEqual(r.data["transport"], "file")
+        argv = r.data["argv"]
+        self.assertTrue(argv[argv.index("-p") + 1].startswith("Your complete instructions"))
+        self.assertIn("--add-dir", argv)
+
+    @unittest.skipUnless(os.name == "nt", "Windows command-line quoting")
+    def test_quote_heavy_brief_uses_file_transport(self):
+        sb = Sandbox(self)
+        # 16,000 quotes stay under the character limit but double when quoted for Windows.
+        self.assertEqual(sb.run('"' * 16_000, "--dry-run", "--no-charter").data["transport"], "file")
+
+    def test_workspace_defaults_to_git_top_level(self):
+        sb = Sandbox(self)
+        sub = sb.ws / "sub" / "deeper"
+        sub.mkdir(parents=True)
+        r = sb.run("x", "--dry-run", cwd=sub)
+        self.assertTrue(same_path(r.data["workspace"], sb.ws))
+
+    def test_workspace_without_git_is_current_directory(self):
+        sb = Sandbox(self, git=False)
+        r = sb.run("x", "--dry-run")
+        self.assertTrue(same_path(r.data["workspace"], sb.ws))
+
+    def test_default_home_is_localappdata(self):
+        sb = Sandbox(self, git=False)
+        lad = sb.dir / "LocalAppData"
+        r = sb.run("x", "--dry-run", env_extra={"XAGENT_HOME": "", "LOCALAPPDATA": str(lad)})
+        if os.name == "nt":
+            self.assertTrue(r.data["run_dir"].startswith(str(lad / "xagent" / "runs")), r.data["run_dir"])
+
+
+if __name__ == "__main__":
+    unittest.main()
