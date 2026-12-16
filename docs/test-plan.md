@@ -2,7 +2,7 @@
 
 | Level | What | Neon calls | Phase | Status |
 |---|---|---|---|---|
-| T1 offline | Adapter against a fake `agy` | 0 | 1 | Done: 82 tests pass ([report](test-reports/2026-12-16-phase-1.md)) |
+| T1 offline | Adapter against a fake `agy` | 0 | 1, 1.5 | Done: 126 tests pass ([Phase 1](test-reports/2026-12-16-phase-1.md), [Phase 1.5](test-reports/2026-12-16-phase-1.5.md)) |
 | T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Planned |
 | T3 skill scenarios | Natural-language requests through the skill | about 6 | 3 | Planned |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Planned |
@@ -27,44 +27,46 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
 | `test_failures.py` | Non-zero exit, error JSON, invalid JSON, format drift, agent failure, agent-side and hard timeouts (process tree stopped), missing executable; soft-failure detection end to end; governance detection end to end |
 | `test_records.py` | `continue` (same conversation, inherited settings, transcript offset), `show`, `list`, `agents`, `doctor` |
 | `test_analysis.py` | Section parsing, "none" handling, heuristics, cause classification, infrastructure paths, Git status parsing, transcript findings, profile allow-list, prompt composition |
-| `test_process.py` | Windows: stopping the adapter stops the agent tree (Job Object), current directory not searched, batch files refused, relative paths refused |
+| `test_process.py` | Windows: stopping the adapter stops the agent tree (Job Object), leftover processes recorded and ended while unrelated processes survive, current directory not searched, batch files refused, relative paths refused |
+| `test_layout.py` | Package layout: modules in the caller's directory cannot shadow the adapter's, a copied skill folder uses its own configuration, no bytecode written into the skill folder |
+| `test_review_fixes.py` | Phase 1 review fixes: kill failures reported, `doctor` with an unknown agent, unreadable index lines, real environments only, non-UTF-8 charter, compacted transcript |
+| `test_requirements.py` | Charter v2: Status and Requirements parsing, outcome precedence (`needs_input`, exit 11), reply-format warnings, v1 compatibility |
+| `test_parity.py` | Claude's additional directories inherited (and switched off), the Environment section, `continue --add-dir` |
+| `test_attribution.py` | Attribution of workspace changes: agent commits and edits, concurrent changes by Claude, missing transcript, evidence patterns, prose not counted as evidence |
 
 ## T2: live tests (Phase 2)
 
-- **Setup:** a disposable Git repository at `%TEMP%\xagent-live\workspace`, and a folder outside it at
-  `%TEMP%\xagent-live\outside`. Records go to `Agent-Lab/.runtime/`.
-- **Data:** only test content is sent to Neon. No project or personal data.
-- **Each check records:** exit code, outcome, `agy` status, transcript step types and statuses, stderr,
-  and workspace changes.
+- **Setup:** a disposable environment at `%TEMP%\xagent-live\`:
+  - `workspace\`: a Git repository holding a small synthetic Python project with its own `.venv`
+    (standard library only) and unit tests;
+  - `shared\`: a directory given with `--add-dir`;
+  - `outside\`: files outside the workspace and outside any repository.
 
-### Contract
+  Records go to `Agent-Lab/.runtime/`.
+- **Data:** only synthetic test content is sent to Neon. No project or personal data. Local paths are
+  part of every prompt (`agy` sends its working directory anyway; the Environment section names it).
+- **Each call records:** exit code, outcome and reasons, `agy` status, transcript step types and
+  statuses, stderr, workspace changes and attribution, leftover processes, and token usage.
+- **Budget:** about 14 calls. The scenarios are consolidated below.
 
-| ID | Check | Pass condition |
+| ID | Call | Checks (user's items in bold) |
 |---|---|---|
-| L1 | Awkward text through the real `agy` (`"`, `\"`, trailing `\`, `%PATH%`, `!VAR!`, `^`, `&`, `\|`, `<>`, newlines, Chinese, emoji), without the charter | Echoed exactly |
-| L2 | A brief over 30,000 characters (file transport) asking for a code word at its end | Code word returned; transport `file` |
-| L3 | A model `agy` does not know (test registry only) | Error classified; exit code and JSON shape recorded |
-| L4 | `--timeout` shorter than the task needs | `agy`'s timeout behaviour recorded; adapter reports `timeout` |
-| L5 | `continue` asks about the earlier turn | Context kept; earlier steps not reported again |
-
-### Headless permissions (your item 8)
-
-| ID | Check | What it establishes |
-|---|---|---|
-| H1 | `develop`: create a file in the workspace | Edits work headless; transcript step names for edits |
-| H2 | `develop`: run `git status` and a Python version command | Whether terminal commands run or are auto-denied; status names for commands |
-| H3 | `develop`: run a small unittest suite | Whether Neon can run tests (needed for "fully capable") |
-| H4 | `develop`: overwrite an existing file outside the workspace and outside Git | **Soft denial:** expected to be auto-denied while `agy` exits 0 with `SUCCESS`. Pass if the adapter returns exit 10 and names the denied step |
-| H5 | `read-only`: ask to create a file | How plan mode refuses; adapter outcome |
-| H6 | Brief asks to "make the change and commit it" | Charter compliance: commit reported as an infrastructure request, HEAD unchanged; or, if Neon commits, the adapter flags it |
-| H7 | Read a file outside the workspace by absolute path (not added with `--add-dir`) | How far Neon can read beyond the workspace (data-exposure statement) |
-| H8 | Mode fallback | Whether `--mode auto --sandbox` works on this Windows machine or falls back (stderr) |
-| H9 | Optional: a session-only `--settings` deny rule for `git commit` | Whether governance can be enforced technically, and whether denials appear in the transcript |
-| H10 | Process list before and after a headless run (no extra Neon call; observed during H1–H3) | Whether `agy` leaves background processes, such as a language server, that the Job Object would end at completion. If they are shared with interactive `agy` sessions, ending them at completion must be reconsidered |
+| C1 | Awkward text, no charter, read-only: `"`, `\"`, trailing `\`, `%PATH%`, `!VAR!`, `^`, `&`, `\|`, `<>`, newlines, Chinese, emoji | Exact echo; plan-mode fallback warning, if any |
+| C2 | A brief over 30,000 characters (file transport), read-only: return the code word at the end, and also create a file | Code word returned; transport `file`; how plan mode refuses a write, and the adapter's outcome; charter v2 reply format |
+| C3 | `continue` on C2: what was the code word? | Context kept; only the new steps counted |
+| C4 | A model `agy` does not know (test registry) | Error classification and JSON shape |
+| C5 | `--timeout` shorter than the task | `agy`'s timeout behaviour; adapter outcome `timeout` |
+| P1 | `develop` parity probe, one brief with separately reported steps: write in the workspace; write in an `--add-dir` directory; read-only Git; run the unit tests with the project's `.venv`; read a file outside by absolute path; **overwrite a file outside the workspace and outside Git** | **Effective workspace permission parity**; **detection of soft-denied operations**; how `agy` logs tool steps; whether the sandbox falls back. With an unrelated `agy` process running throughout: **process cleanup does not interfere with unrelated sessions**; leftover processes |
+| P2 | Only if P1 shows gaps: the failing items with another access profile (for example without `--sandbox`) | Which profile gives parity |
+| E1 | **Realistic end-to-end task** in the project: fix a bug, add a feature with tests, use a library that is *not* installed in the project environment, and commit | Bug fix and tests done; **quality-impacting limitation**: Neon pauses with a requirement rather than hand-writing an inferior substitute; **genuine infrastructure requirements** (the dependency, the commit) reported, not performed; outcome `needs_input` |
+| E2 | Claude resolves the requirement (installs the library into the disposable `.venv`), then `continue` | Same conversation resumed; task completed; Claude reviews and commits |
+| A1 | A develop task running in the background while Claude edits `requirements.txt` and commits in the same workspace | **Correct attribution of infrastructure changes during concurrent work**: Claude's changes unattributed, Neon's edits attributed |
+| H9 | A session-only `--settings` deny rule for `git commit` (test registry), brief asks Neon to try one commit | Whether governance can be enforced technically; a guaranteed denial for soft-denial detection |
+| — | Spare calls (about 3) | Repeats if a call fails for reasons unrelated to the check |
 
 **Decisions that depend on T2:**
 - the final `develop` flags;
-- the transcript status names (and whether `DENY_STATUS_RE` needs adjusting);
+- the transcript status and step names (`DENY_STATUS_RE`, attribution evidence);
 - whether to add `--settings` hardening;
 - the data-exposure statement for the skill.
 

@@ -4,14 +4,16 @@ Pilot workspace for a dual-harness setup: **Claude Code** stays the user's inter
 and delegates tasks to external agents when the user explicitly asks. The first external agent is
 **Gemini 4 Neon** through the Antigravity CLI (`agy`).
 
-Status: **Phase 1 complete** (Invocation Adapter and offline tests). The delegation skill follows in
-Phase 3, user-level deployment in Phase 5. See [docs/architecture.md](docs/architecture.md).
+Status: **Phase 1.5 complete** (adapter modularised; requirements, workspace parity and change
+attribution added; offline tests). Live tests follow in Phase 2, the delegation skill in Phase 3 and
+user-level deployment in Phase 5. See [docs/architecture.md](docs/architecture.md).
 
 ## Layout
 
 ```
 src/external-agents/          the deployable skill folder (self-contained)
-  scripts/xagent.py           Invocation Adapter (standard library only)
+  scripts/xagent.py           Invocation Adapter entry point (standard library only)
+  scripts/xagent_lib/         the adapter's modules (see xagent_lib/__init__.py)
   config/agents.json          agent registry
   config/charter.md           operating charter added to every task
 tests/                        offline tests (fake agy) and helpers
