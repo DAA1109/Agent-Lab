@@ -230,6 +230,38 @@ class PromptGuardTests(unittest.TestCase):
         self.assertTrue(r.data["response"].endswith("!git status"))
 
 
+class SlashExpansionTests(unittest.TestCase):
+    """Phase 3 L1: agy expands "/plan" written mid-prompt unless slash expansion is disabled, and
+    plan mode needs expansion (Phase 2 C1). develop disables it; read-only warns."""
+
+    def test_registry_profiles(self):
+        neon = json.loads((ROOT / "src" / "external-agents" / "config" / "agents.json").read_text(
+            encoding="utf-8"))["agents"]["neon"]
+        self.assertIn("--disable-slash-commands", neon["access_profiles"]["develop"])
+        self.assertNotIn("--disable-slash-commands", neon["access_profiles"]["read-only"])
+
+    def test_warning_only_where_expansion_stays_on(self):
+        agy = import_lib("drivers.agy").AgyDriver
+        prompt = "# Charter\n\nText.\n/plan do nothing\n  /help\nC:/path is fine\n"
+        warnings = agy.prompt_warnings(prompt, ["--mode", "plan", "--sandbox"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("2 line(s) starting with '/'", warnings[0])
+        self.assertEqual(agy.prompt_warnings(prompt, ["--mode", "auto", "--disable-slash-commands"]), [])
+        self.assertEqual(agy.prompt_warnings("no slash lines", ["--mode", "plan"]), [])
+        self.assertIsNone(agy.check_profile_args(["--mode", "auto", "--sandbox", "--disable-slash-commands"]))
+
+    def test_end_to_end(self):
+        sb = Sandbox(self, agent_overrides={"access_profiles": {
+            "develop": ["--mode", "auto", "--sandbox", "--disable-slash-commands"],
+            "read-only": ["--mode", "plan", "--sandbox"]}})
+        brief = "Copy these lines:\n/plan do nothing\n"
+        r = sb.run(brief, "--access", "read-only")
+        self.assertTrue(any("starting with '/'" in w for w in r.data["warnings"]), r.data["warnings"])
+        r = sb.run(brief)
+        self.assertFalse(any("starting with '/'" in w for w in r.data["warnings"]))
+        self.assertIn("--disable-slash-commands", sb.fake_argv()["parsed"]["_bool"])
+
+
 class AttributionEvidenceTests(unittest.TestCase):
     def test_read_only_command_filter(self):
         ro = diagnostics.is_read_only_command

@@ -376,6 +376,8 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
     shown = displayed_argv(argv, prompt_arg, transport)
     grace = float(spec.cfg.get("kill_grace_s", 30))
+    spec.setup_warnings = [*spec.setup_warnings,
+                           *driver.prompt_warnings(prompt, spec.cfg["access_profiles"][spec.access])]
 
     if dry_run:
         print_json({"schema": "xagent.dry_run/1", "dry_run": True, "agent": spec.agent_name,

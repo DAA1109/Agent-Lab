@@ -18,7 +18,8 @@
         "develop": [
           "--mode",
           "auto",
-          "--sandbox"
+          "--sandbox",
+          "--disable-slash-commands"
         ],
         "read-only": [
           "--mode",
@@ -39,7 +40,8 @@
         "JSON envelope: conversation_id, status, response, usage and denied_actions still present (live C2, P2)",
         "transcript: location and step format, tool_calls with JSON-encoded arguments (live C2)",
         "soft denial: an auto-denied action still ends the turn with SUCCESS, an empty response and denied_actions (live P2)",
-        "access profiles: plan mode stays read-only; auto mode with the sandbox runs the project's tests (live C1, P1)"
+        "access profiles: plan mode stays read-only; auto mode with the sandbox runs the project's tests (live C1, P1)",
+        "slash-command expansion: develop runs (with --disable-slash-commands) still run in auto mode and do not expand '/plan' lines; read-only runs (without it) are still in plan mode"
       ],
       "coordination": {
         "identical_failures": 2,
