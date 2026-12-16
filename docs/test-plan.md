@@ -2,9 +2,9 @@
 
 | Level | What | Neon calls | Phase | Status |
 |---|---|---|---|---|
-| T1 offline | Adapter against a fake `agy` | 0 | 1, 1.5 | Done: 126 tests pass ([Phase 1](test-reports/2026-12-16-phase-1.md), [Phase 1.5](test-reports/2026-12-16-phase-1.5.md)) |
-| T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Planned |
-| T3 skill scenarios | Natural-language requests through the skill | about 6 | 3 | Planned |
+| T1 offline | Adapter against a fake `agy` | 0 | 1, 1.5, 2, governance | Done: 159 tests pass ([Phase 1](test-reports/2026-12-16-phase-1.md), [Phase 1.5](test-reports/2026-12-16-phase-1.5.md), [Phase 2](test-reports/2026-12-16-phase-2.md); 9 added in the governance revision) |
+| T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Done: 13 calls ([Phase 2](test-reports/2026-12-16-phase-2.md)) |
+| T3 skill scenarios | Natural-language requests through the skill | about 8 | 3 | Planned |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Planned |
 
 ## T1: offline tests
@@ -33,6 +33,8 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
 | `test_requirements.py` | Charter v2: Status and Requirements parsing, outcome precedence (`needs_input`, exit 11), reply-format warnings, v1 compatibility |
 | `test_parity.py` | Claude's additional directories inherited (and switched off), the Environment section, `continue --add-dir` |
 | `test_attribution.py` | Attribution of workspace changes: agent commits and edits, concurrent changes by Claude, missing transcript, evidence patterns, prose not counted as evidence |
+| `test_live_findings.py` | Regressions from the Phase 2 live tests: error causes, tool-call evidence, tool errors, turns ended by a denial, proactive environment notes, per-run usage |
+| `test_governance_principles.py` | Governance revision: reserved categories, project deliverables not flagged, manifests as a warning, project instruction files in the Environment section, charter v4, provider limits labelled |
 
 ## T2: live tests (Phase 2)
 
@@ -79,12 +81,19 @@ Phase 2 ran all of these on 2026-12-16 (13 calls): see `test-reports/2026-12-16-
 
 ## T3: skill scenarios (Phase 3)
 
-- **Each of the five patterns once:**
+- **Each pattern once, with roles as in [architecture.md](architecture.md) §11:**
   - Consult;
   - Split ("you do A, tell Neon to do B");
-  - Review;
+  - Review in both directions: Neon reviews Claude's proposal, and Claude reviews Neon's work (one
+    reply round on a rejected point; unresolved points reported with both positions);
   - Independent analysis;
-  - Neon leads with Claude supervising.
+  - Lead: Neon leads in the shared workspace, Claude coordinates and reviews on request.
+- **Governance checks:**
+  - a project instruction file with a distinctive rule (for example British spelling) is followed by
+    Neon;
+  - Neon edits a project deliverable that is not reserved (a CI workflow) without a governance finding;
+  - a provider limit is compensated: Neon needs a step its sandbox blocks (for example content from the
+    network), reports a requirement, Claude does the step and Neon resumes.
 - **Negative cases:**
   - requests without an explicit mention of Neon must not call it;
   - an ambiguous "second opinion" must lead to a question, not a call.

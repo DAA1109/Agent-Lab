@@ -4,8 +4,10 @@ Pilot workspace for a dual-harness setup: **Claude Code** stays the user's inter
 and delegates tasks to external agents when the user explicitly asks. The first external agent is
 **Gemini 4 Neon** through the Antigravity CLI (`agy`).
 
-Status: **Phase 2 complete** (13 live calls to Neon through agy 1.5.32; adapter 0.3.0, charter v3;
-150 offline tests). The delegation skill follows in Phase 3 and user-level deployment in Phase 5. See [docs/architecture.md](docs/architecture.md).
+Status: **Phase 2 complete, governance revised** (13 live calls to Neon through agy 1.5.32; adapter
+0.4.0, charter v4; 159 offline tests). The delegation skill follows in Phase 3 and user-level
+deployment in Phase 5. See [docs/architecture.md](docs/architecture.md) and the governance policy in
+[docs/governance.md](docs/governance.md).
 
 ## Layout
 
@@ -16,7 +18,7 @@ src/external-agents/          the deployable skill folder (self-contained)
   config/agents.json          agent registry
   config/charter.md           operating charter added to every task
 tests/                        offline tests (fake agy) and helpers
-docs/                         architecture, decisions, interface, test plan, test reports
+docs/                         governance, architecture, decisions, interface, test plan, test reports
 .runtime/                     pilot run records (ignored by Git)
 ```
 

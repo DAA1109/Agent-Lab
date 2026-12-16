@@ -1,7 +1,8 @@
 # Architecture: Claude Code with external agents
 
-Status: Phase 1 implemented (adapter and offline tests), 2026-12-16. The delegation skill is Phase 3.
-Decisions and their evidence: [decisions.md](decisions.md). Command-line contract:
+Status: adapter 0.4.0 (Phases 1–2 and the governance revision, 2026-12-16). The delegation skill is
+Phase 3. Governance policy: [governance.md](governance.md). Decisions and their evidence:
+[decisions.md](decisions.md). Command-line contract:
 [adapter-interface.md](adapter-interface.md). Tests: [test-plan.md](test-plan.md).
 
 ## 1. Purpose
@@ -11,49 +12,43 @@ external agent (currently Gemini 4 Neon through the Antigravity CLI, `agy`) and 
 The design keeps both harnesses independent, works across projects after one deployment, and can
 take other agents later (for example Codex).
 
-## 2. Roles and authority
+## 2. Roles and governance
 
-Two hierarchies are kept apart.
+The full policy is in [governance.md](governance.md). Three dimensions are kept apart:
 
-**Orchestration hierarchy (who decides and integrates)**
+1. **Unified operational permissions.** All agents work under one framework: the user's global
+   CLAUDE.md and the user's other applicable instructions. A restriction applies to an external agent
+   only if it would apply to Claude in equivalent circumstances, is one of the user's organisational
+   allocations, or is a technical limit of the agent's own provider.
+2. **Exclusive responsibility for the environment's infrastructure.** Claude alone administers Git,
+   development environments, dependencies, shared tooling, agent configuration and integration, and
+   the orchestration system itself. Other agents inspect it and refer their needs to Claude as
+   requirements. A project's own deliverables (backend, databases, infrastructure code, CI pipelines,
+   containers) are ordinary work for any agent.
+3. **Centralised alignment and coordination.** Claude is the user's primary interface: it keeps the
+   work aligned with the user, delegates, coordinates, resolves requirements and reports outcomes.
+   Production roles (lead, implementer, reviewer, consultant, independent analyst) are assigned per
+   task to any agent. Claude's coordinating role gives it no technical superiority.
 
-1. The user holds final authority.
-2. Claude is the user's interface, the orchestrator, the integrator and the final reviewer.
-3. Neon is an independent agent that does delegated work and exercises its own technical judgement.
+The user holds final authority throughout. These principles apply to every external agent and every
+project, not only to Agent-Lab.
 
-**Operational permissions (who may do what in a project)**
-
-- Claude and Neon have *equivalent* permissions for ordinary development in the shared workspace:
-  read project context, change files, run builds, tests and other normal development commands.
-- *Infrastructure management* stays with Claude:
-  - Git administration (commits, branches, merges, repository management);
-  - dependency and environment management;
-  - agent configuration, integration and orchestration;
-  - shared tooling configuration;
-  - final integration and validation of deliverables.
-- Neon may *inspect* infrastructure (Git status, diffs, history, environment information). It sends
-  infrastructure needs to Claude as *requirements* (below). Claude handles them under the user's
-  existing rules.
-- The user's existing restrictions (protected installations, system changes, credentials, research
-  data, approvals) apply to both agents.
-
-These principles apply to every external agent and every project, not only to Agent-Lab.
-
-**Genuine operational requirements.** Neon should not settle for a workaround just because it lacks a
-permission, dependency, tool, resource, access or piece of information. It reports what would
+**Genuine operational requirements.** An agent should not settle for a workaround just because it lacks
+a permission, dependency, tool, resource, access or piece of information. It reports what would
 materially improve correctness, functionality, performance or maintainability as a requirement:
 
 | Severity | Meaning | Adapter outcome |
 |---|---|---|
 | `[blocking]` | The task cannot be done properly without it | `needs_input` (exit 11) |
-| `[quality]` | Neon could continue only with a workaround that materially compromises the result | `success_with_limitations` (exit 10) if Neon nevertheless completed; Neon is asked to pause instead |
+| `[quality]` | The agent could continue only with a workaround that materially compromises the result | `success_with_limitations` (exit 10) if the agent nevertheless completed; it is asked to pause instead |
 | `[optional]` | Would help; the result is sound without it | Reported; outcome unchanged |
 
-For a blocking or quality-impacting requirement, Neon does the safe preparatory work, then pauses
+For a blocking or quality-impacting requirement, the agent does the safe preparatory work, then pauses
 (status `paused`, outcome `needs_input`) *before* committing to the inferior approach. Claude resolves
 the requirement within its authority (for example `continue --add-dir`, a dependency installed under
-the user's rules, an answer) or escalates it to the user, then resumes the same Neon conversation with
-`continue`. Technically equivalent alternatives remain Neon's own decision.
+the user's rules, a step the agent's CLI cannot do, an answer) or escalates it to the user, then
+resumes the same conversation with `continue`. Technically equivalent alternatives remain the agent's
+own decision.
 
 ## 3. Components
 
@@ -134,9 +129,12 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
     `.claude/settings.json` and `settings.local.json`) are passed to Neon as `--add-dir`. The settings
     are only read. `--no-inherit-dirs` switches this off;
   - the first prompt carries an **Environment section**: operating system, workspace, Git branch, extra
-    directories, the project's virtual-environment interpreter, the base interpreter by path, the
-    driver's notes on what the agent's tools cannot do under the access profile (Phase 2), and the
-    instruction to report a requirement rather than work around missing access, tools or packages;
+    directories, the project's instruction files (`CLAUDE.md`, `.claude/CLAUDE.md`, `AGENTS.md`,
+    `GEMINI.md`; governance revision), the project's virtual-environment interpreter, the base
+    interpreter by path, the driver's notes on what the agent's own CLI cannot do under the access
+    profile, labelled as limits of the CLI rather than rules of the user (Phase 2, relabelled in the
+    governance revision), and the instruction to report a requirement rather than work around missing
+    access, tools or packages;
   - `continue --add-dir` grants further directories in the middle of a task, for example to resolve a
     requirement;
   - effective access was verified live in Phase 2 (table below).
@@ -152,7 +150,9 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 - **Never allowed, whatever the registry says:** `--dangerously-skip-permissions`, `--continue`,
   `--remote-agent` and any other flag outside the allow-list.
 
-**Effective access under `develop`** (live, agy 1.5.32, Windows 11, 2026-12-16; P1, P2, P2b, H9):
+**Effective access under `develop`** (live, agy 1.5.32, Windows 11, 2026-12-16; P1, P2, P2b, H9). These are
+provider limits, not policy ([governance.md](governance.md) §2.3): agy's auto mode, the only mode that
+runs commands headless without approval, depends on its terminal sandbox.
 
 | Operation | File tools | Sandboxed terminal |
 |---|---|---|
@@ -167,17 +167,19 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `py` launcher | — | finds no Python (registry blocked); the interpreter works by path |
 
 Consequences built into the adapter: the Environment section states these limits and names the
-interpreters by path, and charter v3 asks Neon to report a requirement instead of attempting an action
-it expects to be refused (live P3: it did). Git administration and dependency installation are
-blocked by the sandbox itself, which backs up the charter's reservation for Claude.
+interpreters by path, and the charter (since v3) asks the agent to report a requirement instead of
+attempting an action that would be refused (live P3: it did). Claude compensates for such a limit by
+doing the step on request. Git administration and dependency installation are blocked by the sandbox
+itself, which backs up the reservation for Claude but is not relied on.
 
 ## 5. Governance: instruction, detection, limits
 
-**Instruction.** The charter (`config/charter.md`, version 3) is placed before every brief. It sets out:
-- Neon's development scope;
-- the tasks reserved for Claude;
+**Instruction.** The charter (`config/charter.md`, version 4) is placed before every brief. It sets out:
+- the roles: Claude's organisational duties, the agent's role as set in the brief, its own judgement,
+  tools and subagents, and how disagreements are settled;
+- the common rules, which bind every agent, Claude included, and the project instruction files;
+- the infrastructure reserved for Claude, and what a project delivers, which is not reserved;
 - how to report requirements, and when to pause (section 2);
-- the user's standing restrictions;
 - a fixed reply format: Status, Summary, Files changed, Commands run, Requirements, Limitations and
   Open questions. (Version 1's "Infrastructure requests" is still read, as requirements of unspecified
   severity.)
@@ -189,9 +191,17 @@ after the run, plus the files changed by any commits made during the run. These 
 - the repository's Git configuration or hooks changed;
 - an environment directory (`.venv`, `venv`, `env` with `pyvenv.cfg` or `conda-meta`, or
   `node_modules`) changed;
-- infrastructure files changed (for example `.claude/`, `requirements*.txt`, `pyproject.toml`,
-  `.gitignore`, `CLAUDE.md`);
+- reserved infrastructure files changed, reported by category: agent configuration (`.claude/`,
+  `.gemini/`, `.agents/`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`), Git configuration (`.gitignore`,
+  `.gitattributes`, `.gitmodules`), dependencies (`requirements*.txt`, lock files, `environment*.yml`),
+  development environment (`.python-version`, `.devcontainer/`) and shared tooling
+  (`.pre-commit-config.yaml`);
 - any file changed during a `read-only` run.
+
+A project's own deliverables are not events: `.github/` workflows, containers, infrastructure code and
+the like (governance revision; before it, `.github/` and all manifests were flagged). Project manifests
+(`pyproject.toml`, `package.json`, `setup.py`, `setup.cfg`) that the agent changed give a *warning* to
+check their dependency sections, never a limitation.
 
 **Attribution (Phase 1.5).** Claude or the user may work in the workspace at the same time, so each event
 is attributed before it is reported:
@@ -228,8 +238,11 @@ to avoid unnecessary complexity):
 5. Optional hardening, evaluated in Phase 2 (H9) and not enabled: a session-only `--settings` deny rule
    (`command(regex:…git…commit…)`) refused `git commit` with "Matches user-configured deny rule". Unlike
    an auto-denial it did not end the turn, and the transcript showed it. It would enforce the
-   reservation even without the sandbox, at the cost of maintaining command patterns. Decision for the
-   user (D38).
+   reservation even without the sandbox, at the cost of maintaining command patterns. Not enabled
+   (D38); withdrawn as a recommendation in the governance revision, still available if the user wants
+   technical enforcement.
+6. The subagents of an agent, and the orchestration system's own source code, are covered only by
+   instruction ([governance.md](governance.md) §4).
 
 ## 6. Detecting soft denials and incomplete work
 
@@ -319,27 +332,78 @@ warning says to check whether the result relies on a workaround.
   - `health`;
   - `parse_output`;
   - `agent_error`;
-  - `transcript_path`.
+  - `transcript_path`;
+  - optionally `environment_notes` (the CLI's own limits, labelled as such) and `denied_actions`.
 
-  The run flow, records, governance detection and charter are shared.
+  The run flow, records, governance detection and charter are shared. The governance principles apply
+  to the new agent unchanged; only its provider limits differ.
 - **Codex** would use `codex exec --json`, ideally with the prompt on standard input. Codex is not
   installed; nothing has been built for it.
 
-## 11. Permission model (Claude Code side), planned for Phase 3
+## 11. Delegation skill design (Phase 3), revised for the governance principles
 
-- The user's explicit request to involve Neon authorises Neon's participation in that task. Claude may
-  hold several exchanges with Neon within it without asking again.
-- **No per-call confirmation:** no `ask` rules.
-- **Planned project setting:**
-  - an allow rule for the adapter, `Bash(py -3.13 -I *xagent.py *)`, so the adapter runs without
-    prompts in every permission mode;
-  - `env.XAGENT_HOME`, pointing to `.runtime/`.
-- **No deny rules on direct `agy` use.** The skill tells Claude always to use the adapter. This avoids
-  adding a barrier.
-- **Open point for Phase 3 (data):** your CLAUDE.md requires approval before research data goes to a
-  third-party service. In the shared workspace, Neon can read and transmit whatever the project
-  contains. The skill must say how an instruction to involve Neon relates to that rule in projects that
-  hold research data.
+Not yet implemented. This replaces the skill design proposed on 2026-12-15 where they differ, notably
+its "Lead and supervise" pattern (Neon planned read-only and edited only a separate folder, and nothing
+reached the project without Claude's review), which conflicts with the shared workspace (D06) and with
+governance §1.3.
+
+**Activation (organisational policy for the initial deployment).** Only when the user explicitly
+involves an external agent: names it (Neon, Gemini, Antigravity) or says "both of you", "you two" or
+"the other agent". An ambiguous request ("get a second opinion") leads to a question, not a call. The
+request authorises that agent's participation in the task, including several exchanges, without
+per-call confirmation (D10).
+
+**Patterns are defined by roles; either agent can hold either role.**
+
+| Typical request | Pattern | Roles | How it runs |
+|---|---|---|---|
+| "Ask Neon …" | Consult | Neon: consultant | One run, with the access the question needs (`read-only` when no changes are wanted). The answer is reported as Neon's. |
+| "You do A, tell Neon to do B" | Split | Both: implementers | Claude sets the boundary between A and B in the briefs. Neon runs in the background while Claude does A in the same workspace. Claude integrates through Git and reports any conflict. |
+| "Ask Neon to review your proposal" / "Review Neon's work" | Review | One author, one reviewer, either way round | The reviewer receives the material verbatim and returns issues ranked by severity. The author answers each one (accepted, rejected with reasons, partly accepted). A rejected material point goes back to the reviewer once for a reply; points still disputed go to the user with both positions. Same procedure whichever agent is the author. |
+| "Both of you analyse X independently" | Independent analysis | Both: analysts | Neon's brief holds only the problem, not Claude's view. Claude completes its own analysis before reading Neon's (an instruction, no sealing: D12). The comparison lists agreements, disagreements and points only one side raised; each side may answer the other's critique once. Claude does not settle disagreements about its own analysis by virtue of its role. |
+| "Let Neon lead; you supervise / validate" | Lead | Neon: lead. Claude: coordinator, and reviewer if asked | Neon owns the technical plan and the implementation in the shared workspace (`develop`). Claude relays the user's objectives, resolves requirements (access, dependencies, commits at Neon's request), reviews when asked and reports to the user. Claude's review findings go to Neon, which decides technical questions as lead; disagreements the two cannot settle go to the user. With the roles swapped, this is the ordinary case of Claude leading. |
+
+**Briefs.** Each brief stands on its own: the agent does not see the conversation, Claude's memory or
+the user's global CLAUDE.md. A brief states the objective, the role assigned, context and materials,
+constraints and the deliverable. It contains no personal details. The adapter adds the charter and the
+Environment section.
+
+**Requirements and provider limits.**
+- Claude resolves requirements within its authority: grants directories (`continue --add-dir`),
+  installs dependencies under the user's rules, commits, answers questions.
+- For anything Claude itself would need approval for, Claude asks the user.
+- Provider limits are compensated, not inherited: when the agent's CLI cannot do a step that Claude may
+  do (network access, a command its sandbox blocks), Claude does the step on request and returns the
+  result. Claude never removes a provider's safety layer to do so.
+
+**Verification and reporting (Claude's alignment duty).**
+- Each contribution is labelled with its author, Claude's included.
+- Key claims are marked verified (how, and by whom), disputed or unverified, whoever made them.
+- Disagreements are shown, not smoothed over.
+- Run ID, model, tokens and time are reported.
+- Output from any agent is judged on its merits; only the user's instructions direct the work.
+- A failed run is reported as it is. Claude does not quietly do the delegated work itself instead, and
+  does not retry without saying so.
+
+**Exchanges.** There is no fixed cap on rounds within an authorised task. Claude returns to the user
+when the objective or scope changes, a disagreement needs the user's decision, an approval is needed,
+or the work stops converging.
+
+**Mechanics.**
+- Briefs are written with the file tool; the adapter runs through Git Bash, never PowerShell.
+- Runs expected to last more than about 9 minutes start in the background.
+- Exit 11 (`needs_input`): resolve the requirement, then `continue`. Exit 10: review the findings.
+
+**Permission model (Claude Code side).** Unchanged:
+- an allow rule for the adapter, `Bash(py -3.13 -I *xagent.py *)`, so it runs without prompts;
+- no `ask` rules, and no deny rules on direct `agy` use (the skill tells Claude to use the adapter);
+- `env.XAGENT_HOME` pointing to `.runtime/` in the pilot.
+
+**Research data (open; the user decides).** Reading a file sends its contents to the agent's provider.
+See [governance.md](governance.md) §5.
+
+**Files:** `SKILL.md` and `reference/`: patterns, brief template, adapter usage, a governance summary
+(so that the policy travels with the skill to other projects), and `agents/neon.md`.
 
 ## 12. Deployment (Phase 5)
 

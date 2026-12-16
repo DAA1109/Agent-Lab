@@ -1,4 +1,4 @@
-# xagent command-line interface (version 0.3.0)
+# xagent command-line interface (version 0.4.0)
 
 Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`. Every command prints JSON on
 stdout in UTF-8 with `\n` line endings, except `show`, which prints the stored text exactly.
