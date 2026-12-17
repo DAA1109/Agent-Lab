@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.5.0"
-RESULT_SCHEMA = "xagent.result/4"
+XAGENT_VERSION = "0.6.0"
+RESULT_SCHEMA = "xagent.result/5"
 
 IS_WINDOWS = os.name == "nt"
 
@@ -129,3 +129,12 @@ def is_within(path: Path, root: Path) -> bool:
         return True
     except (ValueError, OSError):
         return False
+
+
+def allowed_efforts(cfg: dict, model: str) -> list[str]:
+    """The reasoning efforts an agent's registry entry allows for a model: its "efforts" list,
+    or the model's list when "efforts" maps models to lists. [] when it sets none."""
+    efforts = cfg.get("efforts")
+    if isinstance(efforts, dict):
+        return list(efforts.get(model) or [])
+    return list(efforts or [])

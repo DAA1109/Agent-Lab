@@ -99,6 +99,9 @@ class Driver:
     ends_turn_on_denial: bool = False
     # What the CLI's stdout should be, for the invalid_output error message.
     output_description: str = "the expected output"
+    # Whether build_command() passes Invocation.effort to the CLI. Only then may the registry
+    # give the agent reasoning efforts.
+    supports_effort: bool = False
 
     @classmethod
     def check_profile_args(cls, args: list[str]) -> str | None:
@@ -114,6 +117,11 @@ class Driver:
         """Record what the output reading needs from before the run (none by default)."""
         return {}
 
+    def preflight(self, exe: list[str], env: dict[str, str] | None) -> dict:
+        """Checks before a run that spend no model tokens (none by default). Raise XagentError
+        to refuse the run; the returned facts join before_run()'s record."""
+        return {}
+
     def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
         """Read the CLI's stdout (and its own records) into the normalised report."""
         raise NotImplementedError
@@ -122,12 +130,14 @@ class Driver:
         """Limitations and warnings from the CLI's stderr."""
         return stderr_findings(stderr_text)
 
-    def version(self, exe: list[str]) -> tuple[str | None, str | None]:
-        """Return (version text, warning)."""
+    def version(self, exe: list[str], env: dict[str, str] | None = None) -> tuple[str | None, str | None]:
+        """Return (version text, warning). env is the agent's environment (None: xagent's own)."""
         raise NotImplementedError
 
-    def health(self, exe: list[str], model: str) -> dict:
-        """Check sign-in and model availability without spending model tokens."""
+    def health(self, exe: list[str], model: str, env: dict[str, str] | None = None,
+               cfg: dict | None = None) -> dict:
+        """Check sign-in and model availability without spending model tokens. cfg is the agent's
+        registry entry."""
         raise NotImplementedError
 
     @staticmethod

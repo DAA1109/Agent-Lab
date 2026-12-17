@@ -398,7 +398,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
 
     if dry_run:
         print_json({"schema": "xagent.dry_run/1", "dry_run": True, "agent": spec.agent_name,
-                    "model": spec.model, "access": spec.access, "workspace": str(spec.workspace),
+                    "model": spec.model, "effort": spec.effort, "access": spec.access, "workspace": str(spec.workspace),
                     "add_dirs": spec.add_dirs, "inherited_dirs": spec.inherited_dirs,
                     "warnings": spec.setup_warnings, "timeout_s": spec.timeout_s, "transport": transport,
                     "prompt_chars": len(prompt), "charter": charter_meta,
@@ -415,7 +415,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     write_json(run_dir / "invocation.json", {
         "run_id": run_id, "parent_run_id": spec.parent_run_id, "purpose": spec.purpose, "started": started,
         "argv": shown, "cwd": str(spec.workspace), "transport": transport, "environment": env_record,
-        "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
+        "model": spec.model, "effort": spec.effort, "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
     })
@@ -428,7 +428,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "schema": RESULT_SCHEMA, "run_id": run_id, "parent_run_id": spec.parent_run_id,
         "purpose": spec.purpose, "root_run_id": parent.get("root_run_id") or parent.get("run_id") or run_id,
         "label": spec.label, "agent": spec.agent_name, "driver": driver.name, "model": spec.model,
-        "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
+        "effort": spec.effort, "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
         "inherited_dirs": spec.inherited_dirs, "transport": transport, "run_dir": str(run_dir),
     }
     stdin_bytes = prompt.encode("utf-8") if transport == "stdin" else None
@@ -461,7 +461,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
                  stdin_bytes: bytes | None, env: dict[str, str] | None) -> dict:
     driver = spec.driver
     warnings: list[str] = list(spec.setup_warnings)
-    cli_version, version_warning = driver.version(exe)
+    cli_version, version_warning = driver.version(exe, env)
     if version_warning:
         warnings.append(version_warning)
     compat = compatibility(cli_version, spec.cfg)
@@ -471,6 +471,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
                         + ("; ".join(compat["recommended_checks"]) or "see the agent's notes in the registry"))
     options = spec.cfg.get("driver_options", {})
     before_run = driver.before_run(options, spec.conversation_id)
+    before_run.update(driver.preflight(exe, env))   # may refuse the run (XagentError)
     git = find_git()
     before = take_snapshot(git, spec.workspace)
 

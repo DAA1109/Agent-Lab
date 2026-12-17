@@ -17,9 +17,9 @@ from .common import (
     EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MIN_TIMEOUT_S, RESULT_SCHEMA,
     XAGENT_VERSION, XagentError, force_utf8_stdio, print_json,
 )
-from .config import ACCESS_LEVELS, load_charter, load_registry
+from .config import ACCESS_LEVELS, checked_effort, load_charter, load_registry
 from .governance import find_git
-from .process import resolve_executable
+from .process import child_environment, resolve_executable
 from .runner import (
     CONTINUE_PURPOSES, RunSpec, compatibility, execute, read_brief, resolve_dirs, resolve_workspace,
 )
@@ -41,6 +41,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if model not in cfg["models"]:
         raise XagentError("policy_refused", f"model '{model}' is not allowed for {args.agent} "
                                             f"(allowed: {', '.join(cfg['models'])})")
+    effort = checked_effort(cfg, args.agent, model, args.effort)
     access = args.access or cfg["default_access"]
     if access not in cfg["access_profiles"]:
         raise XagentError("policy_refused", f"access level '{access}' is not defined for {args.agent}")
@@ -60,7 +61,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                    workspace=workspace, add_dirs=add_dirs, label=args.label,
                    use_charter=not args.no_charter, brief_text=brief_text,
                    inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
-                   setup_warnings=setup_warnings, policy=policy_state)
+                   setup_warnings=setup_warnings, policy=policy_state, effort=effort)
     return execute(spec, args.dry_run)
 
 
@@ -93,17 +94,23 @@ def merge_dirs(first: list[str], second: list[str]) -> list[str]:
     return out
 
 
-def parent_context(registry: dict, parent: dict, run_id: str) -> tuple[str, dict, Path]:
+def parent_context(registry: dict, parent: dict, run_id: str) -> tuple[str, dict, Path, str | None]:
+    """(agent, registry entry, workspace, reasoning effort) of a run to continue or retry: the
+    same model, effort and access, if they are still allowed."""
     agent = parent.get("agent")
     cfg = registry["agents"].get(agent)
     if cfg is None:
         raise XagentError("policy_refused", f"agent '{agent}' of run {run_id} is no longer registered")
     if parent.get("model") not in cfg["models"] or parent.get("access") not in cfg["access_profiles"]:
         raise XagentError("policy_refused", "the parent run's model or access level is no longer allowed")
+    if parent.get("effort") is None and cfg.get("efforts") is not None and cfg.get("default_effort") is not None:
+        raise XagentError("policy_refused", f"run {run_id} recorded no reasoning effort, and xagent does not "
+                                            "choose one for a continuation; start a new run instead")
+    effort = checked_effort(cfg, agent, parent["model"], parent.get("effort"))
     workspace = Path(parent["workspace"])
     if not workspace.is_dir():
         raise XagentError("usage_error", f"the parent run's workspace no longer exists: {workspace}")
-    return agent, cfg, workspace
+    return agent, cfg, workspace, effort
 
 
 def checked_timeout(value: int | None, cfg: dict) -> int:
@@ -115,7 +122,7 @@ def checked_timeout(value: int | None, cfg: dict) -> int:
 
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool) -> RunSpec:
-    agent, cfg, workspace = parent_context(registry, parent, parent["run_id"])
+    agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
     parent_dirs = resolve_dirs(parent.get("add_dirs"))
     add_dirs = merge_dirs(parent_dirs, resolve_dirs(extra_dirs))
     new_dirs = add_dirs[len(parent_dirs):]
@@ -126,7 +133,7 @@ def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_di
                    conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"],
                    inherited_dirs=parent.get("inherited_dirs") or [],
                    context=added_dirs_note(new_dirs) if new_dirs else None,
-                   purpose=purpose, parent_result=parent, policy=policy_gate(dry_run))
+                   purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort)
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
@@ -160,7 +167,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
         spec = continuation_spec(registry, parent, brief_text, extra_dirs=None, timeout=args.timeout,
                                  label=None, purpose="retry", dry_run=args.dry_run)
     else:
-        agent, cfg, workspace = parent_context(registry, parent, args.run_id)
+        agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
         add_dirs = resolve_dirs(parent.get("add_dirs"))
         spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
                        timeout_s=checked_timeout(args.timeout, cfg), workspace=workspace, add_dirs=add_dirs,
@@ -168,7 +175,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
                        brief_text=brief_text, parent_run_id=parent["run_id"],
                        inherited_dirs=parent.get("inherited_dirs") or [],
                        context=first_context(cfg, parent["access"], workspace, add_dirs),
-                       purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run))
+                       purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort)
     return execute(spec, args.dry_run)
 
 
@@ -265,6 +272,7 @@ def cmd_agents(args: argparse.Namespace) -> int:
         out["agents"][name] = {
             "display_name": cfg.get("display_name"), "driver": cfg["driver"], "executable": exe,
             "default_model": cfg["default_model"], "models": cfg["models"],
+            "default_effort": cfg.get("default_effort"), "efforts": cfg.get("efforts"),
             "default_access": cfg["default_access"], "access_profiles": cfg["access_profiles"],
             "default_timeout_s": cfg["default_timeout_s"], "notes": cfg.get("notes"),
         }
@@ -324,11 +332,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             exe = resolve_executable(cfg["executable"])
             entry["executable"] = exe[0]
             driver = DRIVERS[cfg["driver"]]
-            entry["version"], warning = driver.version(exe)
+            env, entry["environment"] = child_environment(cfg.get("environment"), cfg.get("environment_remove"))
+            entry["version"], warning = driver.version(exe, env)
             if warning:
                 entry["version_warning"] = warning
             entry["compatibility"] = compatibility(entry["version"], cfg)
-            entry["sign_in_and_models"] = driver.health(exe, cfg["default_model"])
+            entry["sign_in_and_models"] = driver.health(exe, cfg["default_model"], env, cfg)
             entry["ok"] = bool(entry["version"]) and entry["sign_in_and_models"]["ok"]
         except XagentError as exc:
             entry = {"ok": False, "error": exc.message}
@@ -353,6 +362,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("agent", help="registered agent name, e.g. neon")
     p.add_argument("--brief-file", required=True, help="UTF-8 file with the task brief")
     p.add_argument("--model", help="model id (must be allowed in the registry)")
+    p.add_argument("--effort", help="reasoning effort, for agents that set it apart from the model "
+                                    "(must be allowed for the model in the registry; default from the registry)")
     p.add_argument("--access", choices=ACCESS_LEVELS, help="access profile (default from the registry)")
     p.add_argument("--workspace", help="agent working directory (default: Git top level of the current directory)")
     p.add_argument("--add-dir", action="append", help="additional directory the agent may use (repeatable)")

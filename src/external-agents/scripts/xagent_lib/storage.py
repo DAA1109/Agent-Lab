@@ -76,6 +76,7 @@ def append_index(home: Path, result: dict) -> None:
     entry = {
         "run_id": result["run_id"], "parent_run_id": result.get("parent_run_id"),
         "started": result["timing"].get("started"), "agent": result["agent"], "model": result["model"],
+        "effort": result.get("effort"),
         "access": result["access"], "workspace": result["workspace"], "label": result.get("label"),
         "outcome": result["outcome"], "exit_code": result["exit_code"],
         "error_kind": (result.get("error") or {}).get("kind"),

@@ -32,6 +32,8 @@ RESULT_FIELDS_0_5 = {
     "conversation_usage", "timing", "leftover_processes", "versions", "compatibility", "warnings", "chain",
     "coordination_alerts",
 }
+# xagent 0.6.0 (result/5) adds only the reasoning effort, which is None for Neon (its model ids carry it).
+RESULT_FIELDS_0_6 = RESULT_FIELDS_0_5 | {"effort"}
 
 
 def spec_for(sb: Sandbox, cfg: dict, **kw) -> "runner.RunSpec":
@@ -48,6 +50,7 @@ class RegisteredDriverTests(unittest.TestCase):
                 self.assertIsInstance(driver, base.Driver)
                 self.assertEqual(driver.name, name)
                 self.assertIn(driver.prompt_transport, ("argv", "stdin"))
+                self.assertIsInstance(driver.supports_effort, bool)
                 for method in ("build_command", "read_output", "version", "health"):
                     self.assertIsNot(getattr(type(driver), method), getattr(base.Driver, method),
                                      f"{name} does not implement {method}")
@@ -138,7 +141,8 @@ class ResultFieldTests(unittest.TestCase):
         sb = Sandbox(self)
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
-        self.assertEqual(set(r.data), RESULT_FIELDS_0_5)
+        self.assertEqual(set(r.data), RESULT_FIELDS_0_6)
+        self.assertIsNone(r.data["effort"])
         self.assertEqual(r.data["transport"], "argv")
         self.assertEqual(r.data["timing"]["agent_s_scope"], "run")
         self.assertEqual(r.data["conversation_usage"], r.data["usage"])

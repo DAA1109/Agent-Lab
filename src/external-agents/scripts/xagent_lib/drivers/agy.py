@@ -115,10 +115,10 @@ class AgyDriver(Driver):
                                    f"verified: {summary.get('reason')}")
         return report
 
-    def version(self, exe: list[str]) -> tuple[str | None, str | None]:
+    def version(self, exe: list[str], env: dict[str, str] | None = None) -> tuple[str | None, str | None]:
         try:
             r = subprocess.run([*exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=VERSION_TIMEOUT_S)
+                               timeout=VERSION_TIMEOUT_S, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, f"agent CLI version check failed: {exc}"
         text = r.stdout.decode("utf-8", errors="replace")
@@ -126,11 +126,12 @@ class AgyDriver(Driver):
             return None, f"agent CLI version check returned exit code {r.returncode}"
         return first_line(text, 100), None
 
-    def health(self, exe: list[str], model: str) -> dict:
+    def health(self, exe: list[str], model: str, env: dict[str, str] | None = None,
+               cfg: dict | None = None) -> dict:
         """Signed-in check without spending model tokens: list the available models."""
         try:
             r = subprocess.run([*exe, "models"], stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=HEALTH_TIMEOUT_S)
+                               timeout=HEALTH_TIMEOUT_S, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return {"ok": False, "detail": f"'models' check failed: {exc}"}
         text = r.stdout.decode("utf-8", errors="replace")
