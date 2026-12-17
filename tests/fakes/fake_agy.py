@@ -25,6 +25,7 @@ Other environment variables:
   FAKE_AGY_SLEEP     seconds to wait before replying (any scenario)
   FAKE_AGY_PROJECT_PYTHON  interpreter checked by scenario toml_export (default .venv/Scripts/python.exe)
   FAKE_AGY_ENV_PROBE  comma-separated variable names whose values are added to FAKE_AGY_ARGV_OUT
+  FAKE_AGY_WRITE_DIR  folder the scenario edit_add_dir writes in (an additional directory)
 """
 
 from __future__ import annotations
@@ -281,6 +282,17 @@ def main() -> int:
             steps[1:1] = [tool_call(model, "write_file", Path=str(Path(name).resolve()), Content=text,
                                     Overwrite=True),
                           tool_result("Created file.")]
+    elif scenario == "edit_add_dir":
+        # Work in an additional directory (FAKE_AGY_WRITE_DIR): an ordinary file and a dependency
+        # declaration, both with tool-call evidence, and a file without evidence (a change made at
+        # the same time by someone else, from the adapter's point of view).
+        target = Path(os.environ["FAKE_AGY_WRITE_DIR"])
+        for name, text in (("agent_note.md", "note\n"), ("requirements.txt", "pytest\n")):
+            (target / name).write_text(text, encoding="utf-8")
+            steps[1:1] = [tool_call(model, "write_file", Path=str((target / name).resolve()), Content=text,
+                                    Overwrite=True),
+                          tool_result("Created file.")]
+        (target / "concurrent_change.txt").write_text("someone else\n", encoding="utf-8")
     elif scenario == "reads_and_mentions":
         # Reads requirements.txt, runs git status (whose output names it) and writes a note whose
         # text names it, but changes only notes.md. None of that is evidence of changing it.

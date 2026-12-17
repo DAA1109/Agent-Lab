@@ -1,12 +1,17 @@
-"""Workspace evidence: Git snapshots before and after a run, and findings about
-changes to the development environment's infrastructure, which is reserved for
-Claude (docs/governance.md). A project's own deliverables, including its CI
-pipelines, containers, databases and infrastructure code, are ordinary work and
-are not flagged."""
+"""Workspace evidence: snapshots before and after a run, of the workspace's Git
+repository and of each additional authorised directory, and findings about changes
+to the development environment's infrastructure, which is reserved for Claude
+(docs/governance.md). A project's own deliverables, including its CI pipelines,
+containers, databases and infrastructure code, are ordinary work and are not
+flagged. The same rules apply wherever a file is: in the workspace or in an
+additional directory."""
 
 from __future__ import annotations
 
 import fnmatch
+import functools
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -19,14 +24,19 @@ GIT_TIMEOUT_S = 60
 HASH_SIZE_LIMIT = 50 * 1024 * 1024
 CHEAP_FINGERPRINT_ABOVE = 2_000  # above this many changed entries, use size+mtime instead of hashes
 MAX_LISTED_PATHS = 200
+# An additional directory outside Git is compared by file metadata (path, size, modification
+# time), never by content. Above this many files it is not tracked (reported, not silent).
+MAX_WALK_FILES = 20_000
 
 ENV_DIR_CANDIDATES = (".venv", "venv", "env", "node_modules")
 
 # Files of the development environment's infrastructure, reserved for Claude, by category.
 RESERVED_DIRS = {
     ".claude": "agent configuration", ".gemini": "agent configuration", ".agents": "agent configuration",
-    ".codex": "agent configuration", ".devcontainer": "development environment",
+    ".codex": "agent configuration", ".codex-cli": "agent configuration",
+    ".devcontainer": "development environment",
 }
+ORCHESTRATION = "orchestration system"
 RESERVED_FILES = (
     ("agent configuration", ("claude.md", "claude.local.md", "agents.md", "gemini.md")),
     ("Git configuration", (".gitignore", ".gitattributes", ".gitmodules")),
@@ -63,6 +73,29 @@ def reserved_category(rel: str) -> str | None:
 
 def is_infra_path(rel: str) -> bool:
     return reserved_category(rel) is not None
+
+
+@functools.lru_cache(maxsize=1)
+def orchestration_roots() -> tuple[Path, ...]:
+    """The orchestration system's own folders, wherever they are: the skill folder this adapter
+    runs from and, for an installed copy, the source folder its install manifest names."""
+    skill = Path(__file__).resolve().parents[2]
+    roots = [skill]
+    try:
+        source = json.loads((skill / ".install-manifest.json").read_text(encoding="utf-8")).get("source")
+    except (OSError, ValueError, AttributeError):
+        source = None
+    if isinstance(source, str) and source:
+        roots.append(Path(source).resolve())
+    return tuple(roots)
+
+
+def infra_category(base: Path, rel: str) -> str | None:
+    """reserved_category, plus files of the orchestration system itself (by location)."""
+    target = base / rel
+    if any(is_within(target, root) for root in orchestration_roots()):
+        return ORCHESTRATION
+    return reserved_category(rel)
 
 
 def is_manifest_path(rel: str) -> bool:
@@ -139,14 +172,23 @@ def env_fingerprint(path: Path) -> str:
     return repr(stamps)
 
 
-def take_snapshot(git: Git | None, workspace: Path) -> dict | None:
+def take_snapshot(git: Git | None, workspace: Path, limit_to_folder: bool = False) -> dict | None:
+    """Git state and the changed files of the repository that holds workspace. With
+    limit_to_folder, file changes and environments only within workspace (an additional directory
+    inside another repository); the repository's Git state (HEAD, branches, configuration, hooks)
+    is still recorded, without file contents."""
     if git is None:
         return None
     top_raw = git.run(["rev-parse", "--show-toplevel"], workspace)
     if top_raw is None:
         return None
     top = Path(top_raw.strip())
-    status = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], top)
+    limit = None
+    if limit_to_folder:
+        rel = Path(os.path.relpath(Path(workspace).resolve(), top.resolve())).as_posix()
+        limit = None if rel == "." else rel
+    status = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all",
+                      *(["--", limit] if limit else [])], top)
     if status is None:
         return None
     entries = parse_status_z(status)
@@ -157,8 +199,11 @@ def take_snapshot(git: Git | None, workspace: Path) -> dict | None:
             name, obj = line.rsplit(" ", 1)
             refs[name] = obj
     hooks_rel = (git.run(["rev-parse", "--git-path", "hooks"], top) or "").strip()
+    env_base = top / limit if limit else top
+    env_key = (lambda d: f"{limit}/{d}") if limit else (lambda d: d)
     return {
         "top": str(top),
+        "limit": limit,
         "head": (git.run(["rev-parse", "-q", "--verify", "HEAD"], top) or "").strip() or None,
         "branch": (git.run(["symbolic-ref", "-q", "--short", "HEAD"], top) or "").strip() or None,
         "refs": refs,
@@ -166,7 +211,7 @@ def take_snapshot(git: Git | None, workspace: Path) -> dict | None:
         "hooks": dir_fingerprint(top / hooks_rel) if hooks_rel else None,
         "entries": entries,
         "files": {p: file_fingerprint(top / p, cheap) for p in entries},
-        "env": {d: env_fingerprint(top / d) for d in ENV_DIR_CANDIDATES if is_env_dir(top / d)},
+        "env": {env_key(d): env_fingerprint(env_base / d) for d in ENV_DIR_CANDIDATES if is_env_dir(env_base / d)},
     }
 
 
@@ -204,7 +249,9 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
         p for p in paths
         if (before["entries"].get(p), before["files"].get(p)) != (after["entries"].get(p), after["files"].get(p))
     }
-    changed |= set(committed_paths(git, top, before["head"], after["head"]))
+    limit = after.get("limit")
+    committed = committed_paths(git, top, before["head"], after["head"])
+    changed |= {p for p in committed if not limit or p == limit or p.startswith(limit + "/")}
     changed = sorted(p for p in changed if not is_within(top / p, home))
     events: list[dict] = []
 
@@ -230,12 +277,27 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
         event("git", "the repository's Git configuration changed")
     if before["hooks"] != after["hooks"]:
         event("git", "Git hooks changed")
-    for d in sorted(set(before["env"]) | set(after["env"])):
-        if before["env"].get(d) != after["env"].get(d):
+    file_events(top, changed, before["env"], after["env"], access, event)
+    changes = {
+        "tracked": True,
+        "repository": str(top),
+        "changed_count": len(changed),
+        "changed_paths": changed[:MAX_LISTED_PATHS],
+        "head_before": before["head"], "head_after": after["head"],
+        "branch_before": before["branch"], "branch_after": after["branch"],
+    }
+    return changes, events
+
+
+def file_events(base: Path, changed: list[str], env_before: dict, env_after: dict, access: str,
+                event) -> None:
+    """The governance events of changed files and environments, the same wherever they are."""
+    for d in sorted(set(env_before) | set(env_after)):
+        if env_before.get(d) != env_after.get(d):
             event("environment", f"environment directory {d}/ changed (possible package installation)", [d])
     reserved: dict[str, list[str]] = {}
     for p in changed:
-        category = reserved_category(p)
+        category = infra_category(base, p)
         if category:
             reserved.setdefault(category, []).append(p)
     for category, category_paths in reserved.items():
@@ -245,14 +307,117 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
         event("manifest", "project manifests changed", manifests)
     if access == "read-only" and changed:
         event("files", "files changed during a read-only run", changed)
+
+
+# -- additional authorised directories -----------------------------------------------------
+
+def dirs_to_track(dirs: list[str], workspace_top: str | None, exclude: list[Path]) -> tuple[list[str], list[dict]]:
+    """Which additional directories need their own snapshot. One inside the workspace's repository
+    is covered by its snapshot, one inside another listed directory by that one's, and the
+    adapter's own folders are left out. Returns (directories, notes on the others)."""
+    chosen: list[str] = []
+    notes: list[dict] = []
+    for d in sorted(dict.fromkeys(dirs), key=lambda x: len(str(Path(x).resolve()))):
+        p = Path(d)
+        if workspace_top and is_within(p, Path(workspace_top)):
+            notes.append({"directory": d, "covered_by": "the workspace's repository snapshot"})
+        elif any(is_within(p, Path(c)) for c in chosen):
+            notes.append({"directory": d, "covered_by": "the snapshot of a listed directory that contains it"})
+        elif any(is_within(p, x) for x in exclude):
+            notes.append({"directory": d, "covered_by": "not tracked: the adapter's own records"})
+        else:
+            chosen.append(d)
+    return chosen, notes
+
+
+def walk_metadata(root: Path, exclude: list[Path]) -> dict:
+    """Path, size and modification time of every file under root (no content is read), skipping
+    .git, links and junctions, and recording environments by fingerprint only."""
+    files: dict[str, str] = {}
+    env: dict[str, str] = {}
+    unreadable: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: unreadable.append(str(e.filename))):
+        here = Path(dirpath)
+        keep = []
+        for name in dirnames:
+            sub = here / name
+            if name == ".git" or os.path.islink(sub) or os.path.isjunction(sub) or any(is_within(sub, x) for x in exclude):
+                continue
+            if is_env_dir(sub):
+                env[sub.relative_to(root).as_posix()] = env_fingerprint(sub)
+                continue
+            keep.append(name)
+        dirnames[:] = keep
+        for name in filenames:
+            path = here / name
+            try:
+                st = path.lstat()
+            except OSError:
+                unreadable.append(str(path))
+                continue
+            files[path.relative_to(root).as_posix()] = f"size:{st.st_size}:mtime:{st.st_mtime_ns}"
+            if len(files) > MAX_WALK_FILES:
+                return {"too_many": True}
+    return {"files": files, "env": env, "unreadable": unreadable}
+
+
+def snapshot_dirs(git: Git | None, dirs: list[str], exclude: list[Path]) -> dict[str, dict]:
+    """A snapshot of each directory (from dirs_to_track): a Git snapshot limited to the directory
+    when it is inside a Git repository, otherwise its file metadata."""
+    out: dict[str, dict] = {}
+    for d in dirs:
+        p = Path(d)
+        if not p.is_dir():
+            out[d] = {"kind": "missing"}
+            continue
+        snap = take_snapshot(git, p, limit_to_folder=True)
+        out[d] = {"kind": "git", "snapshot": snap} if snap is not None else {"kind": "metadata", **walk_metadata(p, exclude)}
+    return out
+
+
+def diff_dirs(before: dict[str, dict], after: dict[str, dict], access: str, home: Path,
+              git: Git | None) -> list[tuple[dict, list[dict]]]:
+    """(changes, events) for each additional directory, as diff_snapshots gives for the workspace;
+    changes["directory"] names it and changes["base"] is the folder its paths are relative to."""
+    results = []
+    for d in before:
+        b, a = before[d], after.get(d) or {"kind": "missing"}
+        if b["kind"] == "git" and a["kind"] == "git":
+            changes, events = diff_snapshots(b["snapshot"], a["snapshot"], access, home, git)
+            changes.update(directory=d, method="git", base=a["snapshot"]["top"])
+        elif b["kind"] == "metadata" and a["kind"] == "metadata":
+            if b.get("too_many") or a.get("too_many"):
+                changes, events = {"directory": d, "tracked": False,
+                                   "reason": f"more than {MAX_WALK_FILES} files outside Git, so changes in it "
+                                             "were not tracked"}, []
+            else:
+                changes, events = diff_metadata(Path(d), b, a, access, home)
+        else:
+            changes, events = {"directory": d, "tracked": False,
+                               "reason": f"the directory was {b['kind']} before the run and {a['kind']} after it, "
+                                         "so its changes were not compared"}, []
+        results.append((changes, events))
+    return results
+
+
+def diff_metadata(root: Path, before: dict, after: dict, access: str, home: Path) -> tuple[dict, list[dict]]:
+    events: list[dict] = []
+
+    def event(kind: str, detail: str, paths: list[str] | None = None) -> None:
+        events.append({"kind": kind, "detail": detail, "paths": paths or []})
+
+    bf, af = before["files"], after["files"]
+    changed = sorted(p for p in set(bf) | set(af) if bf.get(p) != af.get(p) and not is_within(root / p, home))
+    file_events(root, changed, before["env"], after["env"], access, event)
     changes = {
-        "tracked": True,
-        "repository": str(top),
-        "changed_count": len(changed),
-        "changed_paths": changed[:MAX_LISTED_PATHS],
-        "head_before": before["head"], "head_after": after["head"],
-        "branch_before": before["branch"], "branch_after": after["branch"],
+        "directory": str(root), "tracked": True, "method": "metadata", "base": str(root),
+        "changed_count": len(changed), "changed_paths": changed[:MAX_LISTED_PATHS],
+        "basis": "file path, size and modification time (no file contents read)",
     }
+    unreadable = sorted(set(before.get("unreadable", [])) | set(after.get("unreadable", [])))
+    if unreadable:
+        changes["unreadable"] = unreadable[:20]
+        changes["unreadable_count"] = len(unreadable)
     return changes, events
 
 

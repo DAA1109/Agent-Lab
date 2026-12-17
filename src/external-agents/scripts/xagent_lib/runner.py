@@ -25,7 +25,8 @@ from .diagnostics import (
     REQUIRED_SECTIONS, heuristic_findings, meaningful, parse_requirements, parse_status, split_sections,
     suspect_cause,
 )
-from .governance import attribute_events, diff_snapshots, find_git, take_snapshot
+from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
+                         take_snapshot)
 from .process import ProcResult, child_environment, resolve_executable, run_process
 from .storage import append_index, conversation_totals, new_run_id, run_dir_for, xagent_home
 from .drivers import DRIVERS
@@ -302,10 +303,34 @@ def _open_requirements(result: dict | None) -> list[str]:
             if r.get("severity") in ("blocking", "quality", "unspecified")]
 
 
+def additional_dir_changes(diffs: list[tuple[dict, list[dict]]], report, report_files: str, report_commands: str,
+                           limitations: list[dict], warnings: list[str]) -> list[dict]:
+    """Attribute the changes in each additional directory with the same evidence rules as the
+    workspace's, labelling every finding with its directory."""
+    out = []
+    for dir_changes, dir_events in diffs:
+        label = f"in additional directory {dir_changes['directory']}"
+        findings, dir_warnings = attribute_events(dir_events, dir_changes, report.evidence,
+                                                  report.evidence_checked, report_files, report_commands)
+        for finding in findings:
+            finding["detail"] = f"{label}: {finding['detail']}"
+            finding["directory"] = dir_changes["directory"]
+        limitations += findings
+        warnings += [f"{label}: {w}" for w in dir_warnings]
+        if not dir_changes.get("tracked"):
+            warnings.append(f"{label}: {dir_changes['reason']}")
+        elif dir_changes.get("unreadable_count"):
+            warnings.append(f"{label}: {dir_changes['unreadable_count']} item(s) could not be read, so changes "
+                            "to them were not tracked")
+        out.append(dir_changes)
+    return out
+
+
 def _progressed(result: dict | None) -> bool:
     result = result or {}
-    return (result.get("task_status") == "completed"
-            or bool((result.get("workspace_changes") or {}).get("changed_count")))
+    changes = result.get("workspace_changes") or {}
+    return (result.get("task_status") == "completed" or bool(changes.get("changed_count"))
+            or any(d.get("changed_count") for d in changes.get("additional_dirs") or []))
 
 
 def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dict, list[dict]]:
@@ -475,6 +500,10 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     before_run.update(driver.preflight(exe, env))   # may refuse the run (XagentError)
     git = find_git()
     before = take_snapshot(git, spec.workspace)
+    # The additional directories the agent may use are tracked like the workspace (0.7.0).
+    adapter_dirs = [home, run_dir]
+    extra_dirs, extra_notes = dirs_to_track(spec.add_dirs, before["top"] if before else None, adapter_dirs)
+    extra_before = snapshot_dirs(git, extra_dirs, adapter_dirs)
 
     # The output is written to the run folder as it arrives, so it can be followed during the
     # run and is kept if the run times out, is interrupted or the adapter is stopped.
@@ -486,6 +515,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     warnings += proc.warnings
 
     after = take_snapshot(git, spec.workspace)
+    extra_after = snapshot_dirs(git, extra_dirs, adapter_dirs)
     stdout_text = decode_utf8(proc.stdout, "agent stdout", warnings)
     stderr_text = decode_utf8(proc.stderr, "agent stderr", warnings)
     report = driver.read_output(stdout_text, ReadContext(
@@ -561,6 +591,10 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     warnings += g_warnings
     if not changes.get("tracked"):
         warnings.append(changes["reason"])
+    if spec.add_dirs:
+        changes["additional_dirs"] = extra_notes + additional_dir_changes(
+            diff_dirs(extra_before, extra_after, spec.access, home, git), report, report_files,
+            report_commands, limitations, warnings)
 
     if error is None and not requirements and any(l["kind"] == "permission" for l in limitations):
         warnings.append("denied or blocked actions were detected but the agent reported no requirement; "

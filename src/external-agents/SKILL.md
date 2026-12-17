@@ -206,7 +206,8 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
   optional, for large parallel changes.
 - The result's `workspace_changes.attribution` shows which changed files the agent's tool calls or
   report name (`path_basis`) and which have no evidence (`other_paths`). Do not credit unattributed
-  infrastructure changes to the agent.
+  infrastructure changes to the agent. Changes in the additional directories are tracked and
+  attributed the same way, per directory, in `workspace_changes.additional_dirs`.
 
 **Final report to the user** (accountability and explainability): what was done and by whom; how it
 works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
