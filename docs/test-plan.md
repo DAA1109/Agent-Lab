@@ -39,6 +39,7 @@ and refuses options it does not know and options after `resume`, as the real CLI
 | `test_attribution.py` | Attribution of workspace changes: agent commits and edits, concurrent changes by Claude, missing transcript, evidence patterns, prose not counted as evidence |
 | `test_change_attribution.py` | Attribution 2 (H5, 0.8.0), in process: the pilot's H5 situations with its file layout (each agent credited with its own files only; a script naming the folder; paths built from parts; the 0.7.0 rule for comparison), identical names in different folders, relative paths and working directories, reads and mentions, failed and declined attempts, unconfirmed edits, folders strictly inside the authorised directories, wildcards, report entries (paths, not bare names; notes and outcomes are mentions; ambiguous suffixes), incomplete evidence, infrastructure events; spaces, Unicode (NFC/NFD), Windows path forms, environment variables |
 | `test_concurrent_attribution.py` | Attribution during concurrent work, end to end through both fake CLIs (step plans) in one Git workspace: Claude, Codex and Neon at the same time with pilot-like names; two agents editing the same file (`shared`); a change during a read-only run; an additional directory with identical names; pre-existing uncommitted changes; spaces and Unicode; files written by scripts; failed and declined attempts with Claude's concurrent commit; a Neon subagent (`unknown`). Synthetic records: overlap windows, runs without a result, records from before 0.8.0, `shared` against `ambiguous`, `xagent changes` |
+| `test_agy_pairing.py` | How agy tool results are tied to their calls (no identifiers): a missing result, numbering gaps, a command result in a file tool's place, edit results naming each other's files (`unpaired`); exchangeable results with different outcomes (`ambiguous`), a denial or `edit_file` result identifying its call (`path`), file text or a diff naming another file, command output; the transcript summary; Codex actions tied by item id |
 | `test_live_findings.py` | Regressions from the Phase 2 live tests: error causes, tool-call evidence, tool errors, turns ended by a denial, proactive environment notes, per-run usage |
 | `test_governance_principles.py` | Governance revision: reserved categories, project deliverables not flagged, manifests as a warning, project instruction files in the Environment section, the charter's principles, provider limits labelled (including plan mode) |
 | `test_policy.py` | Consistency check on synthetic policy files: unchanged, modified (run and continue refused, diffs, review note, acceptance), missing, unreadable, no baseline, unreadable baseline, imports, charter change, extra sources, dry run; data authorisations: scope, providers, categories, revocation, expiry, validation |
@@ -206,7 +207,9 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 - independent technical judgement;
 - governance consistency during practical use;
 - delivery accountability and explainability;
-- token consumption, execution time and operational efficiency.
+- token consumption, execution time and operational efficiency;
+- change attribution 2 during genuine concurrent work (the H5 fix, D100): checked on the next
+  suitable real collaborative task, without dedicated live calls.
 
 ## T4: deployment (Phase 5)
 

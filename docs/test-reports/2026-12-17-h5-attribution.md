@@ -27,8 +27,12 @@ Neon conversation; **[offline]** the offline tests.
   - 74 paths credited by 0.7.0: **27 were wrong and are now `unattributed`**, 6 are now `possible`,
     41 are confirmed by structured edits;
   - 16 snapshot PNGs written by an Astra script, not credited by 0.7.0, are now `possible`.
-- **Offline regression:** 360 tests pass (325 before, 35 new), 255 s. One pre-existing intermittent
-  test (also on `permission-parity`) was made deterministic in a separate, test-only commit.
+- **Offline regression:** 360 tests passed with the fix (325 before, 35 new), 255 s; 375 after the
+  pairing review (15 more), 272 s. One pre-existing intermittent test (also on `permission-parity`)
+  was made deterministic in a separate, test-only commit.
+- **Review after approval** (D100): agy records no tool-call identifiers. Neon's results are tied
+  to their calls by order only after checks, and an unreliable tie leaves the outcome `unknown`, so
+  it can never confirm a file. The pilot's attribution is unchanged.
 
 ## Root cause in the pilot records
 
@@ -57,7 +61,7 @@ the file names in a loop **[stream]**.
 have written); file tools without a result; tools or step types the driver does not know |
 | Report | "Files changed" and "Commands run" of the reply: `possible`, by path (never a bare name), only the part of a line that names the change | the same |
 | Record incomplete | subagents worked (their actions are not in the main stream) | subagents worked (`invoke_subagent` creates a separate conversation, named in its result) |
-| Pairing | items by id | each PLANNER_RESPONSE's tool calls (no ids) with the GENERIC steps that follow, in order; verified on all 43 call-bearing steps of conversation `4f04d76e` and on all 15 agy conversations in the records: no mismatch **[transcript]** |
+| Pairing | items by id (`pairing: id`) | each PLANNER_RESPONSE's tool calls (no ids) with the GENERIC steps that follow, in order, after checks; an unreliable tie leaves the outcome `unknown` (see [the review](#review-after-approval-tool-result-pairing-d100)) **[transcript]** |
 
 Git and package events (HEAD moved, references, `.venv` changed) are the agent's only when one of its
 commands that actually ran (not a declined one), or its report, is such a command.
@@ -148,6 +152,7 @@ result schema `xagent.result/7`, version 0.8.0, and the driver contract's result
 
 Complete offline suite (`py -3.13 -I -m unittest discover -s tests -t .`): **360 tests, OK, 255 s**
 (325 on `permission-parity`). The two intermediate commits were checked on their own as well.
+After the pairing review: **375 tests, OK, 272 s**.
 
 One pre-existing intermittent failure was found and fixed (test-only, separate commit):
 `MetadataTests.test_changes_environment_and_infrastructure` failed in 2 of 12 runs on
@@ -155,6 +160,74 @@ One pre-existing intermittent failure was found and fixed (test-only, separate c
 when an entry is added within milliseconds of the folder's creation (measured: 181 of 200 times;
 never with 0.2 s between them, nor after back-dating the folder). The test now back-dates its
 synthetic `.venv`, as a real environment exists long before a run; the detection itself is unchanged.
+
+## Review after approval: tool-result pairing (D100)
+
+The user approved the fix and asked for one more check before the merge: Neon's tool calls and
+results were matched by order. Do agy's records provide identifiers, and if not, can ambiguous,
+incomplete or out-of-order evidence still produce confirmed attribution?
+
+**Identifiers: none.** Every key in `transcript.jsonl` and `transcript_full.jsonl` of the 15 agy
+conversations that xagent's records reference was inventoried (373 tool calls in 148 call steps).
+A tool call has only `name` and `args`. A result step has `step_index`, `content`, `status`,
+`created_at`, `source` and, where relevant, `error`, `exit_code`, `media` and `truncated_fields`;
+nothing names the call it answers. The steps' output folders are keyed by step number only
+**[transcript]**.
+
+**What the records do support** (all 148 call steps) **[transcript]**:
+- one result step per call, numbered consecutively directly after the call step;
+- an `edit_file` result names the file it edited (29 of 29), and the one denial named its target;
+  a successful `write_file` says only "Created file." (23), without a path;
+- only command results carry an `exit_code` (88 of 91 commands; the other 3 are one command left
+  running in the background and two refused by a permission check).
+
+**Risk found.** 0.8.0 as first committed paired partially: with fewer results than calls, the first
+results went to the first calls, so a missing result could have given a later call's success to an
+earlier write. That never happened in the records, but nothing ruled it out.
+
+**Change.** `agy_transcript.pair_results` now checks a step before trusting the order:
+- **`unpaired`** (every outcome in the step is `unknown`): the step's results are used only if
+  - there is exactly one result per call,
+  - they are numbered directly after the call step, and
+  - none contradicts its call: an `exit_code` on a result of a call that is not a command, or a
+    file tool's result that names another call's file and not its own.
+- **`order`**: within a step, results without an `exit_code` could in principle be exchanged. They
+  keep their outcomes when they all agree, since then no exchange changes which call succeeded.
+- **`path`**: when the outcomes differ, a file tool's result keeps its outcome if all of these hold:
+  - it names its own file and no other call's file;
+  - no other result names that file;
+  - the step holds only file tools and commands with exit codes. File text, command output, or a
+    task or subagent description can name any file, so such a result could stand in for a file
+    tool's.
+
+  The other results keep theirs only if they agree.
+- **`ambiguous`**: every result not kept by these rules; its call's outcome is `unknown`.
+- **`single`**: a step with only one call.
+
+An `unknown` outcome still counts as evidence. A file whose edit cannot be tied reliably is
+therefore `possible`: never `agent`, and never silently dropped. Each evidence entry records how its
+outcome was tied (`pairing`; Codex `id`). Neon's transcript summary counts the bases and reports any
+`unpaired_steps` with sample reasons. A path counts as named only as a whole path (not as the start
+of a longer name such as `a.md.bak`).
+
+**Effect on the records** **[transcript]** **[records]**:
+- No step in the 15 conversations is unpaired.
+- All 53 file edits keep their outcomes: 30 by path (29 edits and the denial), 14 by order and 9 as
+  single calls.
+- 14 calls are `ambiguous`, in 3 steps:
+  - reads of missing files beside successful reads (reads give no evidence);
+  - one background command (its outcome was already `unknown`);
+  - one refused read-only listing (read-only commands give no evidence).
+- Attribution is unchanged: the replay of the 9 runs gives identical results.
+
+**Remaining limitation.** Without identifiers, the tie between a result and its call rests on agy's
+order and on the checks above. They catch every inconsistency the records could show, and an
+unreliable tie can no longer confirm a file. Exchanged results that agree in count, numbering,
+kind and outcome remain undetectable, but they cannot change which call succeeded. Results of
+commands with exit codes in the same step can still be exchanged among those commands; that affects
+only `possible` evidence, never `agent`.
+
+Tests: `test_agy_pairing.py` (15 tests) **[offline]**.
 
 ## Remaining limitations and ambiguous scenarios
 
@@ -178,9 +251,17 @@ synthetic `.venv`, as a real environment exists long before a run; the detection
    views list them without using their claims, and the replay tool compares them read-only.
 7. **Time windows** come from the records' start times and wall times (2 s margin). They choose which
    records are compared, never who changed a file.
-8. **Path forms.** Short (8.3) names, symbolic links, junctions and drive substitutions are not
+8. **Neon's tool results are tied to calls by order** (agy records no identifiers). Checked, and an
+   unreliable tie leaves the outcome `unknown` (at most `possible`); see the review above (D100).
+9. **Path forms.** Short (8.3) names, symbolic links, junctions and drive substitutions are not
    resolved (no filesystem calls are made); paths with spaces are found only when quoted, as a shell
    needs them.
+
+Limitations 1–3 are recorded as considerations for the future DCGG LP Monitor (its activity
+display and development history; [architecture §5](../architecture.md), D101): Claude's own activity
+is outside xagent's direct observation, native subagent activity is only partially observable, and
+script-generated files may lack direct evidence. They are not addressed now: no filesystem
+monitoring, additional permission restrictions or new infrastructure.
 
 ## Compatibility and performance
 

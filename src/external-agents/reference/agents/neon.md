@@ -52,10 +52,16 @@ result names its `conversationId`), whose steps are not in Neon's transcript and
 read. A run with subagents therefore has an incomplete record: a change without evidence is "unknown",
 not "unattributed", and Neon's report (class `possible`) is the only trace of a subagent's edits.
 
-Change attribution (attribution 2, 0.8.0): each tool call in the transcript is paired with the result
-step that follows it. A `write_file` or `edit_file` (absolute `Path`) whose result succeeded makes the
-file `agent`; an `ERROR` result, including a soft denial, is an attempt, not evidence. `run_command`
-(`CommandLine`, run in the workspace unless it changes directory) gives only `possible`.
+Change attribution (attribution 2, 0.8.0): agy records no tool-call identifiers, so each tool call is
+paired with its result step by order: one result step per call, in the calls' order, numbered directly
+after the call step (so in all 148 call steps of the 15 conversations checked). The pairing is checked
+first (count, numbering, a result's kind, the path an `edit_file` result or a denial names); where it
+is inconsistent, or where results of different outcomes could have been exchanged, the outcome stays
+`unknown` (`pairing`: `unpaired` or `ambiguous`), so the file is at most `possible`. A `write_file` or
+`edit_file` (absolute `Path`) whose result reliably succeeded makes the file `agent`; an `ERROR` result,
+including a soft denial, is an attempt, not evidence. `run_command` (`CommandLine`, run in the workspace
+unless it changes directory) gives only `possible`. The transcript summary counts the bases
+(`pairing`) and any `unpaired_steps`.
 
 ## Timing guidance
 

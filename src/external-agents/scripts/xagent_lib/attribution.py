@@ -84,8 +84,12 @@ class Action:
     command, read-only ones left out), tool (another state-changing tool) or record (an entry
     of a kind the driver does not know, kept as text). outcome: succeeded, failed (a command
     that ran but failed; a file modification that was not applied), not_run (refused or
-    declined before it ran) or unknown (no result recorded). cwd is where relative paths in
-    it are resolved (None: the workspace). ref locates it in the CLI's record.
+    declined before it ran) or unknown (no result recorded, or none that can be tied to it
+    reliably). cwd is where relative paths in it are resolved (None: the workspace). ref locates
+    it in the CLI's record. pairing says how its outcome was tied to it: "id" (an identifier the
+    CLI records, Codex), "path" (the result names the action's own path), "single" (the only call
+    of its step), "order" (by order, checked: see agy_transcript.pair_results), or "unpaired" /
+    "ambiguous" (no reliable tie: the outcome is unknown).
     """
     kind: str
     outcome: str
@@ -95,6 +99,7 @@ class Action:
     cwd: str | None = None
     ref: str = ""
     actor: str | None = None
+    pairing: str | None = None
 
     def text(self) -> str:
         if self.kind in (COMMAND, RECORD):
@@ -201,6 +206,8 @@ def collect(rel_paths: list[str], base: str, ev: RunEvidence) -> tuple[dict, dic
     for a in ev.actions:
         cwd = a.cwd or ev.workspace
         entry = {"kind": a.kind, "tool": a.tool, "ref": a.ref, "outcome": a.outcome}
+        if a.pairing:
+            entry["pairing"] = a.pairing
         if a.actor:
             entry["actor"] = a.actor
         if a.kind in (FILE_EDIT, TOOL):

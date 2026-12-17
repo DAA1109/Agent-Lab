@@ -257,7 +257,8 @@ class StreamReading:
                     result = (NOT_RUN if status == "declined" else FAILED if status == "failed"
                               else (SUCCEEDED if exit_code in (0, None) else FAILED) if status == "completed"
                               else UNKNOWN)
-                    acts.append(Action(COMMAND, result, tool="command_execution", command=inner, ref=item_id))
+                    acts.append(Action(COMMAND, result, tool="command_execution", command=inner, ref=item_id,
+                                       pairing="id"))
                 if status == "declined":
                     declined.append(f"command: {_text(inner, 200)}")
                     limitations.append({"kind": "permission", "basis": "event_stream",
@@ -283,7 +284,7 @@ class StreamReading:
                 for change in changes:
                     if isinstance(change.get("path"), str):
                         acts.append(Action(FILE_EDIT, result, tool=f"file_change {change.get('kind')}",
-                                           paths=[change["path"]], ref=item_id))
+                                           paths=[change["path"]], ref=item_id, pairing="id"))
                 if status == "completed":
                     for change in changes:
                         if len(changed_paths) < MAX_LISTED:
@@ -300,7 +301,8 @@ class StreamReading:
                     arguments = item.get("arguments")
                     named = [v for v in (arguments.values() if isinstance(arguments, dict) else [])
                              if isinstance(v, str)][:20]
-                    acts.append(Action(TOOL, SUCCEEDED, tool=f"mcp_tool_call {name}", paths=named, ref=item_id))
+                    acts.append(Action(TOOL, SUCCEEDED, tool=f"mcp_tool_call {name}", paths=named, ref=item_id,
+                                       pairing="id"))
                 elif status == "failed":
                     message = str((item.get("error") or {}).get("message") or "")
                     if DENIAL_ERROR_RE.search(message):

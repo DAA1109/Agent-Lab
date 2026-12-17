@@ -22,13 +22,19 @@ Codex or Neon call. Branched from `permission-parity` (0.7.0), unmerged.
   `shared` or `ambiguous`);
   new command `xagent changes RUN_ID... [--only]` combines finished records per file. Records from
   before 0.8.0 are listed, their claims not used. No locks, worktrees or filesystem monitoring.
+- **Tool-result pairing (review, D100):** agy records no tool-call identifiers, so Neon's results are
+  tied to their calls by order, checked first (count, numbering, result kind, the path a result names);
+  an inconsistent step, or results of different outcomes that could have been exchanged, leave the
+  outcome `unknown`, so the file is at most `possible`. Evidence entries record `pairing` (`id` for
+  Codex; `path`, `single`, `order`, `unpaired`, `ambiguous` for Neon); Neon's transcript summary counts
+  them (`pairing`, `unpaired_steps`, `pairing_problems`). The pilot's attribution is unchanged.
 - **Neon subagents:** a run in which they worked has an incomplete record (their conversations are
   separate), so unexplained changes are `unknown`, with a warning (as Codex since 0.6.0).
 - **Governance:** unchanged rules; an unattributed infrastructure change stays visible as a warning
   ("check before crediting it"), `possible` and `unknown` ones are limitations.
 - **Schema:** `xagent.result/7`, `xagent.attribution/2`; `path_basis` values `file_edit`, `command`,
   `tool`, `record`, `self_report` (was `tool_call`, `self_report`).
-- **Tests:** `test_change_attribution.py`, `test_concurrent_attribution.py`; both fake CLIs gained a
+- **Tests:** `test_change_attribution.py`, `test_concurrent_attribution.py`, `test_agy_pairing.py`; both fake CLIs gained a
   step-plan scenario for concurrent work. `tests/live/replay_attribution.py` replays the attribution of
   recorded runs read-only ([test report](docs/test-reports/2026-12-17-h5-attribution.md)).
 

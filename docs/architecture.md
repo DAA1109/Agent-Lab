@@ -258,6 +258,22 @@ the run. Failed or declined modifications are kept as `attempts`. Each piece of 
 record (`files`), with the word that matched (`named`) and how (`exact`, `directory`, `pattern`,
 `suffix`), so a later reader (Claude, the user, a future monitor) can check every decision.
 
+**How outcomes are tied to actions.** An outcome counts only if it is reliably the action's own;
+each piece of evidence records how it was tied (`pairing`). Codex's event stream carries item ids, and
+a `file_change` or command item holds its own status (`id`). agy's transcript carries no tool-call
+identifiers (none in the 373 calls of the 15 conversations xagent's records reference): a step lists
+its calls, and one result step per call follows, in the calls' order. `agy_transcript.pair_results`
+uses that order only after checking it: one result per call, numbered directly after the call step,
+and no result contradicting its call (only a command's result has an `exit_code`; an `edit_file` result
+or a denial names its own file). A step that fails a check is `unpaired`. Within a step, results
+without an `exit_code` could in principle be exchanged, so their outcomes are used only where no
+exchange could change which call succeeded: all the same (`order`), or a file tool's result that names
+its own path where nothing else in the step could (`path`); otherwise `ambiguous`. A single call is
+`single`. An `unpaired` or `ambiguous` outcome is `unknown`: the file can be `possible`, never `agent`.
+In the 15 conversations no step was unpaired; of 53 file edits, 30 were tied by path, 14 by order and
+9 as single calls; 14 calls were ambiguous, none of them a file edit (reads of missing files beside
+successful ones, a background command, a refused read-only listing). The transcript summary reports `pairing` and any `unpaired_steps`.
+
 `agent` means that the agent's own action changed the file during the run, not that it wrote the
 file's final contents alone. At the end of a run, `concurrency.annotate` finds the xagent runs that
 overlapped it in the same project (from `runs.jsonl` and the run folders; their tracked folders
@@ -274,6 +290,25 @@ bare file name, appeared in the agent's evidence, so concurrent agents were cred
 whole `variants` folder), 41 are confirmed by structured edits; 16 PNG files written by a script that
 named their folder, not credited then, are `possible`
 ([test report](test-reports/2026-12-17-h5-attribution.md)).
+
+**Considerations for the DCGG LP Monitor** (recorded 2026-12-17, D101). These limits of attribution
+matter for the Monitor's activity display and development history. They are not addressed now: no
+filesystem monitoring, additional permission restrictions or new infrastructure.
+
+1. *Claude's own activity and file modifications are outside xagent's direct observation.* xagent
+   records only the runs it starts. Claude's (and the user's) edits appear in an agent run's record
+   only as `unattributed` changes, and not at all between runs. The Monitor must not read
+   `unattributed` as Claude's work; showing Claude's activity needs a source of its own.
+2. *Native subagent activity remains partially observable.* Codex: the stream shows `spawn` items, but
+   the subagents' actions, models and tokens are only in Codex's session files, which xagent does not
+   read (D88). Neon: the `invoke_subagent` result names the subagent's conversation, whose steps xagent
+   does not read. Runs with subagents have incomplete records: unexplained changes are `unknown`, and
+   the agent's report is the only trace of its subagents' edits (`possible`).
+3. *Script-generated files may lack direct attribution evidence.* A file written by a script, build
+   or test tool that the agent ran is at most `possible` (when the command names the file, its folder
+   or a matching wildcard), and `unattributed` when the command line names neither (paths built
+   inside the script). In the pilot, 16 PNG files written by a script that named their folder were
+   `possible`. The Monitor should show these classes as recorded, not promote them.
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
