@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .common import MAX_TIMEOUT_S, MIN_TIMEOUT_S, XagentError, first_line, sha256_bytes
+from .common import MAX_TIMEOUT_S, MIN_TIMEOUT_S, XagentError, allowed_efforts, first_line, sha256_bytes
 from .drivers import DRIVERS
 
 
@@ -59,6 +59,7 @@ def validate_agent(name: str, cfg: Any) -> None:
         raise bad("models must be a non-empty list of strings")
     if cfg.get("default_model") not in models:
         raise bad("default_model must be one of models")
+    validate_efforts(cfg, models, driver, bad)
     profiles = cfg.get("access_profiles")
     if not isinstance(profiles, dict) or not profiles:
         raise bad("access_profiles must be a non-empty object")
@@ -83,6 +84,14 @@ def validate_agent(name: str, cfg: Any) -> None:
     spare = cfg.get("spare_background_processes", [])
     if not (isinstance(spare, list) and all(isinstance(m, str) and len(m) >= 3 for m in spare)):
         raise bad("spare_background_processes must be a list of command-line markers (3+ characters)")
+    env_name = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    environment = cfg.get("environment", {})
+    if not (isinstance(environment, dict) and all(isinstance(k, str) and env_name.fullmatch(k) and isinstance(v, str)
+                                                  for k, v in environment.items())):
+        raise bad("environment must map variable names to strings")
+    remove = cfg.get("environment_remove", [])
+    if not (isinstance(remove, list) and all(isinstance(k, str) and env_name.fullmatch(k) for k in remove)):
+        raise bad("environment_remove must be a list of variable names")
     if not isinstance(cfg.get("provider", ""), str):
         raise bad("provider must be a string (the AI provider, for data authorisations)")
     for key in ("validated_cli_versions", "compatibility_checks"):
@@ -94,6 +103,56 @@ def validate_agent(name: str, cfg: Any) -> None:
             and all(k in COORDINATION_DEFAULTS and isinstance(v, int) and not isinstance(v, bool) and v > 0
                     for k, v in coordination.items())):
         raise bad("coordination must map " + ", ".join(COORDINATION_DEFAULTS) + " to positive integers")
+
+
+EFFORT_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def validate_efforts(cfg: dict, models: list[str], driver, bad) -> None:
+    """Reasoning efforts, for CLIs that set them apart from the model: "efforts" is a list for
+    every model, or maps each model to its list; "default_effort" must be allowed for
+    default_model. Agents whose model ids carry the effort (Neon) set neither."""
+    efforts = cfg.get("efforts")
+    if efforts is None:
+        if cfg.get("default_effort") is not None:
+            raise bad("default_effort needs efforts")
+        return
+    if not driver.supports_effort:
+        raise bad(f"driver {driver.name!r} does not pass a reasoning effort to its CLI, so efforts cannot be set")
+
+    def is_list(value: Any) -> bool:
+        return (isinstance(value, list) and bool(value)
+                and all(isinstance(e, str) and EFFORT_NAME_RE.fullmatch(e) for e in value))
+
+    if isinstance(efforts, dict):
+        if set(efforts) != set(models) or not all(is_list(v) for v in efforts.values()):
+            raise bad("efforts must map every model in models (and only those) to a non-empty list of effort "
+                      "names (lower-case letters, digits, '-' or '_')")
+    elif not is_list(efforts):
+        raise bad("efforts must be a non-empty list of effort names, or map each model to one")
+    default = cfg.get("default_effort")
+    if default is not None and default not in allowed_efforts(cfg, cfg["default_model"]):
+        raise bad("default_effort must be one of the efforts allowed for default_model")
+
+
+def checked_effort(cfg: dict, agent: str, model: str, requested: str | None) -> str | None:
+    """The reasoning effort of a run: the requested one, else the registry's default. Refused,
+    never replaced, when the model does not allow it."""
+    if cfg.get("efforts") is None:
+        if requested is not None:
+            raise XagentError("policy_refused", f"{agent} has no separate reasoning-effort setting (its model ids "
+                                                f"carry it: {', '.join(cfg['models'])})")
+        return None
+    effort = requested if requested is not None else cfg.get("default_effort")
+    if effort is None:
+        return None
+    allowed = allowed_efforts(cfg, model)
+    if effort not in allowed:
+        source = "requested" if requested is not None else "default"
+        raise XagentError("policy_refused", f"reasoning effort '{effort}' ({source}) is not allowed for model "
+                                            f"'{model}' of {agent} (allowed: {', '.join(allowed)}); xagent does "
+                                            "not substitute another effort")
+    return effort
 
 
 # Thresholds for coordination alerts over a chain of runs (one task's run and its continuations).

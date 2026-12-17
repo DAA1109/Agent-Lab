@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .common import IS_WINDOWS, XagentError
+from .common import IS_WINDOWS, XagentError, expand_env_vars
 
 
 def search_path(name: str) -> Path | None:
@@ -39,7 +42,7 @@ def search_path(name: str) -> Path | None:
 
 def resolve_executable(spec: str | list[str]) -> list[str]:
     parts = [spec] if isinstance(spec, str) else list(spec)
-    head = os.path.expanduser(parts[0])
+    head = expand_env_vars(parts[0], "the agent's executable")
     path = Path(head)
     if path.is_absolute():
         if not path.is_file():
@@ -54,6 +57,25 @@ def resolve_executable(spec: str | list[str]) -> list[str]:
                           f"'{head}' was not found on PATH (the current directory is "
                           f"deliberately not searched{hint})")
     return [str(found), *parts[1:]]
+
+
+def child_environment(set_vars: dict[str, str] | None,
+                      remove: list[str] | None) -> tuple[dict[str, str] | None, dict]:
+    """The agent CLI's environment: xagent's own, with the registry's variables set
+    (values expanded, see expand_env_vars) and removed. Returns (environment, or None when
+    nothing changes; a record for invocation.json). The record names the variables removed
+    but never their values, which may be credentials."""
+    set_vars, remove = set_vars or {}, remove or []
+    if not set_vars and not remove:
+        return None, {"set": {}, "removed": []}
+    fold = (lambda name: name.upper()) if IS_WINDOWS else (lambda name: name)
+    expanded = {name: expand_env_vars(value, f"environment variable {name}") for name, value in set_vars.items()}
+    drop = {fold(name) for name in remove}
+    removed = sorted({k for k in os.environ if fold(k) in drop})
+    replaced = {fold(name) for name in expanded}   # one entry per name, also on Windows
+    env = {k: v for k, v in os.environ.items() if fold(k) not in drop | replaced}
+    env.update(expanded)
+    return env, {"set": expanded, "removed": removed}
 
 
 class _WinJob:
@@ -245,6 +267,8 @@ class ProcResult:
     wall_s: float
     warnings: list[str] = field(default_factory=list)
     leftover: list[dict] = field(default_factory=list)  # processes still running when the agent CLI ended
+    interrupted: bool = False                            # stopped on Ctrl+C or Ctrl+Break
+    stdout_line_times: list[str] = field(default_factory=list)  # when each stdout line arrived
 
 
 def _kill_tree(proc: subprocess.Popen, job: _WinJob | None) -> list[str]:
@@ -295,13 +319,156 @@ def is_spared(process: dict, spare: tuple[str, list[str]] | None, main_pid: int)
     return any(marker in command_line for marker in spare[1])
 
 
+def _now_ms() -> str:
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+
+
+class _Recorder(threading.Thread):
+    """Reads one output pipe of the agent CLI until it closes, keeping everything in memory
+    and, if a path is given, writing it to that file as it arrives, so that a run's output
+    can be followed while it runs and survives an adapter that is stopped.
+
+    With track_lines, the arrival time of every line is kept (line_times) and, with
+    times_path, appended to that file as {"line": n, "at": ISO time} (line numbers from 1,
+    the time when the line's last byte arrived). Reading never stops early: a file
+    that cannot be written only produces a warning, so the agent CLI is never blocked on
+    a full pipe.
+    """
+
+    def __init__(self, pipe: Any, path: Path | None, times_path: Path | None = None,
+                 track_lines: bool = False) -> None:
+        super().__init__(daemon=True)
+        self.pipe, self.path, self.times_path = pipe, path, times_path
+        self.track_lines = track_lines or times_path is not None
+        self.chunks: list[bytes] = []
+        self.line_times: list[str] = []
+        self.problems: list[str] = []
+
+    def _open(self, path: Path | None) -> Any:
+        if path is None:
+            return None
+        try:
+            return path.open("wb")
+        except OSError as exc:
+            self.problems.append(f"could not record the agent's output in {path.name} ({exc})")
+            return None
+
+    def _write(self, fh: Any, data: bytes, name: str) -> Any:
+        try:
+            fh.write(data)
+            fh.flush()
+            return fh
+        except OSError as exc:
+            self.problems.append(f"recording the agent's output in {name} stopped ({exc}); "
+                                 "it is kept in memory for the result")
+            fh.close()
+            return None
+
+    def run(self) -> None:
+        out, times = self._open(self.path), self._open(self.times_path)
+        ends_with_newline = True
+        try:
+            while True:
+                try:
+                    data = self.pipe.read1(65536)
+                except (OSError, ValueError) as exc:
+                    self.problems.append(f"reading the agent's output failed ({exc})")
+                    break
+                if not data:
+                    break
+                self.chunks.append(data)
+                if out is not None:
+                    out = self._write(out, data, self.path.name)
+                if self.track_lines:
+                    at = _now_ms()
+                    new = data.count(b"\n")
+                    ends_with_newline = data.endswith(b"\n")
+                    entries = []
+                    for _ in range(new):
+                        self.line_times.append(at)
+                        entries.append(json.dumps({"line": len(self.line_times), "at": at}))
+                    if times is not None and entries:
+                        times = self._write(times, ("\n".join(entries) + "\n").encode("utf-8"),
+                                            self.times_path.name)
+            if self.track_lines and self.chunks and not ends_with_newline:
+                self.line_times.append(_now_ms())   # the last line had no newline
+                if times is not None:
+                    times = self._write(times, (json.dumps({"line": len(self.line_times), "at": self.line_times[-1]})
+                                                + "\n").encode("utf-8"), self.times_path.name)
+        finally:
+            for fh in (out, times):
+                if fh is not None:
+                    fh.close()
+            try:
+                self.pipe.close()
+            except OSError:
+                pass
+
+    def data(self) -> bytes:
+        return b"".join(self.chunks)
+
+
+def _feed(stdin: Any, data: bytes, problems: list[str]) -> None:
+    """Write the prompt to the agent CLI's stdin and close it (in its own thread, so a CLI
+    that does not read its input cannot block the time limit)."""
+    try:
+        stdin.write(data)
+    except OSError as exc:
+        problems.append(f"the agent CLI did not read all of its input ({exc})")
+    finally:
+        try:
+            stdin.close()
+        except OSError:
+            pass
+
+
+READER_GRACE_S = 5       # after the agent CLI exits, how long its output may still take to arrive
+WAIT_STEP_S = 0.25       # how often the wait checks for an interruption
+
+
+class _InterruptCatcher:
+    """While the agent CLI runs, Ctrl+C (and Ctrl+Break on Windows) set an event instead of
+    raising, so the adapter can stop the agent's process tree and still write the run's
+    result. Handlers can be installed only in the main thread; elsewhere nothing changes."""
+
+    def __init__(self, event: threading.Event) -> None:
+        self.event = event
+        self.saved: list[tuple[int, Any]] = []
+
+    def __enter__(self) -> "_InterruptCatcher":
+        if threading.current_thread() is not threading.main_thread():
+            return self
+        for name in ("SIGINT", "SIGBREAK", "SIGTERM"):
+            signum = getattr(signal, name, None)
+            if signum is None:
+                continue
+            try:
+                self.saved.append((signum, signal.signal(signum, lambda *_: self.event.set())))
+            except (OSError, ValueError):
+                continue
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        for signum, handler in self.saved:
+            signal.signal(signum, handler)
+
+
 def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
-                spare: tuple[str, list[str]] | None = None) -> ProcResult:
+                spare: tuple[str, list[str]] | None = None, *,
+                input_bytes: bytes | None = None, env: dict[str, str] | None = None,
+                stdout_path: Path | None = None, stderr_path: Path | None = None,
+                stdout_times_path: Path | None = None,
+                interrupt: threading.Event | None = None) -> ProcResult:
     """Start the agent CLI directly (no shell) and wait, with a hard time limit.
+
+    input_bytes, if given, is written to the CLI's stdin, which is then closed (otherwise
+    stdin is the null device). env, if given, is the CLI's complete environment. The
+    output is written to stdout_path and stderr_path as it arrives (see _Recorder).
 
     When the agent CLI ends normally, processes it left running are ended, except
     its own background processes named in the registry (spare), for example agy's
-    self-updater. After a timeout or an interruption everything is ended.
+    self-updater. After a timeout or an interruption (Ctrl+C, Ctrl+Break, or the
+    interrupt event) everything is ended, and the output received so far is kept.
     """
     warnings: list[str] = []
     job: _WinJob | None = None
@@ -311,8 +478,11 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
         except OSError as exc:
             warnings.append(f"Windows job object unavailable ({exc}); the agent's processes "
                             "may outlive an interrupted adapter")
-    kwargs: dict[str, Any] = {"cwd": str(cwd), "stdin": subprocess.DEVNULL,
+    kwargs: dict[str, Any] = {"cwd": str(cwd),
+                              "stdin": subprocess.DEVNULL if input_bytes is None else subprocess.PIPE,
                               "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if env is not None:
+        kwargs["env"] = env
     if not IS_WINDOWS:
         kwargs["start_new_session"] = True
     started = time.monotonic()
@@ -334,19 +504,42 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
                             "processes may outlive an interrupted adapter")
             job.close()
             job = None
-    timed_out = False
+    out_rec = _Recorder(proc.stdout, stdout_path, stdout_times_path, track_lines=True)
+    err_rec = _Recorder(proc.stderr, stderr_path)
+    out_rec.start()
+    err_rec.start()
+    feed_problems: list[str] = []
+    if input_bytes is not None:
+        threading.Thread(target=_feed, args=(proc.stdin, input_bytes, feed_problems), daemon=True).start()
+    interrupt = interrupt or threading.Event()
+    timed_out = interrupted = False
     try:
-        try:
-            out, err = proc.communicate(timeout=hard_timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            warnings += _kill_tree(proc, job)
-            try:
-                out, err = proc.communicate(timeout=15)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                out, err = b"", b""
-                warnings.append("output after the forced stop could not be collected")
+        with _InterruptCatcher(interrupt):
+            deadline = started + hard_timeout_s
+            while proc.poll() is None:
+                if interrupt.is_set():
+                    interrupted = True
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+                try:
+                    proc.wait(timeout=min(WAIT_STEP_S, max(0.0, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    pass
+            # An interruption that also ended the CLI (Ctrl+Break reaches its whole console
+            # group) is still an interruption.
+            interrupted = interrupted or (not timed_out and interrupt.is_set())
+            if timed_out or interrupted:
+                warnings += _kill_tree(proc, job)
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    warnings.append("the agent CLI did not end after the forced stop")
+            # The rest of the output: the pipes close when every process holding them has ended.
+            out_rec.join(READER_GRACE_S)
+            err_rec.join(READER_GRACE_S)
     finally:
         leftover: list[dict] = []
         if job is not None:
@@ -355,7 +548,8 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
             leftover, problem = job.processes()
             if problem:
                 warnings.append(problem)
-            kept = [] if timed_out else [p for p in leftover if is_spared(p, spare, proc.pid)]
+            stopped = timed_out or interrupted
+            kept = [] if stopped else [p for p in leftover if is_spared(p, spare, proc.pid)]
             if kept:
                 try:
                     job.release()
@@ -372,13 +566,24 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
                         p["action"] = "could not be ended"
                         warnings.append(f"could not end process {p['pid']} ({exc}); it may still be running")
             job.close()  # ends every process still in the job, unless released above
+    # Processes ended at cleanup no longer hold the pipes.
+    out_rec.join(READER_GRACE_S)
+    err_rec.join(READER_GRACE_S)
+    if out_rec.is_alive() or err_rec.is_alive():
+        warnings.append("the agent CLI's output could not be read to the end (a process it left running "
+                        "still holds it open); the recorded output may be incomplete")
+    warnings += out_rec.problems + err_rec.problems + feed_problems
+    if interrupted:
+        warnings.append("the run was interrupted; the agent's process tree was stopped and the output "
+                        "received until then is kept")
     ended = [p for p in leftover if p.get("action") == "ended"]
-    if ended and not timed_out:
+    if ended and not (timed_out or interrupted):
         warnings.append(f"{len(ended)} process(es) started by the agent CLI were still running after it "
                         f"finished and were ended: {_names(ended)}")
     kept_now = [p for p in leftover if p.get("action") == "left running"]
     if kept_now:
         warnings.append(f"{len(kept_now)} background process(es) of the agent CLI itself were left running "
                         f"(registry spare_background_processes): {_names(kept_now)}")
-    return ProcResult(proc.returncode, out or b"", err or b"", timed_out,
-                      round(time.monotonic() - started, 3), warnings, leftover)
+    return ProcResult(proc.returncode, out_rec.data(), err_rec.data(), timed_out,
+                      round(time.monotonic() - started, 3), warnings, leftover,
+                      interrupted=interrupted, stdout_line_times=list(out_rec.line_times))

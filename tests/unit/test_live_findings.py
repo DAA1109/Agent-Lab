@@ -17,6 +17,7 @@ import unittest
 from tests.helpers import XAGENT, Result, Sandbox, import_lib, run_git, wait_until
 
 diagnostics = import_lib("diagnostics")
+agy_transcript = import_lib("drivers.agy_transcript")
 governance = import_lib("governance")
 runner = import_lib("runner")
 
@@ -58,7 +59,7 @@ class ToolCallEvidenceTests(unittest.TestCase):
             {"name": "edit_file", "args": {"Path": json.dumps("C:\\ws\\a.py"), "Target": json.dumps("x"),
                                            "Replacement": json.dumps("import yaml")}},
             {"name": "run_command", "args": {"CommandLine": json.dumps("git commit -m 'x'")}}]}
-        lines = diagnostics.tool_call_evidence(item)
+        lines = agy_transcript.tool_call_evidence(item)
         self.assertEqual(len(lines), 3)                       # read_file left out
         text = "\n".join(lines)
         self.assertIn("Path=C:\\ws\\notes.md", text)            # decoded, single backslashes
@@ -120,7 +121,7 @@ class ToolErrorTests(unittest.TestCase):
     def test_cancelled_planner_step_is_still_reported(self):
         transcript = {"available": True, "steps": [
             {"step_index": 1, "type": "PLANNER_RESPONSE", "status": "CANCELED", "content": "", "error": ""}]}
-        findings, _ = diagnostics.transcript_findings(transcript, "m")
+        findings, _ = agy_transcript.transcript_findings(transcript, "m")
         self.assertEqual([f["kind"] for f in findings], ["step_incomplete"])
 
 

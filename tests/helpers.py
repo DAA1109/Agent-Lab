@@ -1,8 +1,9 @@
 """Shared helpers for the offline xagent tests.
 
 Each test gets a Sandbox: a temporary folder holding the run records (XAGENT_HOME),
-a test registry whose "neon" agent is the fake agy, a workspace that is a fresh Git
-repository, and a synthetic Claude configuration folder (CLAUDE_CONFIG_DIR) with its
+a test registry whose "neon" agent is the fake agy (and, with codex=True, whose "codex"
+agent is the real registry entry with the fake Codex CLI as its executable), a workspace
+that is a fresh Git repository, and a synthetic Claude configuration folder (CLAUDE_CONFIG_DIR) with its
 own CLAUDE.md and a reviewed policy baseline. Nothing outside the temporary folder is
 touched, the user's real CLAUDE.md is never read, and no real agent CLI is started.
 """
@@ -27,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "src" / "external-agents" / "scripts"
 XAGENT = SCRIPTS / "xagent.py"
 FAKE_AGY = ROOT / "tests" / "fakes" / "fake_agy.py"
+FAKE_CODEX = ROOT / "tests" / "fakes" / "fake_codex.py"
+REAL_REGISTRY = ROOT / "src" / "external-agents" / "config" / "agents.json"
 CHARTER = ROOT / "src" / "external-agents" / "config" / "charter.md"
 SYNTHETIC_POLICY = "# Synthetic global instructions\n\n- Rule one: test rule.\n"
 GIT_ID = ["-c", "user.name=xagent-test", "-c", "user.email=xagent-test@example.invalid"]
@@ -80,7 +83,7 @@ class Result:
 
 class Sandbox:
     def __init__(self, testcase, *, git: bool = True, agent_overrides: dict | None = None,
-                 policy: bool = True) -> None:
+                 policy: bool = True, codex: bool = False, codex_overrides: dict | None = None) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="xagent-test-"))
         testcase.addCleanup(remove_tree, self.dir)
         self.home = self.dir / "home"
@@ -105,8 +108,18 @@ class Sandbox:
             "driver_options": {"transcript_path": self.transcript_template},
         }
         agent.update(agent_overrides or {})
+        agents = {"neon": agent}
+        self.codex_home = self.dir / "codex-home"
+        if codex:
+            # The real entry (models, efforts, access profiles, environment_remove), with the fake
+            # CLI and a test CODEX_HOME. Nothing reaches the real Codex installation.
+            real = json.loads(REAL_REGISTRY.read_text(encoding="utf-8"))["agents"]["codex"]
+            real.update({"executable": [sys.executable, "-I", str(FAKE_CODEX)],
+                         "environment": {"CODEX_HOME": str(self.codex_home)}, "kill_grace_s": 1})
+            real.update(codex_overrides or {})
+            agents["codex"] = real
         self.registry = self.dir / "agents.json"
-        self.write_registry({"schema": "xagent.registry/1", "agents": {"neon": agent}})
+        self.write_registry({"schema": "xagent.registry/1", "agents": agents})
         if git:
             run_git(self.ws, "init", "-q", "-b", "main")
             (self.ws / "README.md").write_text("test workspace\n", encoding="utf-8")
@@ -137,7 +150,9 @@ class Sandbox:
                     "CLAUDE_CONFIG_DIR": str(self.claude_dir),
                     "FAKE_AGY_SCENARIO": scenario, "FAKE_AGY_ARGV_OUT": str(self.argv_out),
                     "FAKE_AGY_PID_FILE": str(self.pid_file),
-                    "FAKE_AGY_TRANSCRIPT_TEMPLATE": self.transcript_template})
+                    "FAKE_AGY_TRANSCRIPT_TEMPLATE": self.transcript_template,
+                    "FAKE_CODEX_SCENARIO": scenario, "FAKE_CODEX_ARGV_OUT": str(self.argv_out),
+                    "FAKE_CODEX_PID_FILE": str(self.pid_file)})
         env.update(extra or {})
         return env
 
@@ -160,6 +175,10 @@ class Sandbox:
 
     def run(self, brief_text: str = "Do the task.", *extra: str, scenario: str = "success", **kw) -> Result:
         return self.xagent("run", "neon", "--brief-file", str(self.brief(brief_text)), *extra,
+                           scenario=scenario, **kw)
+
+    def run_codex(self, brief_text: str = "Do the task.", *extra: str, scenario: str = "success", **kw) -> Result:
+        return self.xagent("run", "codex", "--brief-file", str(self.brief(brief_text)), *extra,
                            scenario=scenario, **kw)
 
     def fake_argv(self) -> dict:

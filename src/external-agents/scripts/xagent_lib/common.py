@@ -6,13 +6,14 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.5.0"
-RESULT_SCHEMA = "xagent.result/4"
+XAGENT_VERSION = "0.6.0"
+RESULT_SCHEMA = "xagent.result/5"
 
 IS_WINDOWS = os.name == "nt"
 
@@ -22,6 +23,7 @@ EXIT_OK, EXIT_INTERNAL, EXIT_USAGE, EXIT_POLICY = 0, 1, 2, 3
 EXIT_NOT_FOUND, EXIT_TIMEOUT, EXIT_CLI_ERROR, EXIT_BAD_OUTPUT = 4, 5, 6, 7
 EXIT_AGENT_FAILED, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT = 8, 10, 11
 EXIT_POLICY_REVIEW, EXIT_INCOMPLETE = 12, 13
+EXIT_INTERRUPTED = 130
 
 ERROR_EXIT = {
     "internal_error": EXIT_INTERNAL,
@@ -35,6 +37,7 @@ ERROR_EXIT = {
     "agent_failed": EXIT_AGENT_FAILED,
     "policy_review_required": EXIT_POLICY_REVIEW,
     "policy_unavailable": EXIT_POLICY_REVIEW,
+    "interrupted": EXIT_INTERRUPTED,
 }
 
 
@@ -106,9 +109,32 @@ def force_utf8_stdio() -> None:
             reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
 
 
+_UNEXPANDED_RE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*%|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
+
+
+def expand_env_vars(value: str, what: str) -> str:
+    """Expand %NAME% (and $NAME) in a registry value, refusing variables that are not set,
+    so that a machine-specific path is resolved where xagent runs, never guessed."""
+    expanded = os.path.expandvars(os.path.expanduser(value))
+    left = _UNEXPANDED_RE.search(expanded)
+    if left:
+        raise XagentError("registry_invalid", f"{what} refers to an environment variable that is not set: "
+                                              f"{left.group(0)}")
+    return expanded
+
+
 def is_within(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
         return True
     except (ValueError, OSError):
         return False
+
+
+def allowed_efforts(cfg: dict, model: str) -> list[str]:
+    """The reasoning efforts an agent's registry entry allows for a model: its "efforts" list,
+    or the model's list when "efforts" maps models to lists. [] when it sets none."""
+    efforts = cfg.get("efforts")
+    if isinstance(efforts, dict):
+        return list(efforts.get(model) or [])
+    return list(efforts or [])

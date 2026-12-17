@@ -20,7 +20,7 @@ class SuccessTests(unittest.TestCase):
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
         d = r.data
-        self.assertEqual(d["schema"], "xagent.result/4")
+        self.assertEqual(d["schema"], "xagent.result/5")
         self.assertEqual((d["outcome"], d["agent"], d["model"], d["access"]),
                          ("success", "neon", "gemini-4-neon-high", "develop"))
         self.assertEqual(d["agent_status"], "SUCCESS")

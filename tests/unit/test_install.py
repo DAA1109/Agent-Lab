@@ -34,7 +34,7 @@ class InstallerTests(unittest.TestCase):
     def test_project_install_copies_the_skill_with_a_manifest(self):
         code, out = install(self.sb, "--project", str(self.project))
         self.assertEqual(code, 0, out)
-        self.assertEqual((out["action"], out["version"]), ("install", "0.5.0"))
+        self.assertEqual((out["action"], out["version"]), ("install", "0.6.0"))
         manifest = json.loads((self.target / ".install-manifest.json").read_text(encoding="utf-8"))
         self.assertIn("SKILL.md", manifest["files"])
         self.assertIn("scripts/xagent_lib/policy.py", manifest["files"])
@@ -112,7 +112,9 @@ class SkillFileTests(unittest.TestCase):
         self.assertEqual(fields["name"], "external-agents")
         self.assertLessEqual(len(fields["description"]), 1024)
         self.assertIn("only when the user explicitly asks", fields["description"])
-        self.assertIn("Do not use it for questions or discussion about Neon", fields["description"])
+        self.assertIn("Do not use it for questions or discussion about these agents", fields["description"])
+        for agent in ("Neon", "Codex"):   # every registered agent is named, so the skill triggers for it
+            self.assertIn(agent, fields["description"])
         self.assertNotIn("<", fields["description"])
         self.assertIn('${CLAUDE_SKILL_DIR}/scripts/xagent.py', fields["allowed-tools"])
         self.assertLess(len(text.splitlines()), 500)

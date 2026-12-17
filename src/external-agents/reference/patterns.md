@@ -4,6 +4,9 @@ Each pattern maps a natural-language request to roles, access and steps. Combine
 needs. In every pattern you keep the user aligned and remain accountable for the delivery; the roles
 below are production roles and confer no technical superiority.
 
+Neon is the example throughout; every pattern applies in the same way to any registered agent (Codex
+included), with the agent's own facts from `reference/agents/`. Involve only the agents the user names.
+
 ## Consult: "Ask Neon what it thinks about this proposal"
 
 - Neon: consultant, `--access read-only`. Claude: owner of the proposal.
@@ -70,6 +73,16 @@ below are production roles and confer no technical superiority.
   the brief that it may organise its own subagents for its part and must report their work and changes
   as its own.
 - Split the work as in parallel work; each agent coordinates its own subagents.
+
+## Several external agents: "Have Neon and Codex both review it" or "Codex does B, Neon does C"
+
+- One brief and one conversation per agent; each `run` is independent. For independent reviews or
+  analyses, give both the same materials and question and keep each one's conclusions out of the
+  other's brief.
+- For parallel implementation, split files or modules among all agents, yourself included, and run the
+  agents in the background. Integration and commits stay with you.
+- Compare their results on evidence, as in independent analysis; neither agent's view outranks the
+  other's.
 
 ## Negative: "Do not involve Neon" or no explicit request
 

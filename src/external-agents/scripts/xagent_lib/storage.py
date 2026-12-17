@@ -76,6 +76,7 @@ def append_index(home: Path, result: dict) -> None:
     entry = {
         "run_id": result["run_id"], "parent_run_id": result.get("parent_run_id"),
         "started": result["timing"].get("started"), "agent": result["agent"], "model": result["model"],
+        "effort": result.get("effort"),
         "access": result["access"], "workspace": result["workspace"], "label": result.get("label"),
         "outcome": result["outcome"], "exit_code": result["exit_code"],
         "error_kind": (result.get("error") or {}).get("kind"),
@@ -97,8 +98,10 @@ def append_index(home: Path, result: dict) -> None:
 def conversation_totals(home: Path, conversation_id: str) -> tuple[dict | None, list[str]]:
     """The agent-reported usage of the latest recorded run in a conversation that reported any.
 
-    agy reports usage cumulatively over a conversation, so a continuation's own usage is its
-    totals minus these. Returns ({"run_id", "usage"} or None, warnings about records skipped).
+    agy and codex exec report usage cumulatively over a conversation, so a continuation's own
+    usage is its totals minus these. Returns ({"run_id", "usage", "unreported_runs"} or None,
+    warnings about records skipped). unreported_runs are the conversation's later runs that
+    recorded no usage (a run stopped by a timeout, say): tokens they used may be in the difference.
     """
     index = home / "runs.jsonl"
     if not index.is_file():
@@ -118,6 +121,7 @@ def conversation_totals(home: Path, conversation_id: str) -> tuple[dict | None, 
     if unreadable:
         warnings.append(f"{unreadable} unreadable line(s) in {index} were skipped when looking up "
                         "the conversation's earlier usage")
+    unreported: list[str] = []
     for entry in reversed(candidates):
         path = Path(str(entry.get("run_dir"))) / "result.json"
         try:
@@ -127,7 +131,9 @@ def conversation_totals(home: Path, conversation_id: str) -> tuple[dict | None, 
             continue
         usage = result.get("conversation_usage") or result.get("usage")
         if isinstance(usage, dict) and usage.get("total_tokens"):
-            return {"run_id": result.get("run_id"), "usage": usage}, warnings
+            return {"run_id": result.get("run_id"), "usage": usage,
+                    "unreported_runs": list(reversed(unreported))}, warnings
+        unreported.append(str(result.get("run_id") or entry.get("run_id")))
     return None, warnings
 
 

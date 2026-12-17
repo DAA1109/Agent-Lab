@@ -1,0 +1,104 @@
+# Codex: OpenAI Codex through the Codex CLI (codex exec)
+
+Provider: OpenAI. Driver: `codex`. CLI version 0.178.0. **Status: validated offline (Stage 2) and
+live (Stage 3, 2026-12-17, 9 calls; report `docs/test-reports/2026-12-17-codex-stage-3.md` in the
+Agent-Lab repository).** Evidence labels: **live** (observed in Stage 3), **source** (read in the
+source code of Codex CLI 0.178.0), **local** (seen on this machine without a model call), **assumed**
+(not verified).
+
+## Invocation
+
+- xagent starts the trusted native executable `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`
+  directly, not the `codex-lab` launcher, with `CODEX_HOME=%USERPROFILE%\.codex-cli` (the isolated CLI
+  home: sign-in in Windows Credential Manager, explicit MXC sandbox, no self-updates).
+- `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` and `OPENAI_BASE_URL` are removed from its
+  environment. Before each run the adapter checks `codex login status`. It refuses the run unless Codex
+  is signed in with ChatGPT (the user's subscription) (local, source). An API-key sign-in is refused.
+  Sign the user in again only on their instruction (`codex-lab login`).
+- The prompt goes through stdin. Each run is one turn of `codex exec --json`; `continue` resumes the
+  thread (`resume <thread id>`, every option before it, source).
+
+## Models and effort
+
+- Models: the 12 that the CLI's bundled catalog lists (local). Default `gpt-6.3-astra` with
+  effort `xhigh`; `gpt-6.2-sol` and others on request (`--model`, `--effort`). Available on the user's
+  ChatGPT plan and honoured: `gpt-6.3-astra`/`xhigh` and `gpt-6.2-sol`/`high` (live). Others untested.
+- A model the account cannot use fails at once ("… not supported when using Codex with a ChatGPT
+  account", exit 6 `agent_cli_error`, cause `model`, live); nothing is substituted.
+- Efforts per model as the catalog lists them: most allow `low` to `ultra`, `gpt-6-luna` and
+  `gpt-5.6-luna` up to `max`, `gpt-5.5` up to `xhigh` (local). `ultra` is described as "maximum reasoning
+  with automatic task delegation". `persistent` (gpt-6.3-astra, a 24-hour budget) is not offered: it
+  exceeds the adapter's 4-hour limit.
+- Codex silently replaces an effort the model does not support (source), so the adapter refuses such a
+  pair before the run. The stream does not report the effective model or effort; only Codex's session
+  file does (live). Codex's own statement about its model or effort is no evidence: asked, it called
+  its effort "unknown" (live). A server-side model change is reported as a "model rerouted" item; the
+  adapter records it as `model_mismatch` (source; not seen live).
+- `xagent doctor codex` compares the registry with the CLI's bundled catalog (no model call). Which
+  models the account can use is known only from a live run.
+
+## Access and provider limits
+
+| Profile | Codex flags | Effect |
+|---|---|---|
+| `develop` (default) | `--sandbox workspace-write -c sandbox_workspace_write.network_access=false` | Commands write in the workspace, the `--add-dir` folders and the temporary folder; no network for terminal commands (pilot decision); `.git` read-only (live: the effective permission profile) |
+| `read-only` | `--sandbox read-only` | No file changes (live: L1's profile) |
+
+On `continue`, xagent passes the model, effort and access profile again; an `--add-dir` given there
+takes effect in the resumed turn (live).
+
+| Limit (Codex's, not the user's) | Compensate by |
+|---|---|
+| Headless, an action that needs approval is **declined**, and the turn goes on (source: exec rejects approval requests; assumed: the agent continues; not seen live, because Codex reports known refusals as requirements instead of attempting them). The adapter keeps every declined action as a `permission` limitation and in `denied_actions`, even when the run succeeds | Check whether the result relies on a workaround; do the step or grant what it needed, then `continue` |
+| A write outside the sandbox fails: `Access to the path … is denied` (PermissionDenied), exit 1; the agent goes on with the rest (live, in a subagent) | Grant the folder with `continue --add-dir` |
+| A file change Codex refused looks the same as a patch that did not apply: `change_failed` (source) | Read the reply; ask in a follow-up if unclear |
+| No network for terminal commands | Fetch what is needed yourself. Codex's own web search works without it (live: `open_page`), but gives extracted text, not raw files |
+| Git writes fail in the sandbox | Git is yours anyway: Codex hands commits over (live) |
+| On Windows the `py` launcher may find no Python in the sandbox (assumed, by analogy with Neon; Codex used full paths and never tried it) | The Environment section names interpreters by full path |
+| No timeout of its own | xagent stops the process tree at `--timeout`, with no grace period (live). The partial stream and the last message so far are kept, and `retry` resumes the same thread |
+| `danger-full-access`, approval bypasses, `--ignore-user-config`, `--ignore-rules`, profiles | Never used (the adapter's allow-list refuses them) |
+
+## What the adapter records (`result.codex`)
+
+From the `codex exec --json` event stream (live):
+
+- `thread_id`; `turns` (status and xagent's arrival times); `sign_in`.
+- `model_check`: `no_reroute_reported` or `rerouted` (with the target). The stream does not name
+  the model that answered.
+- `effort`: the requested effort; `effective` is always `null` (not in the stream).
+- `usage`: this run's own tokens, main agent only. `codex exec` reports the thread's cumulative totals
+  (`conversation_usage`); xagent subtracts the totals after the conversation's previous run (live).
+  Subagents' tokens are extra and not shown (warned). A run stopped by its timeout has no usage, and
+  the next run's difference may include its tokens (warned). `total_tokens = input + output` is
+  computed by the adapter.
+- `subagents[]`: each subagent the main agent spawned or waited for, with thread id and parent (live).
+  Spawn prompt, states and last message are read if the stream carries them; in 0.178.0 it carried
+  none (`prompt: null`, empty `agents_states`, live). Its model, effort, usage and own actions are
+  **not in the stream** and are listed as `unavailable`. `subagent_activity` counts activity that the
+  stream reports without ids (in 0.178.0: one `completed` per subagent, live).
+- `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
+- The final message is cross-checked against the `-o` last-message file.
+
+Change attribution uses Codex's file changes and state-changing commands. When subagents worked, a
+change the main agent's actions do not name is "unknown", not "unattributed": it may be theirs.
+
+## Subagents
+
+Codex has native subagents, and they run headless (live). Within an authorised task it may use
+them, and choose their models and efforts natively (live: two in parallel, `gpt-6.3-astra` at
+`medium`, chosen and stated by Codex); their work counts as Codex's. They inherit Codex's sandbox
+(live). Codex 0.178.0 tells its model not to spawn subagents unless the user, AGENTS.md or a skill
+explicitly asks (`multi_agent_mode`), so say so in the brief when parallel subagent work is wanted.
+Their actions reach xagent only through Codex's report (attribution `self_report`).
+
+## Timing guidance
+
+Stage 3 (live): small tasks at `xhigh` took 20–100 s; a 315-line module with 25 tests at
+`gpt-6.2-sol`/`high` took 230 s. A new thread's first request carries about 13,000–15,000 input tokens of
+instructions; later requests are mostly cached.
+
+- Consultation or review: foreground with `--timeout 480` for small tasks; prefer the background at
+  `xhigh` or for anything larger.
+- Implementation: background, default timeout 1800 s.
+- For complex work, the charter has Codex propose a plan and pause unless the brief says the plan is
+  agreed (live): say so in the brief when it is.

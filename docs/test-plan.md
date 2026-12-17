@@ -1,10 +1,11 @@
 # Test plan
 
-| Level | What | Neon calls | Phase | Status |
+| Level | What | Agent calls | Phase | Status |
 |---|---|---|---|---|
-| T1 offline | Adapter, skill files and installer against a fake `agy` and synthetic policy files | 0 | 1, 1.5, 2, governance, 3 | Done: see the [Phase 3 report](test-reports/2026-12-16-phase-3.md) for the current count |
+| T1 offline | Adapter, skill files and installer against a fake `agy`, a fake Codex CLI and synthetic policy files | 0 | 1, 1.5, 2, governance, 3, Codex Stage 2 | Done: 305 tests after Codex Stage 3 ([report](test-reports/2026-12-17-codex-stage-3.md)) |
 | T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Done: 13 calls ([Phase 2](test-reports/2026-12-16-phase-2.md)) |
 | T3 skill scenarios | Natural-language activation, permissions and collaboration through the skill | about 6 | 3 | Done ([Phase 3](test-reports/2026-12-16-phase-3.md)) |
+| C3 Codex live | Codex driver against the real Codex CLI, in a disposable workspace | 9 of 11 Codex authorised | Codex Stage 3 | Done ([report](test-reports/2026-12-17-codex-stage-3.md)) |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Planned |
 
 ## T1: offline tests
@@ -18,7 +19,10 @@ py -3.13 -I -m unittest discover -s tests -t .
 The tests need only the standard library and Git. Each test runs in a temporary folder of its own,
 holding a test registry, a Git workspace and the run records. The fake `agy`
 (`tests/fakes/fake_agy.py`) reproduces the observed JSON and transcript formats. Behaviours not yet
-observed from the real `agy` are modelled on its documentation and marked `ASSUMED` in the fake.
+observed from the real `agy` are modelled on its documentation and marked `ASSUMED` in the fake. The
+fake Codex CLI (`tests/fakes/fake_codex.py`) writes the `codex exec --json` event stream as Codex CLI
+0.178.0's source defines it (not yet observed live), answers `login status` and `debug models --bundled`,
+and refuses options it does not know and options after `resume`, as the real CLI does.
 
 | Module | Covers |
 |---|---|
@@ -38,6 +42,10 @@ observed from the real `agy` are modelled on its documentation and marked `ASSUM
 | `test_policy.py` | Consistency check on synthetic policy files: unchanged, modified (run and continue refused, diffs, review note, acceptance), missing, unreadable, no baseline, unreadable baseline, imports, charter change, extra sources, dry run; data authorisations: scope, providers, categories, revocation, expiry, validation |
 | `test_coordination.py` | Handovers, the incomplete outcome, continuation purposes, guarded retries, chain alerts, CLI version baseline, `!` and `/` guards, slash-expansion handling per profile, attribution basis and read-only commands, the pilot records folder (marker, invalid marker, deployed copy), the dependency scenario of the mechanics test (paused, then completed with a real `.venv`) |
 | `test_install.py` | The installer: project and user level, manifest hashes, dry run, update, protection of changes made in place and of foreign folders, uninstall; the skill's frontmatter and links |
+| `test_driver_contract.py` | Codex Stage 2: every driver implements the contract; Neon's command line and result fields pinned to 0.5.0 (plus `effort`); stdin transport; the child environment |
+| `test_recording.py` | Output recorded as it arrives, with line times; partial output after a timeout, an interruption (Ctrl+Break, exit 130) or a stopped adapter; `show` of a run without a result; the agent environment (set, expanded, removed; values never recorded) |
+| `test_effort.py` | Registry efforts and default effort, refusal instead of substitution, drivers without an effort setting, Neon refusing `--effort` |
+| `test_codex.py` | The Codex driver: command line and option order for `resume`, profile allow-list, the shipped registry entry, stream reading (shell wrappers, line splitting, usage, declined actions, interrupted turns), runs through the fake CLI (success, prompt fidelity, dry run, model and effort selection, unavailable and rerouted models, declined and failed actions, failures, timeout with partial output, malformed and unknown output, subagents, web search, attribution, `.codex` reserved, handovers, continuation, retry, API-key removal, sign-in refusal, `doctor`, leftover processes) |
 
 ## T2: live tests (Phase 2)
 
@@ -124,6 +132,12 @@ Phase 2 ran all of these on 2026-12-16 (13 calls): see `test-reports/2026-12-16-
 | No permission prompt | Done, with a condition: `Skill(external-agents)` plus the skill's `allowed-tools` cover the turn that loads the skill; later turns need the adapter rule in settings (M1b, M1c) |
 | PowerShell never used | Done: every adapter call went through Bash |
 | Long runs in the background | Done with the fake agent (M1, chosen by the session); live end-to-end runs were in the foreground at the user's request |
+
+## C3: Codex live tests (Stage 3, done 2026-12-17)
+
+Plan: [Codex Stage 2 report](test-reports/2026-12-17-codex-stage-2.md#revised-stage-3-live-test-plan).
+Results: [Codex Stage 3 report](test-reports/2026-12-17-codex-stage-3.md). 9 of the 11 authorised Codex
+calls, 0 Neon calls, 0 headless Claude sessions; four adapter defects fixed (D84–D87).
 
 ## Phase 4: practical validation (observation list)
 

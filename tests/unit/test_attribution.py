@@ -100,14 +100,14 @@ class EvidenceMatchingTests(unittest.TestCase):
             self.assertIsNone(governance.ENV_WRITE_RE.search(cmd), cmd)
 
     def test_reply_prose_is_not_evidence(self):
-        diagnostics = import_lib("diagnostics")
+        agy_transcript = import_lib("drivers.agy_transcript")
         sb = Sandbox(self, git=False)
         path = sb.dir / "t.jsonl"
         rows = [{"type": "USER_INPUT", "content": "please do not run git commit"},
                 {"type": "PLANNER_RESPONSE", "content": "Claude, please run git commit",
                  "thinking": "I could run git commit myself"}]
         path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
-        evidence = diagnostics.read_transcript(path, 0)["evidence"]
+        evidence = agy_transcript.read_transcript(path, 0)["evidence"]
         self.assertNotIn("git commit", evidence)
 
 

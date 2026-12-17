@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from .agy import AgyDriver
 from .base import Driver
+from .codex import CodexDriver
 
 __all__ = ["DRIVERS", "Driver"]
 
 
-DRIVERS = {"agy": AgyDriver()}
+DRIVERS = {"agy": AgyDriver(), "codex": CodexDriver()}

@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from ..common import first_line
-from .base import Driver
+from ..diagnostics import json_denial_findings
+from .agy_transcript import count_lines, read_transcript, transcript_findings
+from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
 
 
 VERSION_TIMEOUT_S = 20
@@ -21,6 +23,9 @@ class AgyDriver(Driver):
     """Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
 
     name = "agy"
+    prompt_transport = "argv"
+    ends_turn_on_denial = True   # observed in Phase 2 (P2): a soft denial ends the turn without a reply
+    output_description = "the expected JSON object"
     VALUE_FLAGS: dict[str, set[str] | None] = {
         "--mode": {"plan", "accept-edits", "auto"},
         "--effort": {"none", "low", "medium", "high", "xhigh", "max"},
@@ -61,27 +66,59 @@ class AgyDriver(Driver):
             return f"flag {tok!r} is not allowed in an access profile (allowed: {', '.join(allowed_flags)})"
         return None
 
-    def build_command(self, exe: list[str], *, prompt_arg: str, model: str,
-                      profile_args: list[str], add_dirs: list[str],
-                      conversation_id: str | None, timeout_s: int) -> list[str]:
-        argv = [*exe, "-p", prompt_arg, "--model", model, "--output-format", "json",
-                "--print-timeout", f"{int(timeout_s)}s", *profile_args]
+    def build_command(self, exe: list[str], inv: Invocation, prompt_arg: str | None) -> list[str]:
+        argv = [*exe, "-p", prompt_arg, "--model", inv.model, "--output-format", "json",
+                "--print-timeout", f"{int(inv.timeout_s)}s", *inv.profile_args]
         # --disable-slash-commands is set per access profile, not here: agy 1.5.32 applies
         # "--mode plan" through slash-command expansion and ignores it when expansion is disabled
         # (Phase 2, C1), so the read-only profile must leave expansion on; the develop profile
         # (auto mode) turns it off, because agy also expands "/plan" written in the middle of a
         # prompt (Phase 3, L1). The runner keeps a prompt from starting with "/" (SLASH_GUARD),
         # and prompt_warnings() flags "/" lines where expansion stays on.
-        for directory in add_dirs:
+        for directory in inv.add_dirs:
             argv += ["--add-dir", directory]
-        if conversation_id:
-            argv += ["--conversation", conversation_id]
+        if inv.conversation_id:
+            argv += ["--conversation", inv.conversation_id]
         return argv
 
-    def version(self, exe: list[str]) -> tuple[str | None, str | None]:
+    def before_run(self, options: dict, conversation_id: str | None) -> dict:
+        """The transcript's length before a continuation, so that only this run's steps are read."""
+        path = self.transcript_path(options, conversation_id)
+        return {"transcript_offset": count_lines(path) if conversation_id else 0}
+
+    def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
+        """agy prints one JSON object at the end of the turn; the conversation's transcript
+        holds the steps (denials, the model used, the tool calls)."""
+        data, warnings = self.parse_output(stdout_text)
+        report = AgentReport(parsed=data is not None, warnings=warnings, usage_scope="conversation")
+        data = data or {}
+        report.agent_status = data.get("status")
+        if report.parsed:
+            report.status = SUCCESS if report.agent_status == "SUCCESS" else FAILED
+        report.conversation_id = data.get("conversation_id") or ctx.conversation_id
+        report.response = data.get("response") if isinstance(data.get("response"), str) else None
+        report.agent_error = self.agent_error(data)
+        report.usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
+        # agy reports duration_seconds and num_turns cumulatively over the conversation, like usage.
+        report.agent_s = data.get("duration_seconds")
+        report.num_turns = data.get("num_turns")
+        report.denied_actions = self.denied_actions(data)
+        transcript = read_transcript(self.transcript_path(ctx.options, report.conversation_id),
+                                     ctx.before.get("transcript_offset", 0))
+        findings, summary = transcript_findings(transcript, ctx.requested_model)
+        report.limitations = findings + json_denial_findings(data)
+        report.evidence = transcript.get("evidence") or ""
+        report.evidence_checked = bool(transcript.get("available"))
+        report.evidence_summary = summary
+        if not summary.get("available"):
+            report.evidence_gap = ("transcript unavailable, so denied steps and the model used could not be "
+                                   f"verified: {summary.get('reason')}")
+        return report
+
+    def version(self, exe: list[str], env: dict[str, str] | None = None) -> tuple[str | None, str | None]:
         try:
             r = subprocess.run([*exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=VERSION_TIMEOUT_S)
+                               timeout=VERSION_TIMEOUT_S, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, f"agent CLI version check failed: {exc}"
         text = r.stdout.decode("utf-8", errors="replace")
@@ -89,11 +126,12 @@ class AgyDriver(Driver):
             return None, f"agent CLI version check returned exit code {r.returncode}"
         return first_line(text, 100), None
 
-    def health(self, exe: list[str], model: str) -> dict:
+    def health(self, exe: list[str], model: str, env: dict[str, str] | None = None,
+               cfg: dict | None = None) -> dict:
         """Signed-in check without spending model tokens: list the available models."""
         try:
             r = subprocess.run([*exe, "models"], stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=HEALTH_TIMEOUT_S)
+                               timeout=HEALTH_TIMEOUT_S, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return {"ok": False, "detail": f"'models' check failed: {exc}"}
         text = r.stdout.decode("utf-8", errors="replace")
