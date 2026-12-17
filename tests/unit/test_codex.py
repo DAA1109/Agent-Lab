@@ -465,6 +465,8 @@ class CodexRunTests(unittest.TestCase):
         self.assertTrue(subs["sub-1"]["first_seen_at"])                 # xagent's arrival time
         # The subagent's file is not in the main stream: its origin is unknown, not unattributed.
         self.assertTrue(any("subagent(s) worked in this run" in w for w in r.data["warnings"]))
+        # Their tokens are not in the main thread's usage (Stage 3, L5): the warning says so.
+        self.assertTrue(any("usage counts the main agent only" in w for w in r.data["warnings"]))
         self.assertFalse(r.data["workspace_changes"]["attribution"]["transcript_checked"])
 
     def test_web_search_and_todo_list(self):

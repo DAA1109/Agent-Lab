@@ -227,9 +227,10 @@ class CodexDriver(Driver):
         # does not name may be theirs, so it is "unknown", not "unattributed".
         report.evidence_checked = not subagents
         if subagents:
-            report.evidence_gap = (f"{len(subagents)} Codex subagent(s) worked in this run; their own actions are "
-                                   "not in the codex exec stream, so a change the main agent's actions do not name "
-                                   "is reported as of unknown origin")
+            report.evidence_gap = (f"{len(subagents)} Codex subagent(s) worked in this run; their own actions and "
+                                   "token usage are not in the codex exec stream, so a change the main agent's "
+                                   "actions do not name is reported as of unknown origin, and usage counts the main "
+                                   "agent only (subagents' tokens are extra)")
         report.evidence_summary = {
             "available": True, "source": STREAM_SOURCE, "scope": "main agent only",
             "events": reading.events, "events_by_type": dict(reading.by_type),
