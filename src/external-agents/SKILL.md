@@ -97,7 +97,7 @@ command line.
 |---|---|
 | `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
 | `continue RUN_ID --brief-file B [--purpose P] [--add-dir D]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
-| `retry RUN_ID [--force]` | Only after a failed run marked retryable; refused after a repeated failure |
+| `retry RUN_ID [--force] [--add-dir D]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
 | `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
@@ -198,9 +198,14 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
 
 ## 7. Shared workspace, Git and reporting
 
-- Both agents work in the same workspace by default. Split work by files or modules and name the
+- All agents work in the same workspace by default. Split work by files or modules and name the
   split in the brief. Avoid editing files the agent owns while it runs; do not commit while it runs
   (its run's change attribution compares before and after).
+- **Same directories for every agent in a task.** Give each participating agent the additional
+  directories the task's shared work needs. When you grant one agent a directory for that work,
+  pass it to the others too, with `--add-dir` on their next `run`, `continue` or `retry`.
+  `continue` and `retry` keep a run's directories, and add any that your own settings
+  (`permissions.additionalDirectories`) authorise since the run started, announcing them to the agent.
 - Commits, branches and merges are yours. Commit the agent's work after review, with a body line such
   as `Work by Neon (xagent run RUN_ID).` or `Work by Codex (xagent run RUN_ID).` Separate worktrees are
   optional, for large parallel changes.

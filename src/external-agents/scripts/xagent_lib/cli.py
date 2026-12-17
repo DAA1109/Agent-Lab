@@ -61,7 +61,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                    workspace=workspace, add_dirs=add_dirs, label=args.label,
                    use_charter=not args.no_charter, brief_text=brief_text,
                    inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
-                   setup_warnings=setup_warnings, policy=policy_state, effort=effort)
+                   setup_warnings=setup_warnings, policy=policy_state, effort=effort,
+                   inherit_dirs=not args.no_inherit_dirs)
     return execute(spec, args.dry_run)
 
 
@@ -120,19 +121,37 @@ def checked_timeout(value: int | None, cfg: dict) -> int:
     return timeout_s
 
 
+def directories_now(parent: dict, workspace: Path, extra_dirs: list[str] | None
+                    ) -> tuple[list[str], list[str], list[dict], list[str]]:
+    """The directories a continuation or retry gets: the parent run's, those given now with
+    --add-dir, and any that Claude's settings (permissions.additionalDirectories) authorise now but
+    did not when the parent ran, unless the task was started with --no-inherit-dirs. So every
+    agent in a task keeps the directories Claude is authorised to use. Returns (all directories,
+    the new ones, inherited directories with their source, setup warnings)."""
+    parent_dirs = resolve_dirs(parent.get("add_dirs"))
+    inherited = list(parent.get("inherited_dirs") or [])
+    warnings: list[str] = []
+    add_dirs = merge_dirs(parent_dirs, resolve_dirs(extra_dirs))
+    if parent.get("inherit_dirs", True):
+        settings_dirs, warnings = claude_additional_dirs(workspace, git_context(find_git(), workspace)[0])
+        known = {os.path.normcase(d) for d in add_dirs}
+        fresh = [d for d in settings_dirs if os.path.normcase(d["path"]) not in known]
+        add_dirs = merge_dirs(add_dirs, [d["path"] for d in fresh])
+        inherited += fresh
+    return add_dirs, add_dirs[len(parent_dirs):], inherited, warnings
+
+
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool) -> RunSpec:
     agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
-    parent_dirs = resolve_dirs(parent.get("add_dirs"))
-    add_dirs = merge_dirs(parent_dirs, resolve_dirs(extra_dirs))
-    new_dirs = add_dirs[len(parent_dirs):]
+    add_dirs, new_dirs, inherited, setup_warnings = directories_now(parent, workspace, extra_dirs)
     return RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
                    timeout_s=checked_timeout(timeout, cfg), workspace=workspace, add_dirs=add_dirs,
                    label=label or parent.get("label"),
                    use_charter=bool((parent.get("versions") or {}).get("charter")), brief_text=brief_text,
                    conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"],
-                   inherited_dirs=parent.get("inherited_dirs") or [],
-                   context=added_dirs_note(new_dirs) if new_dirs else None,
+                   inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
+                   context=added_dirs_note(new_dirs) if new_dirs else None, setup_warnings=setup_warnings,
                    purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort)
 
 
@@ -164,17 +183,18 @@ def cmd_retry(args: argparse.Namespace) -> int:
                                             "it to the user (or pass --force on the user's instruction)")
     brief_text = read_brief(run_dir_for(home, args.run_id) / "brief.md")
     if parent.get("conversation_id"):
-        spec = continuation_spec(registry, parent, brief_text, extra_dirs=None, timeout=args.timeout,
+        spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                                  label=None, purpose="retry", dry_run=args.dry_run)
     else:
         agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
-        add_dirs = resolve_dirs(parent.get("add_dirs"))
+        add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
         spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
                        timeout_s=checked_timeout(args.timeout, cfg), workspace=workspace, add_dirs=add_dirs,
                        label=parent.get("label"), use_charter=bool((parent.get("versions") or {}).get("charter")),
                        brief_text=brief_text, parent_run_id=parent["run_id"],
-                       inherited_dirs=parent.get("inherited_dirs") or [],
+                       inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
                        context=first_context(cfg, parent["access"], workspace, add_dirs),
+                       setup_warnings=setup_warnings,
                        purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort)
     return execute(spec, args.dry_run)
 
@@ -391,6 +411,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run_id")
     p.add_argument("--timeout", type=int)
     p.add_argument("--force", action="store_true", help="retry although the failure is not marked retryable")
+    p.add_argument("--add-dir", action="append",
+                   help="give the agent another directory as well, e.g. one granted to another agent in the "
+                        "same task meanwhile (repeatable)")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_retry)
 

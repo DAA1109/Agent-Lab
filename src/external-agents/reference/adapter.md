@@ -25,6 +25,8 @@ run <agent> --brief-file PATH   Start a task in a new agent conversation.
 continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT] [--dry-run]
     Follow-up in the same agent conversation. Model, effort, access, workspace and extra directories
     are inherited (and checked again against the registry). --add-dir grants further directories from now on; the follow-up announces them.
+    Directories that Claude's settings (permissions.additionalDirectories) authorise now but did not
+    when the task started are added and announced too, unless the task began with --no-inherit-dirs.
     --purpose tells the agent why the conversation continues:
       follow-up             (default) a further instruction, review findings, a question
       requirement-resolved  what it reported as a requirement was dealt with: verify, continue,
@@ -32,9 +34,10 @@ continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout 
       permission-resolved   its turn ended when an action was refused; the cause was fixed:
                             check work already done, verify, continue
 
-retry <run-id> [--timeout S] [--force] [--dry-run]
+retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--dry-run]
     Run a failed invocation again with its original brief: in the same conversation if it has one
-    (purpose "retry"), else as a fresh run. Refused when the run did not fail, when the failure is
+    (purpose "retry"), else as a fresh run. Directories as for continue: the run's own, --add-dir
+    (for example one granted to another agent of the task meanwhile) and new ones from Claude's settings. Refused when the run did not fail, when the failure is
     not marked retryable, or after a repeated_failure alert, unless --force (justify it).
 
 show <run-id> [--part result|response|brief|prompt|invocation|stdout|stderr|stdout-times]   (default: result)
@@ -105,7 +108,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
 Handovers never affect the outcome.
 
-## Result (`xagent.result/5`)
+## Result (`xagent.result/6`)
 
 `run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
 Errors found before a run starts (usage, policy, registry, consistency check) print
@@ -115,7 +118,7 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 |---|---|
 | `run_id`, `parent_run_id`, `root_run_id`, `purpose`, `label` | Identity. `root_run_id`: the first run of the task's chain. `purpose`: `initial`, `follow-up`, `requirement-resolved`, `permission-resolved` or `retry` |
 | `outcome`, `exit_code`, `outcome_reasons[]` | See exit codes; reasons explain any outcome other than success |
-| `agent`, `driver`, `model`, `effort`, `access`, `workspace`, `add_dirs`, `inherited_dirs[]`, `transport` | What was run and how (`effort`: `null` for agents without a separate setting; `transport`: `argv`, `file` or `stdin`) |
+| `agent`, `driver`, `model`, `effort`, `access`, `workspace`, `add_dirs`, `inherited_dirs[]`, `inherit_dirs`, `transport` | What was run and how (`effort`: `null` for agents without a separate setting; `inherit_dirs`: `false` when the task began with `--no-inherit-dirs`, so continuations add no directories from Claude's settings; `transport`: `argv`, `file` or `stdin`) |
 | `conversation_id`, `agent_status`, `response` | From the agent CLI. On stdout the response is cut at 20,000 characters (`response_truncated`); `show --part response` gives it all |
 | `task_status` | From the reply's Status section: `completed`, `paused`, `partial`, `not_completed`, `unrecognised`, or `null` |
 | `requirements[]` | `{severity, text, section}`: `blocking`, `quality`, `optional` or `unspecified`. Section `agent CLI`: added by the adapter when the CLI ended the turn without a reply after denying an action |

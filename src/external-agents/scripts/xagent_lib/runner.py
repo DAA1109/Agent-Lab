@@ -97,6 +97,7 @@ class RunSpec:
     conversation_id: str | None = None
     parent_run_id: str | None = None
     inherited_dirs: list[dict] = field(default_factory=list)   # from Claude's settings, with source
+    inherit_dirs: bool = True           # the task follows Claude's additionalDirectories (not --no-inherit-dirs)
     context: str | None = None                                 # Environment section or update note
     setup_warnings: list[str] = field(default_factory=list)
     purpose: str = "initial"            # initial, follow-up, requirement-resolved, permission-resolved, retry
@@ -426,6 +427,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         print_json({"schema": "xagent.dry_run/1", "dry_run": True, "agent": spec.agent_name,
                     "model": spec.model, "effort": spec.effort, "access": spec.access, "workspace": str(spec.workspace),
                     "add_dirs": spec.add_dirs, "inherited_dirs": spec.inherited_dirs,
+                    "inherit_dirs": spec.inherit_dirs,
                     "warnings": spec.setup_warnings, "timeout_s": spec.timeout_s, "transport": transport,
                     "prompt_chars": len(prompt), "charter": charter_meta,
                     "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
@@ -455,7 +457,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "purpose": spec.purpose, "root_run_id": parent.get("root_run_id") or parent.get("run_id") or run_id,
         "label": spec.label, "agent": spec.agent_name, "driver": driver.name, "model": spec.model,
         "effort": spec.effort, "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
-        "inherited_dirs": spec.inherited_dirs, "transport": transport, "run_dir": str(run_dir),
+        "inherited_dirs": spec.inherited_dirs, "inherit_dirs": spec.inherit_dirs, "transport": transport, "run_dir": str(run_dir),
     }
     stdin_bytes = prompt.encode("utf-8") if transport == "stdin" else None
     try:

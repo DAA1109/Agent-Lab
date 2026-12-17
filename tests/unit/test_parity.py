@@ -129,5 +129,48 @@ class ContinueAddDirTests(unittest.TestCase):
         self.assertNotIn("# Environment", prompt)
 
 
+class DirectorySynchronisationTests(unittest.TestCase):
+    """0.7.0: every agent of a task keeps the directories Claude is authorised to use, on
+    continue and retry too (the user's instruction: synchronise authorised directories across
+    participating agents, including continuation and retry operations)."""
+
+    def setUp(self):
+        self.sb = Sandbox(self)
+        self.later = self.sb.dir / "authorised-later"
+        self.later.mkdir()
+
+    def prompt(self, r) -> str:
+        return (self.sb.run_dir(r) / "prompt.md").read_text(encoding="utf-8")
+
+    def test_continue_adds_directories_authorised_since_the_task_started(self):
+        first = self.sb.run("x")
+        self.assertEqual((first.data["add_dirs"], first.data["inherit_dirs"]), ([], True))
+        write_settings(self.sb.claude_dir / "settings.json", [str(self.later)])
+        r = self.sb.xagent("continue", first.data["run_id"], "--brief-file", str(self.sb.brief("Go on.", "n.md")))
+        self.assertEqual(r.code, 0, r.stdout)
+        self.assertTrue(same(r.data["add_dirs"][0], self.later))
+        self.assertEqual([Path(i["source"]).name for i in r.data["inherited_dirs"]], ["settings.json"])
+        self.assertIn("Claude has given you access to these additional directories", self.prompt(r))
+        self.assertTrue(same(self.sb.fake_argv()["parsed"]["--add-dir"][0], self.later))
+        again = self.sb.xagent("continue", r.data["run_id"], "--brief-file", str(self.sb.brief("More.", "m.md")))
+        self.assertNotIn("Claude has given you access", self.prompt(again))   # announced once
+
+    def test_not_when_the_task_started_without_inherited_directories(self):
+        first = self.sb.run("x", "--no-inherit-dirs")
+        self.assertFalse(first.data["inherit_dirs"])
+        write_settings(self.sb.claude_dir / "settings.json", [str(self.later)])
+        r = self.sb.xagent("continue", first.data["run_id"], "--brief-file", str(self.sb.brief("Go on.", "n.md")))
+        self.assertEqual((r.data["add_dirs"], r.data["inherit_dirs"]), ([], False))
+
+    def test_retry_can_add_a_directory_granted_to_another_agent(self):
+        first = self.sb.run(scenario="print_timeout")
+        self.assertTrue(first.data["error"]["retryable"], first.stdout)
+        r = self.sb.xagent("retry", first.data["run_id"], "--add-dir", str(self.later), scenario="success")
+        self.assertEqual(r.code, 0, r.stdout)
+        self.assertEqual(r.data["purpose"], "retry")
+        self.assertTrue(same(r.data["add_dirs"][0], self.later))
+        self.assertIn("Claude has given you access to these additional directories", self.prompt(r))
+
+
 if __name__ == "__main__":
     unittest.main()
