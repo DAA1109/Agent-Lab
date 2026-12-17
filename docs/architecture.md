@@ -96,7 +96,9 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `config` | Agent registry and operating charter |
 | `process` | Executable lookup, the agent's environment, Windows Job Object, `run_process` (stdin, output recorded as it arrives, interruption), the record of leftover processes |
 | `diagnostics` | Reply sections, task status, requirements, denial heuristics, stderr, read-only command detection (agent-neutral) |
-| `governance` | Git snapshots, change events and their attribution |
+| `governance` | Git snapshots, change events, and the governance findings drawn from their attribution |
+| `attribution`, `pathmatch` | Change attribution 2 (0.8.0, the fix of H5): per changed file, the class its evidence supports; canonical path comparison (agent-neutral) |
+| `concurrency` | Runs that overlapped in time, files more than one run claims, `xagent changes` |
 | `workspace` | Workspace parity: Claude's additional directories, the Environment section |
 | `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
 | `policy` | Governance consistency check (digests, baseline, review, diffs) and standing data authorisations |
@@ -231,20 +233,47 @@ the like (governance revision; before it, `.github/` and all manifests were flag
 (`pyproject.toml`, `package.json`, `setup.py`, `setup.cfg`) that the agent changed give a *warning* to
 check their dependency sections, never a limitation.
 
-**Attribution (Phase 1.5).** Claude or the user may work in the workspace at the same time, so each event
-is attributed before it is reported:
+**Attribution (attribution 2, xagent 0.8.0).** Claude, the user and other agents may work in the
+workspace at the same time, so a file that changed during a run (observed) is not the agent's by
+default. Each driver turns its CLI's record of the run into *actions* (`attribution.Action`: kind
+`file_edit`, `command`, `tool` or `record`; outcome `succeeded`, `failed`, `not_run` or `unknown`; the
+paths or command; the working directory). The shared, provider-neutral `attribution` module then gives
+every changed file one class:
 
-| Attribution | When | Reported as |
+| Class | Evidence | Reported as (for a governance event) |
 |---|---|---|
-| `agent` | The paths and commands of Neon's state-changing tool calls, or its own "Files changed" / "Commands run" report, mention the file, a state-changing Git command, or a package-management command | Governance limitation (exit 10), with the evidence |
-| `unknown` | No such evidence, and the transcript could not be read | Governance limitation (conservative) |
-| `unattributed` | No such evidence, although the transcript was read | Warning and `workspace_changes.attribution`; not a limitation |
+| `agent` | A successful structured file modification names the file's exact canonical path (Codex: completed `file_change`; Neon: `write_file`/`edit_file` whose result step succeeded) | Governance limitation (exit 10), with the evidence |
+| `possible` | Weaker evidence only: a state-changing command naming the file, a folder strictly inside the workspace or an additional directory that holds it (narrowed to the subfolders the same text names), or a matching wildcard; a file tool without a recorded result; an unknown tool or record; the agent's report (only the part of a line naming the change) | Governance limitation, marked as weaker evidence to check |
+| `unknown` | No evidence, and the record is missing or incomplete (for example, subagents worked) | Governance limitation (conservative) |
+| `unattributed` | No evidence in a complete record | Warning ("check before crediting it"); not a limitation |
 
-The brief, Neon's thinking and its prose are not evidence: a reply asking Claude to run `git commit` is
-not evidence that Neon committed. Nor are file text, tool output (for example `git status` output,
-which names files Claude changed meanwhile), tool summaries and read-only tools (Phase 2, live C2/P1;
-confirmed in live A1). Every changed path is listed, split into `agent_paths` and
-`other_paths`.
+Git and package events are the agent's when one of its commands that ran (not a declined one), or its
+report, is such a command. Paths are compared as canonical absolute paths: Unicode NFC, `.` and `..`
+resolved, separators and doubled backslashes from shell or code quoting normalised, case-insensitive
+on Windows, relative paths resolved against the action's working directory and any directory it
+switches to (`cd`, `Set-Location`, `-C`). The read-only parts of a command (split at `;`, `&&`, `||`,
+`|` and new lines) are dropped. Never evidence: a bare file name (the cause of H5), an assigned folder,
+a timestamp, a read, tool output, prose or thinking, the brief, or the fact that a file changed during
+the run. Failed or declined modifications are kept as `attempts`. Each piece of evidence is kept in the
+record (`files`), with the word that matched (`named`) and how (`exact`, `directory`, `pattern`,
+`suffix`), so a later reader (Claude, the user, a future monitor) can check every decision.
+
+`agent` means that the agent's own action changed the file during the run, not that it wrote the
+file's final contents alone. At the end of a run, `concurrency.annotate` finds the xagent runs that
+overlapped it in the same project (from `runs.jsonl` and the run folders; their tracked folders
+overlap) and records which files they also claim:
+`shared` (both records hold a structured modification) or `ambiguous` (one of them only weaker
+evidence). A run that finishes first lists those still running as `no_result_yet`; `xagent changes`
+combines the finished records afterwards. Claude's and the user's own changes leave no record and
+appear as `unattributed`. Records written before 0.8.0 are listed but their claims are not used.
+
+H5 (DCGG LP pilot): 0.7.0 counted a changed path as the agent's when any of its forms, including the
+bare file name, appeared in the agent's evidence, so concurrent agents were credited with each other's
+`layout.json`, `study.js`, `README.md` and `NOTES.md`. Replayed on the pilot records with the new rules:
+27 of the 74 paths credited then are unattributed now, 6 are `possible` (a script that copied the
+whole `variants` folder), 41 are confirmed by structured edits; 16 PNG files written by a script that
+named their folder, not credited then, are `possible`
+([test report](test-reports/2026-12-17-h5-attribution.md)).
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
@@ -254,11 +283,12 @@ to avoid unnecessary complexity):
    sandbox, not a rule of ours: a profile without `--sandbox`, or a future agy version, would not block
    them, and nothing blocks Neon's file tools from editing an infrastructure file. The adapter detects
    such changes afterwards, and Claude handles the consequences.
-2. Attribution rests on evidence of Neon's actions. A change that Neon made without any trace in its
-   tool calls or report (for example through a script that writes a file it never names) is reported
-   only as unattributed. A command that merely *names* a file Claude changed at the same time (for
-   example `Get-Content requirements.txt`) would wrongly attribute that change to Neon; this errs on the
-   side of reporting.
+2. Attribution rests on evidence of the agent's own actions. A change made without any trace in its
+   record or report (a script that builds a path the command line does not show) is reported only as
+   unattributed, and the record notes how many of its commands named no changed file. A command that
+   names a file only to read or test it, inside a script, still gives `possible`; this errs on the side
+   of reporting, but never as `agent`. Subagents' actions are not in the main record (Codex's stream,
+   Neon's transcript), so runs with subagents are incomplete: unexplained changes are `unknown`.
 3. Package installation is detected only coarsely: through the timestamps of environment folders inside
    the workspace. Installations elsewhere (user or global sites) are not seen.
 4. Ignored files (for example `.runtime/`, `.venv/` contents) are outside `git status` and are not

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.8.0: change attribution during concurrent work, H5 (2026-12-17, branch `h5-attribution`)
+
+Harness maintenance, authorised separately from the Monitor pilot (D95–D99). Offline only: no live
+Codex or Neon call. Branched from `permission-parity` (0.7.0), unmerged.
+
+- **Root cause of H5:** 0.7.0 counted a changed path as the agent's when any of its forms, including
+  the bare file name, appeared in the agent's evidence text; tool outcomes were ignored (a declined
+  `git commit` counted), and the agent's report alone was full attribution. Concurrent agents were
+  credited with each other's `layout.json`, `study.js`, `README.md` and `NOTES.md`.
+- **Attribution 2** (`attribution`, `pathmatch`): drivers produce actions with outcomes (Codex: the
+  event stream's `file_change`, `command_execution` and MCP items; Neon: transcript tool calls paired
+  with their result steps). Classes `agent`, `possible`, `unattributed`, `unknown`; canonical path
+  comparison (NFC, normalised separators and quoting, case-insensitive on Windows, working directory
+  and `cd` resolved); read-only command parts dropped; folders count only strictly inside an
+  authorised directory, narrowed to the subfolders the same text names; report entries count by path,
+  never by bare name, and only the part of a line naming the change; failed or declined modifications
+  kept as attempts; evidence of each decision kept in the record (`files`, with `named` and `match`).
+- **Concurrent runs** (`concurrency`): at the end of a run, the xagent runs that overlapped it and the
+  files they also claim, within the same project (`concurrent_runs`, `concurrent_claims`, `overlap`:
+  `shared` or `ambiguous`);
+  new command `xagent changes RUN_ID... [--only]` combines finished records per file. Records from
+  before 0.8.0 are listed, their claims not used. No locks, worktrees or filesystem monitoring.
+- **Neon subagents:** a run in which they worked has an incomplete record (their conversations are
+  separate), so unexplained changes are `unknown`, with a warning (as Codex since 0.6.0).
+- **Governance:** unchanged rules; an unattributed infrastructure change stays visible as a warning
+  ("check before crediting it"), `possible` and `unknown` ones are limitations.
+- **Schema:** `xagent.result/7`, `xagent.attribution/2`; `path_basis` values `file_edit`, `command`,
+  `tool`, `record`, `self_report` (was `tool_call`, `self_report`).
+- **Tests:** `test_change_attribution.py`, `test_concurrent_attribution.py`; both fake CLIs gained a
+  step-plan scenario for concurrent work. `tests/live/replay_attribution.py` replays the attribution of
+  recorded runs read-only ([test report](docs/test-reports/2026-12-17-h5-attribution.md)).
+
 ## 0.7.0: operational permission parity (2026-12-17, branch `permission-parity`)
 
 Applies the user's decisions after Stage 3 (D89–D94). Offline only: no live Codex or Neon call; the

@@ -47,8 +47,15 @@ Neon about them.
 Neon has native subagents and uses them headless (observed, P3-L2b: tool `invoke_subagent`, type
 `research`, two run in parallel in plan mode; their results come back as system messages in its
 transcript). Tell Neon in the brief when it may organise subagents. The charter asks it to report their
-work and changes as its own. Whether subagents keep transcripts of their own that the adapter cannot
-see is not established, so attribution of a subagent's file changes may rest on Neon's report.
+work and changes as its own. Each subagent works in a conversation of its own (the `invoke_subagent`
+result names its `conversationId`), whose steps are not in Neon's transcript and which xagent does not
+read. A run with subagents therefore has an incomplete record: a change without evidence is "unknown",
+not "unattributed", and Neon's report (class `possible`) is the only trace of a subagent's edits.
+
+Change attribution (attribution 2, 0.8.0): each tool call in the transcript is paired with the result
+step that follows it. A `write_file` or `edit_file` (absolute `Path`) whose result succeeded makes the
+file `agent`; an `ERROR` result, including a soft denial, is an attempt, not evidence. `run_command`
+(`CommandLine`, run in the workspace unless it changes directory) gives only `possible`.
 
 ## Timing guidance
 

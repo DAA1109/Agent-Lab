@@ -1,4 +1,4 @@
-# xagent command-line interface (version 0.7.0)
+# xagent command-line interface (version 0.8.0)
 
 Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`, from the Bash tool (Git Bash).
 Every command prints JSON on stdout in UTF-8 with `\n` line endings, except `show`, which prints the
@@ -44,6 +44,12 @@ show <run-id> [--part result|response|brief|prompt|invocation|stdout|stderr|stdo
                          stdout, stderr and stdout-times are written as the output arrives, so they can
                          be read during a run and are kept after a timeout or interruption.
 list [--last N]          Recent runs from runs.jsonl (default 20; 0 = all).
+changes <run-id>... [--only]
+                         The change attribution of finished runs combined per file, with the finished
+                         runs that overlapped them in time (unless --only): which runs observed each
+                         file and which agents' records claim it. Status per file: shared, ambiguous,
+                         agent, possible, unknown, unattributed (schema xagent.changes/1). Reads
+                         records only. Refused for a run that has no result yet.
 agents                   The registry and whether each executable is found.
 doctor [agent]           Python, records folder (and what chose it), policy status, charter, registry,
                          agent CLI version, compatibility and sign-in, in the agent's environment.
@@ -108,7 +114,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
 Handovers never affect the outcome.
 
-## Result (`xagent.result/6`)
+## Result (`xagent.result/7`)
 
 `run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
 Errors found before a run starts (usage, policy, registry, consistency check) print
@@ -125,7 +131,7 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `handovers[]` | `[handover]` items: ordinary administrative steps left to Claude (for example review and commit). Not limitations |
 | `limitations[]` | `{kind, basis, detail[, evidence][, attribution]}`. Kinds: `permission`, `possibly_incomplete`, `step_incomplete`, `change_failed` (codex), `model_mismatch`, `mode_fallback`, `self_reported`, `empty_response`, `agent_error_field`, `governance`. Basis: `transcript`, `event_stream`, `agent_json`, `stderr`, `response text`, `agent_report`, `workspace_evidence` |
 | `error` | `null`, or `{kind, message, basis, suspected_cause, retryable, stderr_tail}` |
-| `workspace_changes` | Git snapshot comparison: `changed_paths[]`, heads and branches, and `attribution {method, transcript_checked, agent_paths[], path_basis{path: tool_call|self_report}, other_paths[], unattributed_events[]}`. With additional directories, also `additional_dirs[]`: per directory `{directory, tracked, method: git|metadata, base, changed_count, changed_paths[], attribution}` (paths relative to `base`), or `{directory, covered_by}` when another snapshot covers it, or `{directory, tracked: false, reason}`. `git`: a directory inside a Git repository, limited to that directory. `metadata`: outside Git, compared by path, size and modification time only (no file contents read; at most 20,000 files). Findings and warnings name the directory. Files of the orchestration system itself count as reserved infrastructure wherever they are |
+| `workspace_changes` | Git snapshot comparison: `changed_paths[]`, heads and branches, and `attribution` (below). With additional directories, also `additional_dirs[]`: per directory `{directory, tracked, method: git|metadata, base, changed_count, changed_paths[], attribution}` (paths relative to `base`), or `{directory, covered_by}` when another snapshot covers it, or `{directory, tracked: false, reason}`. `git`: a directory inside a Git repository, limited to that directory. `metadata`: outside Git, compared by path, size and modification time only (no file contents read; at most 20,000 files). Findings and warnings name the directory. Files of the orchestration system itself count as reserved infrastructure wherever they are |
 | `transcript` | The agent CLI's record of the run. neon: `{available, steps, by_type, by_status, models[, tool_errors]}`; codex: `{available, source, scope, events, events_by_type, items_by_type, commands, file_changes, web_searches, ...}`; or `{available: false, reason}` |
 | `usage`, `conversation_usage` | This run's own tokens, and the agent CLI's totals for the conversation (neon; `null` for codex, which reports per turn) |
 | `codex` | codex only: `thread_id`, `sign_in`, `model_check`, `effort {requested, effective: null}`, `usage_basis`, `turns[]`, `subagents[]`, `subagent_activity`, `todo_list`, `last_message_file`. See reference/agents/codex.md |
@@ -136,6 +142,41 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `versions` | `xagent`, `agent_cli`, `charter {version, sha256}`, `policy {status, baseline_reviewed_at, sources}` |
 | `leftover_processes[]` | Processes the agent CLI left running, and what was done with them |
 | `run_dir`, `warnings[]` | Record folder; non-blocking observations |
+
+### Change attribution (`workspace_changes.attribution`, `xagent.attribution/2`)
+
+Every changed path (observed) gets one class from the agent's own record of the run, by the same rules
+for every agent and directory:
+
+| Class | Meaning |
+|---|---|
+| `agent` | A successful, structured file modification of the agent names the exact path (Codex: a completed `file_change`; Neon: a file tool such as `write_file` or `edit_file` whose result succeeded) |
+| `possible` | Weaker evidence only: a state-changing command naming the file, a folder strictly inside the workspace or an additional directory that holds it (narrowed to the subfolders the same text names), or a matching wildcard; a file-tool call without a recorded result; an unknown tool or record; or the agent's report (the part of a line naming the change) |
+| `unattributed` | No evidence in a complete record. Not the agent's: Claude, the user, another agent's run, or a command of the agent that does not name the file may have made it |
+| `unknown` | No evidence, and the record is missing or incomplete (for example, Neon subagents worked) |
+
+Never evidence: a bare file name, an assigned folder, a timestamp, a read, tool output, prose, or the
+fact that a file changed during the run. Paths are compared as canonical absolute paths (Unicode NFC,
+normalised separators, case-insensitive on Windows), resolved against the working directory they were
+written in (after `cd`, `Set-Location`, `-C`).
+
+Fields: `schema`, `method`, `transcript_checked`, `evidence_source {complete, gap, actions}`,
+`agent_paths[]`, `possible_paths[]`, `other_paths[]` with `other_paths_attribution`
+(`unattributed` or `unknown`), `path_basis {path: file_edit|command|tool|record|self_report}` (the
+strongest kind, for agent and possible paths), `files {path: {attribution, evidence[], attempts[],
+concurrent_claims[], overlap}}` for paths with evidence, attempts or concurrent claims (evidence:
+`{kind, tool or section, ref, outcome, match: exact|directory|pattern|suffix, named, detail}`;
+attempts: failed or declined modifications naming the path), `authorship` (an `agent` file is not
+shown to be solely the agent's), `unattributed_events[]`, `concurrent_runs[]`, and when present
+`ambiguous_report_entries[]` and `commands_naming_no_changed_file {count, samples, note}`.
+
+`concurrent_runs[]`: other xagent runs whose time overlapped this one, in the same project (their
+tracked folders overlap; the records folder may serve several projects). Finished runs:
+`{run_id, agent, state: "finished", started, attribution_used, shared_paths[], ambiguous_paths[],
+their_paths_among_these_changes[]}`; a file is `shared` when both records hold a structured
+modification of it, `ambiguous` when either holds only weaker evidence. Runs without a result yet:
+`state: "no_result_yet"` (use `xagent changes` once they have finished). Records written before 0.8.0
+are listed with `attribution_used: false`: their bare-name matching (defect H5) is not used.
 
 ## Registry (`xagent.registry/1`)
 

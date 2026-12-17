@@ -211,10 +211,17 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
 - Commits, branches and merges are yours. Commit the agent's work after review, with a body line such
   as `Work by Neon (xagent run RUN_ID).` or `Work by Codex (xagent run RUN_ID).` Separate worktrees are
   optional, for large parallel changes.
-- The result's `workspace_changes.attribution` shows which changed files the agent's tool calls or
-  report name (`path_basis`) and which have no evidence (`other_paths`). Do not credit unattributed
-  infrastructure changes to the agent. Changes in the additional directories are tracked and
-  attributed the same way, per directory, in `workspace_changes.additional_dirs`.
+- The result's `workspace_changes.attribution` classifies every file that changed during the run
+  from the agent's own record: `agent_paths` (a successful structured edit of that exact path),
+  `possible_paths` (weaker evidence: a command, folder or report naming it; check before crediting),
+  and `other_paths` (no evidence: `unattributed`, or `unknown` when the record is incomplete). A
+  change seen during a run is not the agent's by default, and an `agent` file is not shown to be
+  solely the agent's work. Do not credit unattributed infrastructure changes to the agent. Changes in
+  the additional directories are attributed the same way, per directory, in
+  `workspace_changes.additional_dirs`. When agents ran at the same time, `concurrent_runs` and the
+  files' `concurrent_claims` name the overlapping runs; `xagent changes RUN_ID...` combines finished
+  records per file (shared, ambiguous, agent, possible, unknown, unattributed). Your own changes leave
+  no record: they appear as `unattributed`.
 
 **Final report to the user** (accountability and explainability): what was done and by whom; how it
 works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
