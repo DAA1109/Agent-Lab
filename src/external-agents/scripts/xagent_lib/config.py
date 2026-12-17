@@ -83,6 +83,14 @@ def validate_agent(name: str, cfg: Any) -> None:
     spare = cfg.get("spare_background_processes", [])
     if not (isinstance(spare, list) and all(isinstance(m, str) and len(m) >= 3 for m in spare)):
         raise bad("spare_background_processes must be a list of command-line markers (3+ characters)")
+    env_name = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    environment = cfg.get("environment", {})
+    if not (isinstance(environment, dict) and all(isinstance(k, str) and env_name.fullmatch(k) and isinstance(v, str)
+                                                  for k, v in environment.items())):
+        raise bad("environment must map variable names to strings")
+    remove = cfg.get("environment_remove", [])
+    if not (isinstance(remove, list) and all(isinstance(k, str) and env_name.fullmatch(k) for k in remove)):
+        raise bad("environment_remove must be a list of variable names")
     if not isinstance(cfg.get("provider", ""), str):
         raise bad("provider must be a string (the AI provider, for data authorisations)")
     for key in ("validated_cli_versions", "compatibility_checks"):

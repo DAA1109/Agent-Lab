@@ -38,6 +38,8 @@ class ReadContext:
     run_dir: Path
     returncode: int | None
     timed_out: bool
+    interrupted: bool = False
+    line_times: list[str] = field(default_factory=list)   # when each stdout line arrived (xagent's clock)
 
 
 @dataclass

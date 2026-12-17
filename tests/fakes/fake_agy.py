@@ -24,6 +24,7 @@ Other environment variables:
   FAKE_AGY_STARTED_FILE  file written when a run starts
   FAKE_AGY_SLEEP     seconds to wait before replying (any scenario)
   FAKE_AGY_PROJECT_PYTHON  interpreter checked by scenario toml_export (default .venv/Scripts/python.exe)
+  FAKE_AGY_ENV_PROBE  comma-separated variable names whose values are added to FAKE_AGY_ARGV_OUT
 """
 
 from __future__ import annotations
@@ -142,7 +143,9 @@ def main() -> int:
     conversation_id = opts.get("--conversation") or str(uuid.uuid4())
     argv_out = os.environ.get("FAKE_AGY_ARGV_OUT")
     if argv_out:
-        Path(argv_out).write_text(json.dumps({"argv": argv, "parsed": opts, "cwd": os.getcwd()},
+        probe = [n for n in os.environ.get("FAKE_AGY_ENV_PROBE", "").split(",") if n]
+        Path(argv_out).write_text(json.dumps({"argv": argv, "parsed": opts, "cwd": os.getcwd(),
+                                              "env": {n: os.environ.get(n) for n in probe}},
                                              ensure_ascii=False), encoding="utf-8")
 
     started = os.environ.get("FAKE_AGY_STARTED_FILE")
@@ -195,6 +198,13 @@ def main() -> int:
     elif scenario == "hang":
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(120)"])
         Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
+        time.sleep(120)
+        return 0
+    elif scenario == "partial_then_hang":  # some output, then no end: for timeouts and interruptions
+        print('{"partial": "output before the hang"}', flush=True)
+        sys.stderr.write("progress note on stderr\n")
+        sys.stderr.flush()
+        Path(os.environ["FAKE_AGY_PID_FILE"]).write_text(f"{os.getpid()}", encoding="utf-8")
         time.sleep(120)
         return 0
     elif scenario in ("leave_child", "leave_updater"):  # outlives the CLI (pipes not inherited)

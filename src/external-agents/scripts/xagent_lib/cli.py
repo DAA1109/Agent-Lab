@@ -215,7 +215,7 @@ def cmd_data_auth(args: argparse.Namespace) -> int:
 
 SHOW_PARTS = {"result": "result.json", "response": "response.md", "brief": "brief.md",
               "prompt": "prompt.md", "invocation": "invocation.json", "stdout": "stdout.raw",
-              "stderr": "stderr.txt"}
+              "stderr": "stderr.txt", "stdout-times": "stdout.times.jsonl"}
 
 
 def cmd_show(args: argparse.Namespace) -> int:
@@ -224,6 +224,12 @@ def cmd_show(args: argparse.Namespace) -> int:
     if not run_dir.is_dir():
         raise XagentError("usage_error", f"run not found: {args.run_id}")
     if not path.is_file():
+        if args.part == "result" and (run_dir / "invocation.json").is_file():
+            present = [part for part, name in sorted(SHOW_PARTS.items()) if (run_dir / name).is_file()]
+            raise XagentError("usage_error", f"run {args.run_id} has no result yet: it is still running, or it "
+                                             "was stopped before it could write one (an adapter that is ended "
+                                             "forcibly cannot). Its output so far: xagent show "
+                                             f"{args.run_id} --part stdout. Parts present: {', '.join(present)}")
         raise XagentError("usage_error", f"run {args.run_id} has no {args.part} ({path.name} missing)")
     sys.stdout.write(path.read_bytes().decode("utf-8", errors="replace"))
     sys.stdout.flush()

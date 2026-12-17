@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field
@@ -25,7 +26,7 @@ from .diagnostics import (
     suspect_cause,
 )
 from .governance import attribute_events, diff_snapshots, find_git, take_snapshot
-from .process import ProcResult, resolve_executable, run_process
+from .process import ProcResult, child_environment, resolve_executable, run_process
 from .storage import append_index, conversation_totals, new_run_id, run_dir_for, xagent_home
 from .drivers import DRIVERS
 from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext
@@ -192,6 +193,9 @@ def classify_error(proc: ProcResult, report: AgentReport, stderr_text: str,
     evidence = " ".join(filter(None, [agent_err, stderr_text[-2000:], str(status or "")]))
     cause = suspect_cause(evidence)
     retryable = cause in ("timeout", "quota", "network")
+    if proc.interrupted:
+        return XagentError("interrupted", "the run was interrupted (Ctrl+C or Ctrl+Break); the agent's process "
+                                          "tree was stopped and the output received until then is in the record")
     if proc.timed_out:
         return XagentError("timeout", f"no result within {spec.timeout_s} s plus {grace:g} s grace; "
                                       "the agent's process tree was stopped", retryable=True)
@@ -388,6 +392,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
     shown = displayed_argv(argv, prompt_arg, transport)
     grace = float(spec.cfg.get("kill_grace_s", 30))
+    env, env_record = child_environment(spec.cfg.get("environment"), spec.cfg.get("environment_remove"))
     spec.setup_warnings = [*spec.setup_warnings,
                            *driver.prompt_warnings(prompt, spec.cfg["access_profiles"][spec.access])]
 
@@ -399,7 +404,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                     "prompt_chars": len(prompt), "charter": charter_meta,
                     "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
                     "purpose": spec.purpose, "policy": spec.policy,
-                    "argv": shown, "cwd": str(spec.workspace),
+                    "argv": shown, "cwd": str(spec.workspace), "environment": env_record,
                     "run_dir": f"{run_dir} (not created in a dry run)"})
         return EXIT_OK
 
@@ -409,11 +414,15 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     write_text_exact(run_dir / "prompt.md", prompt)
     write_json(run_dir / "invocation.json", {
         "run_id": run_id, "parent_run_id": spec.parent_run_id, "purpose": spec.purpose, "started": started,
-        "argv": shown, "cwd": str(spec.workspace), "transport": transport,
+        "argv": shown, "cwd": str(spec.workspace), "transport": transport, "environment": env_record,
         "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
     })
+    # Where to follow a run while it works (for example a background run): its records folder.
+    sys.stderr.write(f"xagent: run {run_id} started ({spec.agent_name}, {spec.model}); output so far: "
+                     f"xagent show {run_id} --part stdout; records: {run_dir}\n")
+    sys.stderr.flush()
     parent = spec.parent_result or {}
     base = {
         "schema": RESULT_SCHEMA, "run_id": run_id, "parent_run_id": spec.parent_run_id,
@@ -424,7 +433,8 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     }
     stdin_bytes = prompt.encode("utf-8") if transport == "stdin" else None
     try:
-        result = _execute_run(spec, exe, argv, run_dir, home, grace, started, charter_meta, base, stdin_bytes)
+        result = _execute_run(spec, exe, argv, run_dir, home, grace, started, charter_meta, base, stdin_bytes,
+                              env)
     except Exception as exc:  # report, never swallow
         error = {"kind": "internal_error", "message": f"{type(exc).__name__}: {exc}", "basis": "confirmed",
                  "suspected_cause": None, "retryable": False, "traceback": traceback.format_exc()[-4000:]}
@@ -448,7 +458,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
 
 def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, home: Path,
                  grace: float, started: str, charter_meta: dict | None, base: dict,
-                 stdin_bytes: bytes | None) -> dict:
+                 stdin_bytes: bytes | None, env: dict[str, str] | None) -> dict:
     driver = spec.driver
     warnings: list[str] = list(spec.setup_warnings)
     cli_version, version_warning = driver.version(exe)
@@ -464,20 +474,23 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     git = find_git()
     before = take_snapshot(git, spec.workspace)
 
+    # The output is written to the run folder as it arrives, so it can be followed during the
+    # run and is kept if the run times out, is interrupted or the adapter is stopped.
     proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
                        spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
-                       input_bytes=stdin_bytes)
+                       input_bytes=stdin_bytes, env=env,
+                       stdout_path=run_dir / "stdout.raw", stderr_path=run_dir / "stderr.txt",
+                       stdout_times_path=run_dir / "stdout.times.jsonl")
     warnings += proc.warnings
 
     after = take_snapshot(git, spec.workspace)
-    (run_dir / "stdout.raw").write_bytes(proc.stdout)
-    (run_dir / "stderr.txt").write_bytes(proc.stderr)
     stdout_text = decode_utf8(proc.stdout, "agent stdout", warnings)
     stderr_text = decode_utf8(proc.stderr, "agent stderr", warnings)
     report = driver.read_output(stdout_text, ReadContext(
         options=options, requested_model=spec.model, requested_effort=spec.effort,
         conversation_id=spec.conversation_id, before=before_run, run_dir=run_dir,
-        returncode=proc.returncode, timed_out=proc.timed_out))
+        returncode=proc.returncode, timed_out=proc.timed_out, interrupted=proc.interrupted,
+        line_times=proc.stdout_line_times))
     warnings += report.warnings
 
     error = classify_error(proc, report, stderr_text, spec, grace)
