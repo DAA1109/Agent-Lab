@@ -54,6 +54,168 @@
         "transcript_path": "~/.gemini/antigravity-cli/brain/{conversation_id}/.system_generated/logs/transcript.jsonl"
       },
       "notes": "Contract verified against agy 1.5.30 (2026-12-14); agy updated itself to 1.5.32 on 2026-12-16, re-verified in Phase 2. agy's self-updater (--bg-updater) is left running at cleanup so an update is never cut off. Access profiles validated live in Phase 2 (2026-12-16, agy 1.5.32): develop (auto mode, sandbox) lets file tools and terminal commands work in the workspace and --add-dir folders; file tools can read any file and create new files on ordinary user paths, but overwriting a file elsewhere is auto-denied and ends the turn; the sandboxed terminal has no network, cannot read other profile files or write to .git, and its py launcher finds no Python. See docs/test-reports/2026-12-16-phase-2.md."
+    },
+    "codex": {
+      "display_name": "OpenAI Codex (Codex CLI)",
+      "provider": "OpenAI",
+      "driver": "codex",
+      "executable": "%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+      "environment": {
+        "CODEX_HOME": "%USERPROFILE%\\.codex-cli"
+      },
+      "environment_remove": [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "OPENAI_BASE_URL"
+      ],
+      "default_model": "gpt-6.3-astra",
+      "models": [
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.5"
+      ],
+      "default_effort": "xhigh",
+      "efforts": {
+        "gpt-6.3-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.2-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.2-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-astra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.1-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6.1-terra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-6-luna": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-5.6-sol": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-5.6-terra": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "gpt-5.6-luna": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "gpt-5.5": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      },
+      "default_access": "develop",
+      "access_profiles": {
+        "develop": [
+          "--sandbox",
+          "workspace-write",
+          "-c",
+          "sandbox_workspace_write.network_access=false"
+        ],
+        "read-only": [
+          "--sandbox",
+          "read-only"
+        ]
+      },
+      "default_timeout_s": 1800,
+      "kill_grace_s": 30,
+      "spare_background_processes": [],
+      "validated_cli_versions": [
+        "0.178.0"
+      ],
+      "compatibility_checks": [
+        "event stream: thread.started, turn.started/completed/failed and item.* events with the item types and fields the driver reads (Stage 3)",
+        "prompt fidelity through stdin: quotes, backslashes, a leading '/', '@' and '!' lines and non-ASCII text reach the agent unchanged (Stage 3)",
+        "resume: every option before 'resume <thread id> -' is still accepted, and the thread id is kept (Stage 3)",
+        "approvals: a command that needs approval is declined (status 'declined') and the turn goes on (Stage 3)",
+        "sign-in: 'codex login status' still prints 'Logged in using ChatGPT'",
+        "models and efforts: xagent doctor codex finds no mismatch between the registry and the bundled catalog",
+        "sandbox: workspace-write writes in the workspace and --add-dir folders only, without network; read-only writes nothing (Stage 3)",
+        "stderr: the notices the driver leaves out ('Reading prompt from stdin...', the approval warning) are unchanged"
+      ],
+      "coordination": {
+        "identical_failures": 2,
+        "repeated_requirement": 2,
+        "no_progress_runs": 2,
+        "chain_runs": 12,
+        "chain_tokens": 600000
+      },
+      "notes": "Driver built offline in Stage 2 (2026-12-17) from the help and source of Codex CLI 0.178.0; not yet validated live (Stage 3). xagent starts the trusted native executable directly (not codex-lab), with CODEX_HOME=%USERPROFILE%\\.codex-cli (sign-in in Windows Credential Manager, explicit MXC sandbox, no self-updates) and without API-key variables, and checks before each run that Codex is signed in with ChatGPT. Model and effort are set per run; xagent refuses an effort the model does not support instead of letting Codex replace it. gpt-6.3-astra's 'persistent' effort (a 24-hour budget) is left out: it exceeds xagent's 4-hour run limit. The terminal sandbox has no network during the pilot; Codex's own web search is left at its default. See docs/assessments/2026-12-17-codex-feasibility.md."
     }
   }
 }

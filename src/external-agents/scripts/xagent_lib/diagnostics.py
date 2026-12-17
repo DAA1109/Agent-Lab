@@ -14,9 +14,10 @@ AGENT_ERROR_PATTERNS = [  # order matters: first match wins
     ("conversation_not_found", r"conversation\b.{0,80}\bnot found"),
     ("timeout", r"print[- ]timeout|timed? ?out|deadline[_ ]exceeded"),
     ("auth", r"sign ?in|log ?in\b|logout|unauthenticated|not authenticated|oauth|eligibility|\b401\b"),
-    ("quota", r"quota|rate[- ]limit|\b429\b|resource[_ ]exhausted"),
+    ("quota", r"quota|rate[- ]limit|usage limit|\b429\b|resource[_ ]exhausted"),
     ("model", r"unknown model|invalid model|not recognized as a known model|"
-              r"model\b.{0,60}\b(?:not found|unknown|unsupported|invalid|unavailable)"),
+              r"model\b.{0,60}\b(?:not found|unknown|unsupported|invalid|unavailable|not supported|does not exist)|"
+              r"\bdo(?:es)? not have access to (?:the )?model"),
     ("network", r"network|connection (?:refused|reset)|\bdns\b|\btls\b|proxy|unreachable|\b50[234]\b"),
 ]
 

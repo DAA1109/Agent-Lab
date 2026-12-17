@@ -25,7 +25,7 @@ ENV_DIR_CANDIDATES = (".venv", "venv", "env", "node_modules")
 # Files of the development environment's infrastructure, reserved for Claude, by category.
 RESERVED_DIRS = {
     ".claude": "agent configuration", ".gemini": "agent configuration", ".agents": "agent configuration",
-    ".devcontainer": "development environment",
+    ".codex": "agent configuration", ".devcontainer": "development environment",
 }
 RESERVED_FILES = (
     ("agent configuration", ("claude.md", "claude.local.md", "agents.md", "gemini.md")),
