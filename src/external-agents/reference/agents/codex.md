@@ -41,8 +41,14 @@ source code of Codex CLI 0.178.0), **local** (seen on this machine without a mod
 
 | Profile | Codex flags | Effect |
 |---|---|---|
-| `develop` (default) | `--sandbox workspace-write -c sandbox_workspace_write.network_access=false` | Commands write in the workspace, the `--add-dir` folders and the temporary folder; no network for terminal commands (pilot decision); `.git` read-only (live: the effective permission profile) |
-| `read-only` | `--sandbox read-only` | No file changes (live: L1's profile) |
+| `develop` (default) | `--sandbox workspace-write -c sandbox_workspace_write.network_access=true` | Commands write in the workspace, the `--add-dir` folders and the temporary folder; terminal commands have network (network parity, 0.7.0; Stage 2–3 ran with `false`); `.git` read-only (live: the effective permission profile) |
+| `read-only` | `--sandbox read-only` | No file changes (live: L1's profile); no network for terminal commands (local probe): the read-only sandbox has no network setting |
+
+Network with `network_access=true` was checked locally with `codex sandbox` (no model) under the MXC
+sandbox: HTTPS to a public site worked, while writes outside the workspace and to `.git` were still
+refused. `-c` is marked deprecated in 0.178.0 but has no replacement flag for this setting; recheck
+on upgrades. Codex's beta permission profiles could give the read-only sandbox network, but they
+cannot be combined with `--sandbox` and `codex exec` has no flag to select one: not adopted.
 
 On `continue`, xagent passes the model, effort and access profile again; an `--add-dir` given there
 takes effect in the resumed turn (live).
@@ -52,7 +58,7 @@ takes effect in the resumed turn (live).
 | Headless, an action that needs approval is **declined**, and the turn goes on (source: exec rejects approval requests; assumed: the agent continues; not seen live, because Codex reports known refusals as requirements instead of attempting them). The adapter keeps every declined action as a `permission` limitation and in `denied_actions`, even when the run succeeds | Check whether the result relies on a workaround; do the step or grant what it needed, then `continue` |
 | A write outside the sandbox fails: `Access to the path … is denied` (PermissionDenied), exit 1; the agent goes on with the rest (live, in a subagent) | Grant the folder with `continue --add-dir` |
 | A file change Codex refused looks the same as a patch that did not apply: `change_failed` (source) | Read the reply; ask in a follow-up if unclear |
-| No network for terminal commands | Fetch what is needed yourself. Codex's own web search works without it (live: `open_page`), but gives extracted text, not raw files |
+| No network for terminal commands in `read-only` | Fetch what is needed yourself, or use `develop`. Codex's own web search works without it (live: `open_page`), but gives extracted text, not raw files |
 | Git writes fail in the sandbox | Git is yours anyway: Codex hands commits over (live) |
 | On Windows the `py` launcher may find no Python in the sandbox (assumed, by analogy with Neon; Codex used full paths and never tried it) | The Environment section names interpreters by full path |
 | No timeout of its own | xagent stops the process tree at `--timeout`, with no grace period (live). The partial stream and the last message so far are kept, and `retry` resumes the same thread |

@@ -52,7 +52,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(argv, ["codex.exe", "exec", "--json", "--strict-config", "--color", "never",
                                 "--skip-git-repo-check", "-C", str(sb.ws), "-m", "gpt-6.3-astra",
                                 "-c", "model_reasoning_effort=xhigh",
-                                "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false",
+                                "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true",
                                 "--add-dir", "D:\\extra", "-o", str(run_dir / "last_message.md"), "-"])
 
     def test_resume_comes_after_every_option(self):
@@ -81,6 +81,8 @@ class ProfileAllowListTests(unittest.TestCase):
                      ["--dangerously-bypass-approvals-and-sandbox"],
                      ["--sandbox", "workspace-write", "--approve-for-me"],
                      ["--sandbox", "workspace-write", "-c", "approval_policy=never"],
+                     # no automatic approval reviewer (the user's decision, 0.7.0)
+                     ["--sandbox", "workspace-write", "-c", "approvals_reviewer=auto_review"],
                      ["--sandbox", "workspace-write", "-c", "model=gpt-5.5"],
                      ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=yes"],
                      ["--sandbox", "workspace-write", "--ignore-user-config"],
@@ -112,9 +114,9 @@ class RegistryEntryTests(unittest.TestCase):
         self.assertEqual(cfg["environment"], {"CODEX_HOME": "%USERPROFILE%\\.codex-cli"})
         for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"):
             self.assertIn(name, cfg["environment_remove"])
-        # The terminal sandbox has no network during the pilot.
+        # Network parity (0.7.0, D89): terminal network in develop, as Claude has (Stage 2-3: false).
         self.assertEqual(cfg["access_profiles"]["develop"],
-                         ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false"])
+                         ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"])
         self.assertEqual(cfg["access_profiles"]["read-only"], ["--sandbox", "read-only"])
         self.assertEqual(cfg["validated_cli_versions"], ["0.178.0"])
         # codex exec has no timeout of its own: a grace period would only let the turn overrun

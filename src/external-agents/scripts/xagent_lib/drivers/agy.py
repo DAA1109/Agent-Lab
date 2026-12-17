@@ -18,6 +18,69 @@ from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
 VERSION_TIMEOUT_S = 20
 HEALTH_TIMEOUT_S = 60
 
+# What an access profile may pass with --settings (agy's settings.json keys for this session only,
+# never saved; agy rejects unknown keys and wrong types). Only permission rules, and as allow rules
+# only URL reading: agy compiles read_url allow rules into its terminal sandbox's outbound network
+# allowlist (agy documentation, "Terminal sandbox"). Deny and ask rules can only restrict. Every
+# other setting or allow rule could weaken the sandbox or the approvals (toolPermission,
+# enableTerminalSandbox, command(...) or unsandboxed(...) allow rules) and is refused.
+SETTINGS_KEYS = {"permissions"}
+PERMISSION_LISTS = {"allow", "ask", "deny"}
+ALLOWED_RULE_RE = re.compile(r"read_url\(([^()\s]+)\)")
+
+
+def check_session_settings(value: str) -> str | None:
+    """Why an access profile's --settings value is refused, or None if it is allowed."""
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return "--settings must be an inline JSON object"
+    extra = sorted(set(parsed) - SETTINGS_KEYS)
+    if extra:
+        return (f"--settings key(s) not allowed in an access profile: {', '.join(extra)} "
+                f"(allowed: {', '.join(sorted(SETTINGS_KEYS))})")
+    permissions = parsed.get("permissions", {})
+    if not isinstance(permissions, dict):
+        return "--settings permissions must be a JSON object"
+    extra = sorted(set(permissions) - PERMISSION_LISTS)
+    if extra:
+        return f"--settings permissions may contain only {', '.join(sorted(PERMISSION_LISTS))}, not {', '.join(extra)}"
+    for kind, rules in permissions.items():
+        if not isinstance(rules, list) or not all(isinstance(r, str) for r in rules):
+            return f"--settings permissions.{kind} must be a list of strings"
+    refused = [r for r in permissions.get("allow", []) if not ALLOWED_RULE_RE.fullmatch(r.strip())]
+    if refused:
+        return (f"--settings allow rule(s) not allowed in an access profile: {', '.join(refused)} "
+                "(only read_url(...) may be allowed; deny and ask rules may be anything)")
+    return None
+
+
+def url_access(profile_args: list[str]) -> tuple[list[str], list[str]]:
+    """(domains the profile allows for URL reading, read_url rules it denies or asks about), from its
+    --settings. A domain "*" means every domain."""
+    if "--settings" not in profile_args[:-1]:
+        return [], []
+    try:
+        permissions = json.loads(profile_args[profile_args.index("--settings") + 1]).get("permissions") or {}
+    except (ValueError, AttributeError):
+        return [], []
+    allowed = [m.group(1) for r in permissions.get("allow", []) if (m := ALLOWED_RULE_RE.fullmatch(r.strip()))]
+    limited = [r for kind in ("ask", "deny") for r in permissions.get(kind, []) if r.strip().startswith("read_url(")]
+    return allowed, limited
+
+
+def url_access_phrase(profile_args: list[str]) -> str | None:
+    """'every domain' or 'these domains: …' (with any exceptions), or None without URL access."""
+    allowed, limited = url_access(profile_args)
+    if not allowed:
+        return None
+    phrase = "every domain" if "*" in allowed else "these domains (and their subdomains): " + ", ".join(allowed)
+    if limited:
+        phrase += " except what these rules deny or ask about: " + ", ".join(limited)
+    return phrase
+
 
 class AgyDriver(Driver):
     """Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
@@ -29,7 +92,7 @@ class AgyDriver(Driver):
     VALUE_FLAGS: dict[str, set[str] | None] = {
         "--mode": {"plan", "accept-edits", "auto"},
         "--effort": {"none", "low", "medium", "high", "xhigh", "max"},
-        "--settings": None,   # inline JSON object only (session-only agy settings)
+        "--settings": None,   # inline JSON object of allowed keys only (check_session_settings)
         "--agent": None,
     }
     BOOL_FLAGS = {"--sandbox", "--disable-slash-commands"}
@@ -54,12 +117,9 @@ class AgyDriver(Driver):
                 if allowed is not None and value not in allowed:
                     return f"{tok} {value!r} is not allowed (allowed: {', '.join(sorted(allowed))})"
                 if tok == "--settings":
-                    try:
-                        parsed = json.loads(value)
-                    except ValueError:
-                        parsed = None
-                    if not isinstance(parsed, dict):
-                        return "--settings must be an inline JSON object"
+                    problem = check_session_settings(value)
+                    if problem:
+                        return problem
                 i += 2
                 continue
             allowed_flags = sorted([*cls.VALUE_FLAGS, *cls.BOOL_FLAGS])
@@ -189,12 +249,19 @@ class AgyDriver(Driver):
         These are limits of agy (the provider), not the user's policy. agy's auto mode, the
         only mode that runs commands headless without approval, depends on its terminal sandbox
         (agy release notes). The rule against circumventing them is a common rule, in the charter.
+
+        Network: the sandbox has none unless the profile's --settings allow URL reading (read_url),
+        which agy also applies to the sandbox's outbound network (agy documentation; network
+        parity, 0.7.0; to be confirmed live in the three-agent pilot).
         """
         notes = ["Limit of your CLI (Antigravity CLI), not a rule of the user: in this non-interactive "
                  "session an action that needs approval is refused automatically, and the refusal ends "
                  "your turn before you can reply, so your report of the work is lost. Observed for "
                  "overwriting a file outside the workspace and the additional directories. Report a "
                  "requirement instead of attempting such an action."]
+        urls = url_access_phrase(profile_args)
+        url_tool = (f" Reading web pages with your own URL tool needs no approval in this session for {urls}."
+                    if urls else "")
         mode = profile_args[profile_args.index("--mode") + 1] if "--mode" in profile_args[:-1] else None
         if mode == "plan":  # observed in Phase 3, L2: a read-only listing command was refused
             notes.append("Limit of your CLI, not a rule of the user: this session runs in your CLI's plan "
@@ -202,15 +269,18 @@ class AgyDriver(Driver):
                          "so any terminal command, even a read-only one such as listing files, is refused and "
                          "ends your turn. Use your file tools (reading files, listing folders, searching) "
                          "instead. If the task needs a command to be run, report a requirement: Claude can run "
-                         "it for you.")
+                         "it for you." + url_tool)
         elif "--sandbox" in profile_args:
+            network = (f"they can reach the network for {urls}, which this session allows for reading URLs "
+                       "(your CLI applies that permission to the sandbox's outbound network too)"
+                       if urls else "they have no network access")
             notes.append("Limit of your CLI, not a rule of the user: your terminal commands run in its "
                          "sandbox. They can write only in the workspace, the additional directories and the "
-                         "temporary-files folder; they cannot read other files in the user profile; they "
-                         "have no network access; Git commands that write to the repository (git add, for "
+                         "temporary-files folder; they cannot read other files in the user profile; "
+                         f"{network}; Git commands that write to the repository (git add, for "
                          "one) fail; and the Windows `py` launcher finds no Python, so call interpreters by "
                          "the paths in this section. If the task needs something the sandbox prevents, "
-                         "report a requirement: Claude can do that step for you.")
+                         "report a requirement: Claude can do that step for you." + url_tool)
         return notes
 
     @staticmethod

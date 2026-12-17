@@ -10,6 +10,14 @@ live tests, **documented** by agy, **assumed** (not verified).
   otherwise; `low` for quick, simple consultations.
 - `develop` (default): agy's auto mode with its terminal sandbox and `--disable-slash-commands`. File
   tools and terminal commands work in the workspace and the `--add-dir` directories (observed).
+- Both profiles add the session-only setting `--settings {"permissions":{"allow":["read_url(*)"]}}`
+  (network parity, 0.7.0). It lets Neon read web pages without an approval it cannot get headless,
+  and agy also applies it to the terminal sandbox's outbound network (agy documentation). agy
+  accepts the setting (checked without a model call); its effect is still to be confirmed live.
+  The setting is never saved; `~/.gemini` is not changed. An access profile may pass only
+  permission rules there, and as allow rules only `read_url(...)`: the adapter refuses anything
+  that could weaken the sandbox or the approvals (`toolPermission`, `enableTerminalSandbox`,
+  `command(...)` or `unsandboxed(...)` allow rules).
 - `read-only`: agy's plan mode. No file changes (observed). **Every terminal command is refused**, even a
   read-only listing, and the refusal ends the turn (observed, P3-L2). Neon is told to use its file
   tools; if a command really is needed, run it yourself and pass on the result.
@@ -26,7 +34,7 @@ Neon about them.
 | Limit | Compensate by |
 |---|---|
 | Headless, an action that needs approval is refused automatically and **ends the turn** with exit 0, status SUCCESS and an empty reply (observed). The adapter reports a blocking requirement (`section: "agent CLI"`, `denied_actions`) | Fix the cause (usually: grant the directory with `continue --add-dir`, or do the step yourself), then `continue --purpose permission-resolved` |
-| The terminal sandbox has no network (observed) | Fetch what is needed yourself (downloads, package installs into the project environment, API calls you are authorised to make) and say where it is |
+| Without a `read_url` allow rule the terminal sandbox has no network (observed in Phase 2). The shipped profiles allow every domain (0.7.0), which agy documents as opening the sandbox's outbound network; to be confirmed live | If a network command still fails, Neon reports a requirement: fetch what is needed yourself and say where it is. Package installs remain yours (infrastructure) |
 | The sandbox blocks Git writes (observed) | Git is yours anyway: Neon hands commits over |
 | The sandbox cannot read other files in the user profile; the `py` launcher finds no Python there (observed) | The Environment section names interpreters by full path; project `.venv` interpreters work |
 | File tools can read any file the user can read, without asking (observed) | Data governance rests on the charter and on what you expose: apply the data rule before delegating |

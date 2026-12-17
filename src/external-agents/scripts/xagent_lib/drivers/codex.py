@@ -385,17 +385,22 @@ class CodexDriver(Driver):
                  "requirement instead of retrying such an action or working around it: Claude can do that step "
                  "or arrange access."]
         if mode == "read-only":
+            # The read-only sandbox has no network setting of its own (local probe, `codex sandbox
+            # -P :read-only`: name resolution fails); a beta permission profile could add one.
             notes.append("Limit of your CLI, not a rule of the user: this session runs in your CLI's read-only "
-                         "sandbox, so you can read files and run read-only commands but cannot change any file. If "
-                         "the task needs a change, describe it or report a requirement.")
+                         "sandbox, so you can read files and run read-only commands but cannot change any file, "
+                         "and your terminal commands have no network access (your own web search tool, if you "
+                         "have one, is separate). If the task needs a change or a network command, describe it "
+                         "or report a requirement.")
         else:
             network = any(a.replace(" ", "") == f"{NETWORK_KEY}=true" for a in profile_args)
             notes.append("Limit of your CLI, not a rule of the user: your commands run in its workspace-write "
                          "sandbox. They can write only in the workspace, the additional directories and the "
                          "temporary-files folder; the repository's .git folder is read-only, so Git commands that "
                          "write to it fail (commits are handed over to Claude in any case)"
-                         + ("" if network else "; your terminal commands have no network access (this is about "
-                                               "commands, not your own web search tool, if you have one)")
+                         + ("; your terminal commands have network access" if network else
+                            "; your terminal commands have no network access (this is about "
+                            "commands, not your own web search tool, if you have one)")
                          + ". On Windows the `py` launcher may find no Python: call interpreters by the paths in "
                            "this section. If the task needs something the sandbox prevents, report a requirement.")
         return notes
