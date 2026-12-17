@@ -10,6 +10,7 @@ diagnostics = import_lib("diagnostics")
 governance = import_lib("governance")
 runner = import_lib("runner")
 agy = import_lib("drivers.agy")
+agy_transcript = import_lib("drivers.agy_transcript")
 
 
 class SectionTests(unittest.TestCase):
@@ -108,7 +109,7 @@ class ClassificationTests(unittest.TestCase):
             {"step_index": 2, "type": "RUN_COMMAND", "status": "ERROR", "model": None, "content": "make"},
             {"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-neon-high",
              "content": ""}]}
-        findings, summary = diagnostics.transcript_findings(transcript, "gemini-4-neon-high")
+        findings, summary = agy_transcript.transcript_findings(transcript, "gemini-4-neon-high")
         self.assertEqual([f["kind"] for f in findings], ["permission", "step_incomplete"])
         self.assertEqual(summary["by_status"], {"DONE": 2, "DENIED": 1, "ERROR": 1})
 

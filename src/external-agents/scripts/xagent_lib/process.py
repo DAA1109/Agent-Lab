@@ -296,8 +296,12 @@ def is_spared(process: dict, spare: tuple[str, list[str]] | None, main_pid: int)
 
 
 def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
-                spare: tuple[str, list[str]] | None = None) -> ProcResult:
+                spare: tuple[str, list[str]] | None = None, *,
+                input_bytes: bytes | None = None, env: dict[str, str] | None = None) -> ProcResult:
     """Start the agent CLI directly (no shell) and wait, with a hard time limit.
+
+    input_bytes, if given, is written to the CLI's stdin, which is then closed (otherwise
+    stdin is the null device). env, if given, is the CLI's complete environment.
 
     When the agent CLI ends normally, processes it left running are ended, except
     its own background processes named in the registry (spare), for example agy's
@@ -311,8 +315,11 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
         except OSError as exc:
             warnings.append(f"Windows job object unavailable ({exc}); the agent's processes "
                             "may outlive an interrupted adapter")
-    kwargs: dict[str, Any] = {"cwd": str(cwd), "stdin": subprocess.DEVNULL,
+    kwargs: dict[str, Any] = {"cwd": str(cwd),
+                              "stdin": subprocess.DEVNULL if input_bytes is None else subprocess.PIPE,
                               "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if env is not None:
+        kwargs["env"] = env
     if not IS_WINDOWS:
         kwargs["start_new_session"] = True
     started = time.monotonic()
@@ -337,7 +344,7 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
     timed_out = False
     try:
         try:
-            out, err = proc.communicate(timeout=hard_timeout_s)
+            out, err = proc.communicate(input=input_bytes, timeout=hard_timeout_s)
         except subprocess.TimeoutExpired:
             timed_out = True
             warnings += _kill_tree(proc, job)

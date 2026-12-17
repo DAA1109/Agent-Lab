@@ -1,34 +1,124 @@
-"""The interface every provider-specific driver implements."""
+"""The interface every provider-specific driver implements, and the normalised report a
+driver makes of one run's output (the contract between a driver and the runner)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+from ..diagnostics import stderr_findings
+
+
+# Normalised outcome of the agent's turn, as the CLI reported it.
+SUCCESS, FAILED, INTERRUPTED = "SUCCESS", "FAILED", "INTERRUPTED"
+
+
+@dataclass
+class Invocation:
+    """What a driver needs to build the command line of one run."""
+    model: str
+    effort: str | None
+    profile_args: list[str]
+    add_dirs: list[str]
+    conversation_id: str | None
+    timeout_s: int
+    workspace: Path
+    run_dir: Path
+
+
+@dataclass
+class ReadContext:
+    """What a driver may consult when it reads a run's output."""
+    options: dict                       # the registry's driver_options
+    requested_model: str
+    requested_effort: str | None
+    conversation_id: str | None         # the conversation continued, if any
+    before: dict                        # what before_run() recorded
+    run_dir: Path
+    returncode: int | None
+    timed_out: bool
+
+
+@dataclass
+class AgentReport:
+    """A driver's normalised reading of one run's output.
+
+    status is SUCCESS, FAILED or INTERRUPTED when the CLI's output says so, and None when
+    the output could not be read (parsed False) or does not say. agent_status keeps the
+    CLI's own value for the record. usage_scope says whether usage counts this run only
+    ("run") or the whole conversation so far ("conversation", as agy reports it); the
+    runner subtracts the conversation's earlier totals in the latter case.
+
+    limitations are findings from the CLI's own records (a transcript, an event stream,
+    fields of a JSON result). evidence lists the agent's state-changing actions, one per
+    line, for change attribution; evidence_checked says whether that source could be read.
+    evidence_summary is recorded as the result's "transcript" field. extra holds
+    driver-specific result fields.
+    """
+    parsed: bool
+    status: str | None = None
+    agent_status: Any = None
+    conversation_id: str | None = None
+    response: str | None = None
+    agent_error: str | None = None
+    usage: dict | None = None
+    usage_scope: str = "run"
+    agent_s: float | None = None
+    num_turns: int | None = None
+    denied_actions: list[str] = field(default_factory=list)
+    limitations: list[dict] = field(default_factory=list)
+    evidence: str = ""
+    evidence_checked: bool = False
+    evidence_summary: dict = field(default_factory=dict)
+    evidence_gap: str | None = None     # warning when evidence_checked is False
+    warnings: list[str] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
 
 
 class Driver:
     """Translates between xagent and one agent CLI.
 
-    A driver builds the command line for a run and interprets the CLI's output.
-    It holds no state and starts no run processes itself: process.run_process
-    does that, so time limits and cleanup are the same for every agent. The
-    short version and health checks are the exception.
+    A driver builds the command line for a run and reads the CLI's output into an
+    AgentReport. It holds no state and starts no run processes itself:
+    process.run_process does that, so time limits and cleanup are the same for every
+    agent. The short version and health checks are the exception.
 
-    To support another agent CLI (for example Codex), subclass Driver in a new
-    module of this package and register an instance in drivers/__init__.py.
+    To support another agent CLI, subclass Driver in a new module of this package and
+    register an instance in drivers/__init__.py.
     """
 
     name: str = ""
+    # How the prompt reaches the CLI: "argv" (one command-line argument, or a pointer to
+    # prompt.md when the command line would be too long) or "stdin" (UTF-8 bytes).
+    prompt_transport: str = "argv"
+    # Whether the CLI ends the agent's turn, without a reply, when it refuses an action.
+    # If so, the runner reports a blocking requirement for the unfinished task.
+    ends_turn_on_denial: bool = False
+    # What the CLI's stdout should be, for the invalid_output error message.
+    output_description: str = "the expected output"
 
     @classmethod
     def check_profile_args(cls, args: list[str]) -> str | None:
         """Return a problem description if an access profile's flags are not allowed."""
         raise NotImplementedError
 
-    def build_command(self, exe: list[str], *, prompt_arg: str, model: str,
-                      profile_args: list[str], add_dirs: list[str],
-                      conversation_id: str | None, timeout_s: int) -> list[str]:
-        """Return the argument vector for one headless turn."""
+    def build_command(self, exe: list[str], inv: Invocation, prompt_arg: str | None) -> list[str]:
+        """Return the argument vector for one headless turn. prompt_arg is None when the
+        prompt travels through stdin."""
         raise NotImplementedError
+
+    def before_run(self, options: dict, conversation_id: str | None) -> dict:
+        """Record what the output reading needs from before the run (none by default)."""
+        return {}
+
+    def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
+        """Read the CLI's stdout (and its own records) into the normalised report."""
+        raise NotImplementedError
+
+    def stderr_findings(self, stderr_text: str) -> tuple[list[dict], list[str]]:
+        """Limitations and warnings from the CLI's stderr."""
+        return stderr_findings(stderr_text)
 
     def version(self, exe: list[str]) -> tuple[str | None, str | None]:
         """Return (version text, warning)."""
@@ -36,15 +126,6 @@ class Driver:
 
     def health(self, exe: list[str], model: str) -> dict:
         """Check sign-in and model availability without spending model tokens."""
-        raise NotImplementedError
-
-    def parse_output(self, text: str) -> tuple[dict | None, list[str]]:
-        """Return the CLI's JSON result (or None) and warnings about its format."""
-        raise NotImplementedError
-
-    @staticmethod
-    def agent_error(data: dict | None) -> str | None:
-        """Return the error the CLI reported inside its JSON result, if any."""
         raise NotImplementedError
 
     @staticmethod
@@ -58,13 +139,3 @@ class Driver:
     def prompt_warnings(prompt: str, profile_args: list[str]) -> list[str]:
         """Warnings about text in the prompt that the CLI may interpret instead of passing on."""
         return []
-
-    @staticmethod
-    def denied_actions(data: dict | None) -> list[str]:
-        """Return the tool actions the CLI reports it denied during the turn (none by default)."""
-        return []
-
-    @staticmethod
-    def transcript_path(options: dict, conversation_id: str | None) -> Path | None:
-        """Return where the CLI keeps the conversation transcript, if known."""
-        raise NotImplementedError

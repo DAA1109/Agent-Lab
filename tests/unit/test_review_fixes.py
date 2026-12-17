@@ -14,6 +14,7 @@ from tests.helpers import Sandbox, git_available, import_lib, run_git
 
 config = import_lib("config")
 diagnostics = import_lib("diagnostics")
+agy_transcript = import_lib("drivers.agy_transcript")
 governance = import_lib("governance")
 process = import_lib("process")
 common = import_lib("common")
@@ -80,7 +81,7 @@ class CharterAndTranscriptTests(unittest.TestCase):
         path = sb.dir / "transcript.jsonl"
         path.write_text(json.dumps({"step_index": 0, "type": "USER_INPUT", "status": "DONE"}) + "\n",
                         encoding="utf-8")
-        t = diagnostics.read_transcript(path, offset=5)
+        t = agy_transcript.read_transcript(path, offset=5)
         self.assertFalse(t["available"])
         self.assertIn("compacted", t["reason"])
 
