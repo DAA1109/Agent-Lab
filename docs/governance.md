@@ -1,11 +1,12 @@
 # Governance of the AI development environment
 
-Status: adopted 2026-12-16 from the user's instructions and revised the same day for Phase 3. It
-applies to Claude, to Neon and to every future external agent, in every project, not only in
-Agent-Lab. It is implemented in:
+Status: adopted 2026-12-16 from the user's instructions, revised the same day for Phase 3, and
+revised on 2026-12-17 for operational permission parity (xagent 0.7.0). It applies to Claude, to Neon,
+to Codex and to every future external agent, in every project, not only in Agent-Lab. It is
+implemented in:
 
-- operating charter v6 (`src/external-agents/config/charter.md`);
-- xagent 0.5.0;
+- operating charter v7 (`src/external-agents/config/charter.md`);
+- xagent 0.7.0;
 - the `external-agents` skill (`src/external-agents/SKILL.md`).
 
 Decisions are recorded as D41–D48 and D49 onwards in [decisions.md](decisions.md).
@@ -28,6 +29,16 @@ All agents have equivalent operational permissions for ordinary authorised produ
 work. They share the workspace, and each keeps its independent technical judgement, its native tools and
 its native subagents.
 
+**Standing principle (the user, 2026-12-17; D89).** Any ordinary development operation that Claude is
+authorised to perform should, in principle, also be available to Codex and Neon under equivalent
+circumstances, and to their native subagents. The only deliberately asymmetric operational
+responsibility is the administration and maintenance of DCGG's own infrastructure, reserved for Claude
+(§1.2). Project deliverables, including application backends, databases, CI pipelines and
+infrastructure code, are open to all agents. The global CLAUDE.md and the user's approval requirements
+apply to everyone equally. Claude's coordination and delivery accountability confer no superior
+development permissions. Each harness decides for itself whether to use its native subagents, and
+chooses their models and reasoning efforts from those available to it (charter v7, D93).
+
 **The test for any restriction on an external agent.** A restriction is imposed on an external agent
 only if one of these holds:
 
@@ -35,16 +46,18 @@ only if one of these holds:
 |---|---|---|
 | a | It would also apply to Claude in equivalent circumstances | Credentials need the user's approval; read-only analysis when the user wants no changes |
 | b | It is one of the user's organisational allocations (§1.2, §1.3) | Git commits are Claude's |
-| c | It is a technical limit of the agent's own provider, which cannot be removed without lowering a safety layer that Claude itself keeps | agy's sandboxed terminal has no network |
+| c | It is a technical limit of the agent's own provider, which cannot be removed without lowering a safety layer that Claude itself keeps | Both sandboxes keep `.git` read-only, so Git writes fail |
 
-Any other restriction is an unnecessary agent-specific restriction and is removed.
+Any other restriction is an unnecessary agent-specific restriction and is removed. A provider limit is
+removed too as soon as the provider offers a supported way to remove it without lowering that safety
+layer: terminal network was removed this way in 0.7.0 (§2.4).
 
 Provider limits (c) are labelled as such wherever they appear (§2.3). They are never turned into
 organisational policy. When two harnesses need different mechanisms for the same principle, each uses
 its own mechanism:
 
 - Claude Code's permission prompts and settings for Claude;
-- the charter, the Environment section and agy's sandbox for Neon.
+- the charter, the Environment section and each agent's own sandbox for Neon and Codex.
 
 **How each agent receives the framework.**
 
@@ -155,7 +168,7 @@ This is organisational policy for the initial deployment.
 | Limit | Evidence |
 |---|---|
 | In headless mode, an action that needs approval is refused automatically and ends the turn without a reply | Live P2 |
-| agy's auto mode is the only mode that runs terminal commands headless without approval, and it depends on agy's terminal sandbox. In the sandbox: no network, no reading other files in the user profile, no Git writes, and the `py` launcher finds no Python | agy release notes ("Auto mode can't run because the terminal sandbox is unavailable"); live P1, P2b, H9 |
+| agy's auto mode is the only mode that runs terminal commands headless without approval, and it depends on agy's terminal sandbox. In the sandbox: no reading other files in the user profile, no Git writes, and the `py` launcher finds no Python. Network only for domains the session allows for URL reading: none in Phase 2; every domain since 0.7.0 (§2.4) | agy release notes ("Auto mode can't run because the terminal sandbox is unavailable"); live P1, P2b, H9; agy documentation (terminal sandbox) |
 | File tools read any file the user can read, without asking. Overwriting a file outside the workspace is refused; new files on ordinary paths are allowed | Live P1, P2 (D40) |
 | One turn per run; a conversation can be resumed; usage is reported cumulatively; agy updates itself | Live C3, P2b; D31, D34; machine notes §4 |
 
@@ -163,11 +176,41 @@ How provider limits are handled:
 
 - **Stated and labelled.** The Environment section tells the agent which limits come from its own CLI,
   and says that they are not rules of the user.
-- **Compensated, not inherited.** When the agent's CLI cannot do a step that Claude may do (network
-  access, a command its sandbox blocks), the agent reports a requirement. Claude does the step and
+- **Compensated, not inherited.** When the agent's CLI cannot do a step that Claude may do (a command
+  its sandbox blocks), the agent reports a requirement. Claude does the step and
   returns the result.
 - **Not removed by lowering safety.** `--dangerously-skip-permissions` stays refused (D17), because
   Claude also keeps its own permission checks.
+
+### 2.4 Operational permission parity: what remains different (0.7.0)
+
+The user's parity decision (D89) removed the avoidable network difference: both agents' `develop`
+terminals get network through their CLIs' own per-invocation settings, without disabling a sandbox or
+bypassing approvals (Codex: verified locally; Neon: documented by the provider, to be confirmed live).
+What still differs, by origin:
+
+| Origin | Restriction | Agents | Equivalent for Claude, or compensation |
+|---|---|---|---|
+| The user's governance | Approval needed for system software, protected installations, credentials, research data outside an authorisation, user-level configuration; a plan before substantial changes in complex work | All, Claude included | Claude asks the user; an external agent reports a requirement and Claude asks the user |
+| The user's organisational allocation | DCGG's infrastructure (Git administration, development environments and dependencies, shared tooling, agent configuration, the orchestration system) | Codex, Neon | Reserved for Claude; reported as a requirement or handover |
+| The user's organisational allocation | Participation only on the user's explicit request; cross-harness involvement likewise | Codex, Neon | — |
+| Provider (CLI) | Headless sessions cannot ask for approval: Codex declines the action and goes on; Neon's turn ends | Codex, Neon | Interactive Claude can ask. Compensated: requirement, Claude resolves and resumes (no automatic approval reviewer, D90) |
+| Provider (CLI) | Writes only in the workspace, the additional directories and the temporary folder; `.git` read-only | Codex, Neon | Claude's permission settings ask elsewhere. Compensated: `continue --add-dir`, or Claude does the step |
+| Provider (CLI) | Neon's plan mode (read-only profile) refuses every terminal command | Neon | Neon uses its file tools; Claude runs commands on request |
+| Provider (CLI) | Codex's read-only sandbox has no network setting (its beta permission profiles could give one, but cannot be combined with `--sandbox` and `codex exec` cannot select one) | Codex | Codex's own web search still works; `develop` has network. **Flagged for review** |
+| Provider (CLI) | Neon's sandbox hides other files of the user profile and blocks `AppData\Roaming`; the `py` launcher finds no Python | Neon (Codex: `py` assumed) | Interpreters are named by path; files needed elsewhere are granted or passed on |
+| Provider default (left unchanged) | Codex's web search uses OpenAI's cached index by default; live search is one per-invocation setting away (`web_search="live"`) | Codex | **Flagged for review**: the provider's default is a prompt-injection safeguard; not changed without the user's decision |
+| Our configuration | Profiles: `develop` (default) or `read-only` when the deliverable is analysis only | All (Claude is bound by the user's wish for no changes too) | Category (a) of §1.1 |
+| Our configuration | agy `--settings` may carry only permission rules, and as allow rules only `read_url(...)`; Codex profiles only the sandbox mode and its network switch | Codex, Neon | Keeps the sandboxes and approvals intact, as the user instructed |
+| Our configuration | Timeouts (defaults 1200 s Neon, 1800 s Codex; at most 4 h) | Codex, Neon | Claude's own tool calls have limits too; long work runs in the background |
+| Testing only | Fake CLIs, test registries (for example `kill_grace_s` 1), synthetic repositories | Tests only | Never in the shipped registry |
+
+Network details: Codex `develop` passes `-c sandbox_workspace_write.network_access=true` (local probe
+without a model under MXC: HTTPS works; writes outside the workspace and to `.git` still refused).
+Neon's profiles pass `--settings {"permissions":{"allow":["read_url(*)"]}}`: agy documents that
+`read_url` allow rules open the sandbox's outbound network, and the rule also lets Neon read web pages
+without an approval it could not get headless. agy accepts the setting (checked without a model call);
+its live effect is to be confirmed in the three-agent pilot.
 
 ## 3. Review of earlier restrictions against the test (§1.1)
 
@@ -201,8 +244,11 @@ it gives the agent no restriction that Claude does not have.
 - **Detection:** Git snapshots before and after each run. Changes to reserved infrastructure are
   attributed with their evidence (tool call, self-report, or unattributed) and reported
   (architecture.md §5).
-- **Provider sandbox:** blocks Git writes and network access from agy's terminal. This backs up the
-  allocation but is not relied on.
+- **Provider sandboxes:** both keep `.git` read-only, so Git writes from the agents' terminals fail.
+  This backs up the Git allocation but is not relied on. Since 0.7.0 both terminals have network, so
+  package installation is no longer blocked technically: the reservation of dependency management
+  rests on the charter and on detection (environment-directory and dependency-file events, attributed
+  by evidence), for both agents alike (D94).
 - **Consistency check:** a run or continuation is refused while the policy has changed since the last
   review (§7).
 
@@ -213,9 +259,11 @@ Known limits:
 2. If an agent's subagents keep separate transcripts, their changes are attributed only through the
    agent's own report, which the charter requires to list them.
 3. A dependency added in a project manifest is reported only as a warning.
-4. The orchestration system's source code in Agent-Lab (`src/external-agents/`, `tools/`) is not
-   recognised as reserved by file name; the charter and the skill reserve it by instruction. A
-   project-level installation lies under `.claude/`, which is recognised. The user-level copy under
+4. The orchestration system's own folders (the running skill and the source folder its install
+   manifest names, such as `src/external-agents/`) are recognised as reserved by location since 0.7.0,
+   in the workspace and in additional directories alike (D92). Agent-Lab's `tools/` and the DCGG
+   documents are still reserved by instruction only. A project-level installation lies under
+   `.claude/`, which is recognised. The user-level copy under
    `~/.claude/skills/` is outside every workspace, where agy refuses overwrites (a provider limit,
    observed in P2).
 5. The consistency check notices changes to the files it watches (the global CLAUDE.md and its
@@ -393,6 +441,18 @@ exit 12 and showed only the charter as changed, with its diff; the global CLAUDE
 (`f62e75e35edb8d6f…`). The sentence does not weaken any of the user's reporting rules: every denied,
 blocked or skipped action must still be reported. Recorded with `policy accept --review-note`;
 `reviews.jsonl` in `Agent-Lab/.runtime/policy/` now holds two reviews.
+
+### 7.5 Review of charter v7 (2026-12-17 14:30 UTC)
+
+Charter v7 changes one bullet (D93): the user explicitly authorises each agent to decide for itself
+whether to use its CLI's native subagents for delegation or parallel work, and to choose their models
+and reasoning efforts; using them is optional, and they work under the charter. After the project-level
+skill was reinstalled at 0.7.0, `policy status` showed only the charter as changed, with its diff; the
+global CLAUDE.md was unchanged (`f62e75e35edb8d6f…`). Checked: no common rule is weakened; the
+sentence does not authorise involving another external agent; with terminal network now enabled for
+both agents (D89), the charter's existing rules on research data leaving the machine and on
+credentials already cover the new exposure, so no other change is needed. Recorded with
+`policy accept --review-note`. Going back to the 0.6.0 skill (charter v6) would need a review again.
 
 ## 8. Remaining inconsistencies and open questions
 

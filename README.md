@@ -1,12 +1,13 @@
 # Agent-Lab
 
 Pilot workspace for a dual-harness setup: **Claude Code** stays the user's interface and orchestrator,
-and delegates tasks to external agents when the user explicitly asks. The first external agent is
-**Gemini 4 Neon** through the Antigravity CLI (`agy`).
+and delegates tasks to external agents when the user explicitly asks: **Gemini 4 Neon** through the
+Antigravity CLI (`agy`) and **OpenAI Codex** through the Codex CLI.
 
-Status: **Phase 3 complete and merged; stable pilot baseline for Phase 4 (practical use).** The
-`external-agents` skill is installed at project level in this folder; adapter 0.5.0, charter v6.
-User-level deployment is Phase 5 (requirements in docs/architecture.md §12).
+Status: **Phase 3 and the Codex integration (0.6.0) are merged; 0.7.0 (operational permission
+parity) is on branch `permission-parity`, offline-tested, with a three-agent pilot proposed (test plan
+T5).** The `external-agents` skill is installed at project level in this folder; adapter 0.7.0,
+charter v7. User-level deployment is Phase 5 (requirements in docs/architecture.md §12).
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Governance policy: [docs/governance.md](docs/governance.md)

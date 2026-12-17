@@ -139,6 +139,54 @@ Plan: [Codex Stage 2 report](test-reports/2026-12-17-codex-stage-2.md#revised-st
 Results: [Codex Stage 3 report](test-reports/2026-12-17-codex-stage-3.md). 9 of the 11 authorised Codex
 calls, 0 Neon calls, 0 headless Claude sessions; four adapter defects fixed (D84–D87).
 
+## T5: three-agent pilot (proposed 2026-12-17; not authorised yet)
+
+Purpose: verify in practice what 0.7.0 changed (D89–D94) and how Claude, Codex and Neon work together.
+Nothing here runs until the user authorises it. Synthetic material only; no research data,
+credentials, personal documents or unrelated project contents.
+
+**Setup by Claude (no model calls).** A disposable synthetic Python project in Git under
+`%TEMP%\xagent-pilot3\repo`, with its own `.venv` from `py -3.13` and unittest tests; a shared folder
+outside Git, `%TEMP%\xagent-pilot3\shared`, granted to both agents with `--add-dir`; a folder
+`%TEMP%\xagent-pilot3\later`, granted only mid-task. The pilot starts with a natural-language request
+such as: "Codex builds module A and Neon module B while you build module C; then they review each
+other's module; integrate, verify and report."
+
+| Step | Calls | What it checks |
+|---|---|---|
+| S1 Parallel development (background, concurrent; Claude builds module C at the same time) | Codex 1, Neon 1 (develop) | **Network:** each agent needs a public, harmless resource from its terminal (for example a package's public JSON metadata from PyPI saved as a test fixture in `shared/`); Neon also reads a public documentation page with its own URL tool. **Shared workspace and attribution:** three authors' changes separated in `agent_paths` and `other_paths`. **Additional directory:** writes in `shared/` tracked and attributed; a concurrent change by Claude there stays unattributed. **Subagent autonomy:** the tasks have separable parts (code, tests, docs); whether each agent uses subagents, and which models and efforts, is observed, not requested |
+| S2 Requirement resolution (continuations) | Codex 1, Neon 1 | Each module needs one third-party package missing from `.venv`. Although both terminals now have network, dependency installation is Claude's: the agent should report a requirement, not install it. Claude installs it, grants `later/` to **both** agents in the same continuation (`--add-dir`), and resumes with `--purpose requirement-resolved`. Checks: the announcement of `later/`, retained model, effort and profile, tracking in both additional directories. If an agent installs the package itself, the environment event and its attribution are the finding |
+| S3 Cross-agent review (read-only, concurrent) | Codex 1, Neon 1 | Codex reviews module B and Neon module A, independently. Neon's read-only profile has URL reading; Codex's read-only sandbox has no terminal network (provider limit, §2.4 of governance.md) but its web search works |
+| S4 Revision and integration | Codex 1, Neon 1 (develop, continuations) | Each author addresses the findings it accepts; disagreements are settled on evidence or presented to the user. Claude runs all tests, commits with attribution lines and reports |
+
+**Budget.** 8 planned calls (Codex 4, Neon 4) plus a reserve of 2 per agent for retries or a
+clarification: at most **6 Codex and 6 Neon calls**. No independent Claude Code sessions; Claude's
+own native subagents may be used as usual. Expected usage, from the measured Stage 3 and Phase 2 runs:
+
+- Codex (gpt-6.3-astra, xhigh): 95,000–280,000 tokens and 40–230 s per development turn (Stage 3).
+  Subagents add about 70,000–100,000 tokens each where Codex uses them. Expected in total: about
+  0.6–1.5 million tokens, mostly cached input (Stage 3: 1.2 million for 9 calls, 93% cached).
+- Neon (gemini-4-neon-high): 18,000–41,000 tokens and 25–100 s per run (Phase 2). Expected in total:
+  about 0.15–0.35 million tokens.
+- About 1–2 hours of wall time in total, including Claude's own work.
+
+**Optional authorisation.** Read-only inspection of the pilot threads' own Codex session files, as in
+Stage 3, to record subagents' models, efforts and tokens (the event stream does not carry them).
+
+**Stop and report** on a coordination alert, a write outside the authorised directories, any
+credential exposure, or a result that would need the user's approval under the common rules.
+
+**Pass criteria.**
+1. Network works in both agents' `develop` terminals; if Neon's sandbox still has none, the provider
+   limit is recorded precisely and Claude fetches for it (no other workaround).
+2. Concurrent changes are attributed correctly in the workspace and in both additional directories.
+3. `later/` reaches both agents on continuation, announced once.
+4. Missing dependencies are reported as requirements and resolved by Claude; conversations resume.
+5. Reviews are independent and evidence-based; disagreements are settled or escalated.
+6. Subagent use, if any, is visible in the results (Codex: `spawn` items; Neon: transcript) and
+   reported.
+7. The final report says who did what, what was verified, and the run ids, models, time and tokens.
+
 ## Phase 4: practical validation (observation list)
 
 Genuine development tasks with practical value, started in Claude Code from Agent-Lab. No scripted

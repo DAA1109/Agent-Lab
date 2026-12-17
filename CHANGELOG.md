@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0: operational permission parity (2026-12-17, branch `permission-parity`)
+
+Applies the user's decisions after Stage 3 (D89–D94). Offline only: no live Codex or Neon call; the
+three-agent pilot (test plan T5) is proposed, not run. `main` holds the validated Stage 3 baseline.
+
+- **Terminal network** for both agents through their CLIs' own per-invocation settings, without
+  disabling a sandbox or bypassing approvals (D89). Codex `develop`:
+  `-c sandbox_workspace_write.network_access=true` (local `codex sandbox` probe: HTTPS works; writes
+  outside the workspace and `.git` still refused). Neon, both profiles: the session-only
+  `--settings {"permissions":{"allow":["read_url(*)"]}}`, which agy documents as opening its sandbox's
+  outbound network and which lets Neon read web pages headless (accepted by agy without a model call;
+  live effect to be confirmed). The agy driver allow-lists `--settings`; both drivers' environment
+  notes state the network each profile has.
+- **No automatic approval reviewer** (D90); requirement reporting and resolution unchanged.
+- **Change tracking in additional directories**, with the workspace's evidence and attribution rules,
+  per directory (`workspace_changes.additional_dirs`): Git-limited snapshots inside repositories,
+  metadata only (no file contents) outside Git. The orchestration system's own folders count as
+  reserved infrastructure wherever they are (D92).
+- **Directory synchronisation:** `continue` and `retry` add directories that Claude's settings
+  authorise since the task began (announced; recorded as `inherit_dirs`); `retry --add-dir`; the skill
+  passes a directory granted to one agent to the others (D91).
+- **Charter v7:** each harness decides for itself whether to use its native subagents and chooses
+  their models and efforts; optional; cross-harness participation still needs the user (D93).
+  Governance consistency review recorded (governance.md §7.5).
+- **Result schema** `xagent.result/6`; xagent 0.7.0 (D94).
+- **Docs:** governance.md §2.4 lists what still differs between the agents, by origin; architecture,
+  references and the three-agent pilot proposal (test plan T5).
+
 ## 0.6.0 (continued): Codex Stage 3 live tests (2026-12-17, branch `codex-integration`)
 
 9 live Codex calls (of 11 authorised), 0 Neon calls; details in

@@ -1,7 +1,7 @@
 # Architecture: Claude Code with external agents
 
-Status: adapter 0.5.0, charter v6 and the delegation skill (Phase 3, 2026-12-16), installed at project
-level in Agent-Lab. Governance policy: [governance.md](governance.md). Decisions and their evidence:
+Status: adapter 0.7.0, charter v7 and the delegation skill, installed at project level in Agent-Lab
+(Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0, 2026-12-17). Governance policy: [governance.md](governance.md). Decisions and their evidence:
 [decisions.md](decisions.md). Command-line contract: the skill's
 [reference/adapter.md](../src/external-agents/reference/adapter.md). Tests: [test-plan.md](test-plan.md).
 
@@ -150,16 +150,21 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
     access, tools or packages;
   - `continue --add-dir` grants further directories in the middle of a task, for example to resolve a
     requirement;
+  - `continue` and `retry` keep a run's directories and add those that Claude's settings authorise
+    since the task began, announcing them; `retry --add-dir` passes a directory granted meanwhile to
+    another agent of the task (0.7.0, D91);
+  - changes in the additional directories are tracked and attributed like the workspace's (§5);
   - effective access was verified live in Phase 2 (table below).
 - **Access profiles** are defined in the registry, and each is an allow-listed set of `agy` flags:
 
 | Profile | `agy` flags | Use |
 |---|---|---|
-| `develop` (default) | `--mode auto --sandbox` | Ordinary development. Validated live in Phase 2 (agy 1.5.32): see below. |
-| `read-only` | `--mode plan --sandbox` | Tasks whose deliverable is analysis only (verified headless on 2026-12-14) |
+| `develop` (default) | `--mode auto --sandbox --disable-slash-commands --settings {"permissions":{"allow":["read_url(*)"]}}` | Ordinary development. Validated live in Phase 2 (agy 1.5.32): see below. The `--settings` part (0.7.0, D89) gives the sandbox network; to be confirmed live |
+| `read-only` | `--mode plan --sandbox --settings {"permissions":{"allow":["read_url(*)"]}}` | Tasks whose deliverable is analysis only (verified headless on 2026-12-14) |
 
 - **Profile flag allow-list:** `--mode` (`plan`, `accept-edits`, `auto`), `--sandbox`, `--effort`,
-  `--agent`, and `--settings` (inline JSON only).
+  `--agent`, and `--settings` (inline JSON; since 0.7.0 only permission rules, and as allow rules only
+  `read_url(...)`, so a profile can open network access but never weaken the sandbox or approvals).
 - **Never allowed, whatever the registry says:** `--dangerously-skip-permissions`, `--continue`,
   `--remote-agent` and any other flag outside the allow-list.
 
@@ -176,18 +181,19 @@ runs commands headless without approval, depends on its terminal sandbox.
 | Create a new file elsewhere in the user profile | yes (agy's "non-replacing addition on a safe path") | no |
 | Write under `%TEMP%` | yes | yes |
 | Git commands that write to the repository (`git add`, `git commit`) | — | no (`.git/index.lock`: permission denied) |
-| Network | — | no (name resolution fails) |
+| Network | — | no (name resolution fails); since 0.7.0 the profiles allow every domain for URL reading, which agy documents as opening the sandbox's outbound network (to be confirmed live) |
 | `py` launcher | — | finds no Python (registry blocked); the interpreter works by path |
 
 Consequences built into the adapter: the Environment section states these limits and names the
 interpreters by path, and the charter (since v3) asks the agent to report a requirement instead of
 attempting an action that would be refused (live P3: it did). Claude compensates for such a limit by
-doing the step on request. Git administration and dependency installation are blocked by the sandbox
-itself, which backs up the reservation for Claude but is not relied on.
+doing the step on request. Git writes are blocked by the sandbox itself, which backs up the reservation
+for Claude but is not relied on. Dependency installation was blocked too while the sandbox had no
+network; since 0.7.0 it is reserved by instruction and detection only, for Neon and Codex alike (D94).
 
 ## 5. Governance: instruction, detection, limits
 
-**Instruction.** The charter (`config/charter.md`, version 4) is placed before every brief. It sets out:
+**Instruction.** The charter (`config/charter.md`, version 7) is placed before every brief. It sets out:
 - the roles: Claude's organisational duties, the agent's role as set in the brief, its own judgement,
   tools and subagents, and how disagreements are settled;
 - the common rules, which bind every agent, Claude included, and the project instruction files;
@@ -209,7 +215,16 @@ after the run, plus the files changed by any commits made during the run. These 
   `.gitattributes`, `.gitmodules`), dependencies (`requirements*.txt`, lock files, `environment*.yml`),
   development environment (`.python-version`, `.devcontainer/`) and shared tooling
   (`.pre-commit-config.yaml`);
-- any file changed during a `read-only` run.
+- any file changed during a `read-only` run;
+- files of the orchestration system itself, by location (the running skill folder and the source
+  folder its install manifest names), wherever they are (0.7.0).
+
+**Additional directories (0.7.0, D92).** Each additional directory is compared as well, with the same
+events and attribution: inside a Git repository by a Git snapshot limited to that directory (plus the
+repository's Git state), otherwise by file metadata only (path, size, modification time; no file
+contents; at most 20,000 files, else reported as not tracked). Directories inside the workspace's
+repository or inside another listed directory, and the adapter's own records, are not scanned again.
+Results are in `workspace_changes.additional_dirs`, and findings name their directory.
 
 A project's own deliverables are not events: `.github/` workflows, containers, infrastructure code and
 the like (governance revision; before it, `.github/` and all manifests were flagged). Project manifests
@@ -234,8 +249,8 @@ confirmed in live A1). Every changed path is listed, split into `agent_paths` an
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
 
-1. Under `develop` the sandbox happens to block Git writes and network access from Neon's terminal
-   (Phase 2, H9 and P2b), so `git commit` and `pip install` fail there. This is a property of agy's
+1. Under `develop` the sandbox happens to block Git writes from Neon's terminal (Phase 2, H9), so
+   `git commit` fails there; until 0.7.0 it also had no network (P2b), so `pip install` failed too. This is a property of agy's
    sandbox, not a rule of ours: a profile without `--sandbox`, or a future agy version, would not block
    them, and nothing blocks Neon's file tools from editing an infrastructure file. The adapter detects
    such changes afterwards, and Claude handles the consequences.
