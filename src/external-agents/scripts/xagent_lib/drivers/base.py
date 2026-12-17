@@ -54,8 +54,11 @@ class AgentReport:
     runner subtracts the conversation's earlier totals in the latter case.
 
     limitations are findings from the CLI's own records (a transcript, an event stream,
-    fields of a JSON result). evidence lists the agent's state-changing actions, one per
-    line, for change attribution; evidence_checked says whether that source could be read.
+    fields of a JSON result). actions are the agent's state-changing actions, with the paths
+    they name and their outcomes, for change attribution (attribution.Action); evidence is the
+    same as text, one line per action that may have changed something. evidence_checked says
+    whether that source could be read and covers all of the agent's actions (False when, for
+    example, subagents worked whose actions it does not hold; evidence_gap says why).
     evidence_summary is recorded as the result's "transcript" field. extra holds
     driver-specific result fields.
     """
@@ -71,6 +74,7 @@ class AgentReport:
     num_turns: int | None = None
     denied_actions: list[str] = field(default_factory=list)
     limitations: list[dict] = field(default_factory=list)
+    actions: list = field(default_factory=list)        # attribution.Action
     evidence: str = ""
     evidence_checked: bool = False
     evidence_summary: dict = field(default_factory=dict)

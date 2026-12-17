@@ -85,8 +85,11 @@ From the `codex exec --json` event stream (live):
 - `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
 - The final message is cross-checked against the `-o` last-message file.
 
-Change attribution uses Codex's file changes and state-changing commands. When subagents worked, a
-change the main agent's actions do not name is "unknown", not "unattributed": it may be theirs.
+Change attribution (attribution 2, 0.8.0): a completed `file_change` names its files by absolute path
+and makes them `agent`; a failed or declined one is an attempt, not evidence. State-changing commands
+(`command_execution`, run in the workspace unless they change directory; read-only parts dropped) and
+Codex's report give only `possible`. When subagents worked, a change the main agent's actions do not
+name is "unknown", not "unattributed": it may be theirs.
 
 ## Subagents
 
@@ -95,7 +98,7 @@ them, and choose their models and efforts natively (live: two in parallel, `gpt-
 `medium`, chosen and stated by Codex); their work counts as Codex's. They inherit Codex's sandbox
 (live). Codex 0.178.0 tells its model not to spawn subagents unless the user, AGENTS.md or a skill
 explicitly asks (`multi_agent_mode`), so say so in the brief when parallel subagent work is wanted.
-Their actions reach xagent only through Codex's report (attribution `self_report`).
+Their actions reach xagent only through Codex's report (evidence `self_report`, class `possible`).
 
 ## Timing guidance
 

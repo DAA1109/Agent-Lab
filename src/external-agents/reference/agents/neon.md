@@ -47,8 +47,21 @@ Neon about them.
 Neon has native subagents and uses them headless (observed, P3-L2b: tool `invoke_subagent`, type
 `research`, two run in parallel in plan mode; their results come back as system messages in its
 transcript). Tell Neon in the brief when it may organise subagents. The charter asks it to report their
-work and changes as its own. Whether subagents keep transcripts of their own that the adapter cannot
-see is not established, so attribution of a subagent's file changes may rest on Neon's report.
+work and changes as its own. Each subagent works in a conversation of its own (the `invoke_subagent`
+result names its `conversationId`), whose steps are not in Neon's transcript and which xagent does not
+read. A run with subagents therefore has an incomplete record: a change without evidence is "unknown",
+not "unattributed", and Neon's report (class `possible`) is the only trace of a subagent's edits.
+
+Change attribution (attribution 2, 0.8.0): agy records no tool-call identifiers, so each tool call is
+paired with its result step by order: one result step per call, in the calls' order, numbered directly
+after the call step (so in all 148 call steps of the 15 conversations checked). The pairing is checked
+first (count, numbering, a result's kind, the path an `edit_file` result or a denial names); where it
+is inconsistent, or where results of different outcomes could have been exchanged, the outcome stays
+`unknown` (`pairing`: `unpaired` or `ambiguous`), so the file is at most `possible`. A `write_file` or
+`edit_file` (absolute `Path`) whose result reliably succeeded makes the file `agent`; an `ERROR` result,
+including a soft denial, is an attempt, not evidence. `run_command` (`CommandLine`, run in the workspace
+unless it changes directory) gives only `possible`. The transcript summary counts the bases
+(`pairing`) and any `unpaired_steps`.
 
 ## Timing guidance
 

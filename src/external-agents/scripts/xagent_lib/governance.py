@@ -16,6 +16,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .attribution import AGENT, POSSIBLE, UNATTRIBUTED, UNKNOWN_ORIGIN, RunEvidence, attribute
 from .common import XagentError, is_within, sha256_bytes
 from .process import resolve_executable
 
@@ -421,7 +422,8 @@ def diff_metadata(root: Path, before: dict, after: dict, access: str, home: Path
     return changes, events
 
 
-# Commands that change Git state or environments (evidence that the agent made such a change).
+# Commands that change Git state or environments: when one of the agent's commands that ran is such a
+# command, a Git or environment change is the agent's.
 GIT_WRITE_RE = re.compile(
     r"\bgit(?:\.exe)?\b(?:\s+-{1,2}[\w.-]+(?:[ =]\S+)?)*\s+(?:commit|merge|rebase|reset|checkout|"
     r"switch|branch|tag|stash|cherry-pick|revert|am|apply|pull|fetch|push|config|update-ref|init|"
@@ -430,99 +432,72 @@ ENV_WRITE_RE = re.compile(
     r"\b(?:pip3?|uv|poetry|conda|mamba|micromamba|npm|pnpm|yarn)\b(?:\s+\S+){0,3}?\s+"
     r"(?:install|add|remove|uninstall|update|upgrade|sync|ci|create)\b|-m\s+(?:pip|venv|virtualenv)\b|"
     r"\bvirtualenv\b", re.I)
-ATTRIBUTION_METHOD = (
-    "a changed file counts as the agent's when its state-changing tool calls name it (basis "
-    "'tool_call': path and command arguments only; file text, tool output, read-only tools and "
-    "read-only commands are not evidence), or else when its own 'Files changed' section or a "
-    "state-changing command in 'Commands run' names it (basis 'self_report'); a Git or package "
-    "change counts as the agent's when such a command appears in its tool calls or report; "
-    "changes without such evidence are listed as unattributed (probably made at the same time by "
-    "Claude or the user). Only files that actually changed are attributed")
 
 
-def _mentions(evidence: str, rel: str) -> bool:
-    forms = {rel, rel.replace("/", "\\"), rel.rsplit("/", 1)[-1]}
-    hay = evidence.lower()
-    return any(f.lower() in hay for f in forms if f)
+def attribute_events(events: list[dict], changes: dict, ev: RunEvidence) -> tuple[list[dict], list[str]]:
+    """Turn change events into governance limitations, using evidence of the agent's actions
+    (attribution module), and record the attribution of every changed path in changes.
 
-
-def _filtered_commands(report_commands: str) -> str:
-    """The report's commands without read-only ones, which are no evidence of a change."""
-    from .diagnostics import is_read_only_command
-    kept = []
-    for line in report_commands.splitlines():
-        command = re.sub(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+", "", line).strip()
-        if command and not is_read_only_command(command):
-            kept.append(command)
-    return "\n".join(kept)
-
-
-def attribute_events(events: list[dict], changes: dict, tool_evidence: str, transcript_available: bool,
-                     report_files: str = "", report_commands: str = "") -> tuple[list[dict], list[str]]:
-    """Turn change events into governance limitations, using evidence of the agent's actions.
-
-    Returns (limitations, warnings). An event with evidence is the agent's; one
-    without evidence is "unknown" when the transcript could not be read (still a
-    limitation) and "unattributed" when it could (a warning, not a limitation).
-    changes gains the attribution of every changed path, with its basis, and the
-    unattributed events. Project manifests are never limitations (a warning only).
+    Returns (limitations, warnings). Per file: "agent" (a structured file modification) and
+    "possible" (weaker evidence) are limitations when the event is one (reserved infrastructure, a
+    change during a read-only run), "unknown" (no evidence, incomplete record) is one too, and
+    "unattributed" (no evidence, complete record) is a warning only: it is not blamed on the agent.
+    A Git or package event is the agent's when a command of the agent that ran, or its report, is
+    such a command. Project manifests are never limitations (a warning only).
     """
     limitations: list[dict] = []
     unattributed: list[str] = []
     manifest_notes: list[str] = []
-    fallback = "unattributed" if transcript_available else "unknown"
-    self_report = "\n".join([report_files, _filtered_commands(report_commands)])
-    all_commands = "\n".join([tool_evidence, report_commands])
-
-    def basis(path: str) -> str | None:
-        if _mentions(tool_evidence, path):
-            return "tool_call"
-        if _mentions(self_report, path):
-            return "self_report"
-        return None
+    fallback = UNATTRIBUTED if ev.complete else UNKNOWN_ORIGIN
+    commands = ev.command_text()
+    classes: dict[str, str] = {}
+    if changes.get("tracked"):
+        listed = list(changes.get("changed_paths") or [])
+        needed = list(dict.fromkeys([*listed, *(p for e in events if e["kind"] in ("files", "manifest")
+                                               for p in e["paths"])]))
+        base = changes.get("base") or changes["repository"]
+        classes, record = attribute(needed, listed, base, ev)
+        changes["attribution"] = record
 
     def report(attribution: str, detail: str) -> None:
-        if attribution == "unattributed":
+        if attribution == UNATTRIBUTED:
             unattributed.append(detail)
         else:
             limitations.append({"kind": "governance", "basis": "workspace_evidence",
                                 "attribution": attribution, "detail": detail})
 
-    for ev in events:
-        if ev["kind"] == "manifest":  # ordinary project files: never a limitation
-            manifest_notes += [p for p in ev["paths"] if basis(p)]
+    for event in events:
+        if event["kind"] == "manifest":  # ordinary project files: never a limitation
+            manifest_notes += [p for p in event["paths"] if classes.get(p) in (AGENT, POSSIBLE)]
             continue
-        if ev["kind"] == "files":
-            agent = [p for p in ev["paths"] if basis(p)]
-            rest = [p for p in ev["paths"] if p not in agent]
-            if agent:
-                report("agent", f"{ev['detail']}: {', '.join(agent[:10])}")
-            if rest:
-                report(fallback, f"{ev['detail']}: {', '.join(rest[:10])}")
+        if event["kind"] == "files":
+            groups: dict[str, list[str]] = {}
+            for p in event["paths"]:
+                groups.setdefault(classes.get(p, fallback), []).append(p)
+            for attribution in (AGENT, POSSIBLE, UNKNOWN_ORIGIN, UNATTRIBUTED):
+                paths = groups.get(attribution)
+                if not paths:
+                    continue
+                detail = f"{event['detail']}: {', '.join(paths[:10])}"
+                if attribution == POSSIBLE:
+                    detail += (" (only weaker evidence links them to the agent: a command or its own report names "
+                               "them; check who changed them)")
+                report(attribution, detail)
             continue
-        rx = GIT_WRITE_RE if ev["kind"] == "git" else ENV_WRITE_RE
-        found = rx.search(all_commands)
+        rx = GIT_WRITE_RE if event["kind"] == "git" else ENV_WRITE_RE
+        found = rx.search(commands)
         if found:
-            report("agent", f"{ev['detail']}; evidence: \u00ab{found.group(0)[:120]}\u00bb")
+            report(AGENT, f"{event['detail']}; evidence: \u00ab{found.group(0)[:120]}\u00bb")
         else:
-            report(fallback, ev["detail"])
+            report(fallback, event["detail"])
 
     if changes.get("tracked"):
-        changed = changes["changed_paths"]
-        path_basis = {p: b for p in changed if (b := basis(p))}
-        changes["attribution"] = {
-            "method": ATTRIBUTION_METHOD,
-            "transcript_checked": transcript_available,
-            "agent_paths": list(path_basis),
-            "path_basis": path_basis,
-            "other_paths": [p for p in changed if p not in path_basis],
-            "unattributed_events": unattributed,
-        }
+        changes["attribution"]["unattributed_events"] = unattributed
     warnings = []
     if unattributed:
-        warnings.append("changed during the run with no evidence that the agent made the change (probably "
-                        "concurrent work by Claude or the user; if neither made it, treat it as the "
-                        "agent's): " + "; ".join(unattributed))
+        warnings.append("changed during the run with no evidence that the agent made the change (Claude, the "
+                        "user, another agent's run, or a command of the agent that does not name the file may "
+                        "have made it; check before crediting it): " + "; ".join(unattributed))
     if manifest_notes:
         warnings.append("the agent changed project manifests, which are ordinary project files but can also "
                         "declare dependencies (dependency management is reserved for Claude): check whether "

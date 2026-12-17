@@ -499,7 +499,8 @@ class CodexRunTests(unittest.TestCase):
         r = sb.run_codex(scenario="edit_file")
         self.assertEqual(r.code, 0, r.stdout)
         attribution = r.data["workspace_changes"]["attribution"]
-        self.assertEqual(attribution["path_basis"].get("feature.py"), "tool_call")
+        self.assertEqual(attribution["path_basis"].get("feature.py"), "file_edit")
+        self.assertEqual(attribution["agent_paths"], ["feature.py"])
 
     def test_codex_configuration_folder_is_reserved(self):
         sb = self.sb()

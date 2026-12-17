@@ -26,6 +26,7 @@ Other environment variables:
   FAKE_AGY_PROJECT_PYTHON  interpreter checked by scenario toml_export (default .venv/Scripts/python.exe)
   FAKE_AGY_ENV_PROBE  comma-separated variable names whose values are added to FAKE_AGY_ARGV_OUT
   FAKE_AGY_WRITE_DIR  folder the scenario edit_add_dir writes in (an additional directory)
+  FAKE_AGY_PLAN      scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
 """
 
 from __future__ import annotations
@@ -117,6 +118,72 @@ def tool_result(content: str, error: str | None = None) -> dict:
     if error is not None:
         step.update(status="ERROR", error=error)
     return step
+
+
+def denial(tool: str, target: str) -> str:
+    """The error text observed for a soft-denied action (Phase 2, P2)."""
+    return f'permission check failed for {tool} "{target}": user denied permission for {tool}({target})'
+
+
+def wait_for(path: str, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while not Path(path).exists():
+        if time.monotonic() > deadline:
+            raise SystemExit(f"fake agy: timed out waiting for {path}")
+        time.sleep(0.05)
+
+
+def run_plan(model: str, plan: dict, steps: list[dict]) -> str:
+    """Scenario "plan" (FAKE_AGY_PLAN): steps for concurrent-work and attribution tests, recorded in
+    the observed transcript format (each tool call followed by its result step).
+
+    edit {path, text, status}: write_file (the file written only when status is completed; failed:
+    an ERROR result; declined: the observed denial); command {command, creates: {path: text},
+    status, exit_code}: run_command, the files it creates written unless declined; read {path}:
+    read_file; subagent {creates}: invoke_subagent, files written by the subagent (not in this
+    transcript); wait_for {path} / touch {path}: synchronisation with the test. Returns the reply."""
+    for step in plan.get("steps", []):
+        op = step["op"]
+        status = step.get("status", "completed")
+        if op == "wait_for":
+            wait_for(step["path"], step.get("timeout", 30))
+        elif op == "touch":
+            Path(step["path"]).write_text("x", encoding="utf-8")
+        elif op == "edit":
+            path = Path(step["path"]).resolve()
+            if status == "completed":
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(step.get("text", "x\n"), encoding="utf-8")
+                result = tool_result("Created file.")
+            elif status == "declined":
+                result = tool_result("Encountered error in step execution", error=denial("write_file", str(path)))
+            else:
+                result = tool_result("Encountered error in step execution", error="target content not found")
+            steps[-1:-1] = [tool_call(model, "write_file", Path=str(path), Content=step.get("text", "x\n"),
+                                      Overwrite=True), result]
+        elif op == "command":
+            if status == "declined":
+                result = tool_result("Encountered error in step execution", error=denial("command", step["command"]))
+            else:
+                for name, text in (step.get("creates") or {}).items():
+                    Path(name).parent.mkdir(parents=True, exist_ok=True)
+                    Path(name).write_text(text, encoding="utf-8")
+                code = step.get("exit_code", 0 if status == "completed" else 1)
+                result = {**tool_result(f"Command exited with code {code}."), "exit_code": str(code)}
+            steps[-1:-1] = [tool_call(model, "run_command", CommandLine=step["command"], WaitMsBeforeAsync=5000,
+                                      toolSummary="Run it"), result]
+        elif op == "read":
+            steps[-1:-1] = [tool_call(model, "read_file", Path=str(Path(step["path"]).resolve())),
+                            tool_result("(file text)")]
+        elif op == "subagent":
+            for name, text in (step.get("creates") or {}).items():
+                Path(name).write_text(text, encoding="utf-8")
+            steps[-1:-1] = [tool_call(model, "invoke_subagent", Model="inherit", Prompt="Help.", Role="Helper",
+                                      TypeName="general"),
+                            tool_result('Created the following subagent: {"conversationId": '
+                                        '"0b5c6a1e-1111-4222-8333-944455556666"}')]
+    return (reply().replace("## Files changed\nnone", "## Files changed\n" + plan.get("files_changed", "none"))
+            .replace("## Commands run\nnone", "## Commands run\n" + plan.get("commands_run", "none")))
 
 
 def git(*args: str) -> None:
@@ -414,6 +481,8 @@ def main() -> int:
                 .replace("## Files changed\nnone", "## Files changed\n- inventory/export.py\n- tests/test_export.py")
                 .replace("## Commands run\nnone", f"## Commands run\n- `{' '.join(check)}`\n"
                          f"- `{' '.join(test_cmd)}` ({outcome})"))
+    elif scenario == "plan":
+        response = run_plan(model, json.loads(Path(os.environ["FAKE_AGY_PLAN"]).read_text(encoding="utf-8")), steps)
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")

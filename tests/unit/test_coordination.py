@@ -31,7 +31,7 @@ class HandoverTests(unittest.TestCase):
         self.assertEqual(len(d["handovers"]), 1)
         self.assertEqual(d["handovers"][0]["severity"], "handover")
         self.assertIn("review and commit feature.py", d["handovers"][0]["text"])
-        self.assertEqual(d["workspace_changes"]["attribution"]["path_basis"], {"feature.py": "tool_call"})
+        self.assertEqual(d["workspace_changes"]["attribution"]["path_basis"], {"feature.py": "file_edit"})
         entry = json.loads((sb.home / "runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual((entry["handover_count"], entry["requirement_severities"]), (1, []))
 
@@ -107,7 +107,7 @@ class IncompleteTests(unittest.TestCase):
         self.assertEqual([h["severity"] for h in r.data["handovers"]], ["handover"])
         attribution = r.data["workspace_changes"]["attribution"]
         self.assertEqual(attribution["path_basis"],
-                         {"inventory/export.py": "tool_call", "tests/test_export.py": "tool_call"})
+                         {"inventory/export.py": "file_edit", "tests/test_export.py": "file_edit"})
 
 
 class PurposeTests(unittest.TestCase):
@@ -327,10 +327,13 @@ class AttributionEvidenceTests(unittest.TestCase):
             self.assertFalse(ro(command), command)
 
     def test_self_reported_change(self):
+        """A change only the agent's report names is linked to it by weaker evidence ("possible"),
+        not attributed (attribution 2: a report is a claim, not a record of a modification)."""
         sb = Sandbox(self)
         r = sb.run(scenario="self_reported_edit")
         attribution = r.data["workspace_changes"]["attribution"]
         self.assertEqual(attribution["path_basis"], {"report_only.txt": "self_report"})
+        self.assertEqual((attribution["agent_paths"], attribution["possible_paths"]), ([], ["report_only.txt"]))
 
     def test_read_only_mentions_leave_a_change_unattributed(self):
         sb = Sandbox(self)

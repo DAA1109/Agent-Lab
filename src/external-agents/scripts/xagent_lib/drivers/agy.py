@@ -167,12 +167,21 @@ class AgyDriver(Driver):
                                      ctx.before.get("transcript_offset", 0))
         findings, summary = transcript_findings(transcript, ctx.requested_model)
         report.limitations = findings + json_denial_findings(data)
+        report.actions = list(transcript.get("actions") or [])
         report.evidence = transcript.get("evidence") or ""
-        report.evidence_checked = bool(transcript.get("available"))
+        subagents = transcript.get("subagents") or []
+        # A subagent works in a conversation of its own (observed, P3-L2b: invoke_subagent returns its
+        # conversation id), whose steps are not in this transcript: with subagents at work, a change
+        # Neon's own tool calls do not name may be theirs, so it is "unknown", not "unattributed".
+        report.evidence_checked = bool(transcript.get("available")) and not subagents
         report.evidence_summary = summary
         if not summary.get("available"):
             report.evidence_gap = ("transcript unavailable, so denied steps and the model used could not be "
                                    f"verified: {summary.get('reason')}")
+        elif subagents:
+            report.evidence_gap = (f"{len(subagents)} Neon subagent(s) worked in this run; their actions are in "
+                                   "conversations of their own, which xagent does not read, so a change Neon's own "
+                                   "tool calls do not name is reported as of unknown origin")
         return report
 
     def version(self, exe: list[str], env: dict[str, str] | None = None) -> tuple[str | None, str | None]:
