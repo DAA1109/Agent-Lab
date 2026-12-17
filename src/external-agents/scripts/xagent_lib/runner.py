@@ -25,6 +25,7 @@ from .diagnostics import (
     REQUIRED_SECTIONS, heuristic_findings, meaningful, parse_requirements, parse_status, split_sections,
     suspect_cause,
 )
+from .attribution import RunEvidence
 from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
                          take_snapshot)
 from .process import ProcResult, child_environment, resolve_executable, run_process
@@ -304,15 +305,14 @@ def _open_requirements(result: dict | None) -> list[str]:
             if r.get("severity") in ("blocking", "quality", "unspecified")]
 
 
-def additional_dir_changes(diffs: list[tuple[dict, list[dict]]], report, report_files: str, report_commands: str,
+def additional_dir_changes(diffs: list[tuple[dict, list[dict]]], ev: RunEvidence,
                            limitations: list[dict], warnings: list[str]) -> list[dict]:
     """Attribute the changes in each additional directory with the same evidence rules as the
     workspace's, labelling every finding with its directory."""
     out = []
     for dir_changes, dir_events in diffs:
         label = f"in additional directory {dir_changes['directory']}"
-        findings, dir_warnings = attribute_events(dir_events, dir_changes, report.evidence,
-                                                  report.evidence_checked, report_files, report_commands)
+        findings, dir_warnings = attribute_events(dir_events, dir_changes, ev)
         for finding in findings:
             finding["detail"] = f"{label}: {finding['detail']}"
             finding["directory"] = dir_changes["directory"]
@@ -586,17 +586,21 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
             and (report.denied_actions or any(l["kind"] == "permission" for l in limitations))):
         requirements.append(denial_stop_requirement(report.denied_actions, limitations))
 
+    # Change attribution (attribution 2): the agent's own actions, from its CLI's record, with
+    # the paths they name and their outcomes; the same rules for every agent and directory.
+    ev = RunEvidence(actions=list(report.actions), complete=report.evidence_checked,
+                     workspace=str(spec.workspace), roots=[str(spec.workspace), *spec.add_dirs],
+                     report_files=report_files, report_commands=report_commands,
+                     gap=None if report.evidence_checked else report.evidence_gap)
     changes, events = diff_snapshots(before, after, spec.access, home, git)
-    g_findings, g_warnings = attribute_events(events, changes, report.evidence, report.evidence_checked,
-                                              report_files, report_commands)
+    g_findings, g_warnings = attribute_events(events, changes, ev)
     limitations += g_findings
     warnings += g_warnings
     if not changes.get("tracked"):
         warnings.append(changes["reason"])
     if spec.add_dirs:
         changes["additional_dirs"] = extra_notes + additional_dir_changes(
-            diff_dirs(extra_before, extra_after, spec.access, home, git), report, report_files,
-            report_commands, limitations, warnings)
+            diff_dirs(extra_before, extra_after, spec.access, home, git), ev, limitations, warnings)
 
     if error is None and not requirements and any(l["kind"] == "permission" for l in limitations):
         warnings.append("denied or blocked actions were detected but the agent reported no requirement; "

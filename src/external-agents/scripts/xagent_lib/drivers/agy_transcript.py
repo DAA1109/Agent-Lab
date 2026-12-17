@@ -1,9 +1,15 @@
 """The Antigravity CLI's conversation transcript: denied or unfinished steps, the model
-used, and the agent's state-changing tool calls (evidence for change attribution).
+used, and the agent's actions with their outcomes (evidence for change attribution).
 
 Format observed with agy 1.5.32: one JSON object per step; the agent's actions are the
 tool_calls of PLANNER_RESPONSE steps, with every argument value JSON-encoded as a string;
-tool results are GENERIC steps (status DONE, or ERROR with an "error" field).
+tool results are the GENERIC steps that follow, one per call and in the calls' order (observed
+in all 172 planner steps of the pilot's 15 conversations), with status DONE, RUNNING (a
+command left running in the background) or ERROR with an "error" field ("file does not exist",
+or "permission check failed ...: user denied permission" for a refused action). A file tool's
+Path is absolute. run_command has no working-directory argument: commands run in the workspace.
+Native subagents (invoke_subagent) work in conversations of their own, whose steps are not in
+this transcript.
 """
 
 from __future__ import annotations
@@ -14,6 +20,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from ..attribution import (COMMAND, FAILED, FILE_EDIT, NOT_RUN, RECORD, SUCCEEDED, TOOL, UNKNOWN, Action,
+                           action_counts, evidence_text)
 from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command
 
 
@@ -22,14 +30,25 @@ MAX_EVIDENCE_CHARS = 2_000_000
 DENY_STATUS_RE = re.compile(r"DENI|REJECT|BLOCK|PERMISSION|DISALLOW|FORBID", re.I)
 MAX_TOOL_ERROR_SAMPLES = 5
 
-# Step types not listed here are kept whole as evidence, in case a later agy version
+# Step types not listed here are kept whole as evidence (as text), in case a later agy version
 # records actions differently.
 KNOWN_STEP_TYPES = {"USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE"}
-# Tools that only read: their arguments are no evidence that the agent changed anything.
+# Tools that only read: no evidence that the agent changed anything.
 READ_ONLY_TOOL_RE = re.compile(r"^(?:read|view|list|grep|find|search|get|fetch|open)(?:_|$)", re.I)
+# agy's own task-list and background-task tools: they change no project file.
+INTERNAL_TOOLS = {"update_steps", "manage_task"}
+SUBAGENT_TOOL = "invoke_subagent"
+SUBAGENT_ID_RE = re.compile(r'"conversationId"\s*:\s*"([A-Za-z0-9-]{8,100})"')
+# Tools that modify the files their path arguments name (observed: write_file, edit_file).
+FILE_TOOL_RE = re.compile(r"^(?:write|edit|create|delete|remove|move|rename|copy|replace|append|insert|patch|"
+                          r"apply)(?:_|$)", re.I)
+PATH_ARG_RE = re.compile(r"^(?:path|paths|file|files|file_?path|target_?file|absolute_?path|destination|dest|"
+                         r"new_?path|old_?path|source|src)$", re.I)
+CWD_ARG_RE = re.compile(r"^(?:cwd|working_?dir(?:ectory)?)$", re.I)
 # Arguments that carry file text rather than a path or a command (write_file Content,
-# edit_file Target and Replacement, ArtifactMetadata). File text often names other files.
-CONTENT_ARG_RE = re.compile(r"content|metadata|replacement|instruction|summary|description|^target$", re.I)
+# edit_file Target, Replacement and Edits, ArtifactMetadata). File text often names other files.
+CONTENT_ARG_RE = re.compile(r"content|metadata|replacement|instruction|summary|description|edits|^target$|^steps$",
+                            re.I)
 _COMMAND_ARG_RE = re.compile(r"^(?:commandline|command|cmd)$", re.I)
 
 
@@ -42,30 +61,69 @@ def _decode_arg(value: Any) -> Any:
     return value
 
 
-def tool_call_evidence(item: dict) -> list[str]:
-    """One line per state-changing tool call of a transcript step: the tool name and its
-    path and command arguments, with file text, read-only tools and read-only commands
-    left out."""
-    lines = []
-    for call in item.get("tool_calls") or []:
-        if not isinstance(call, dict):
-            continue
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [v for v in value if isinstance(v, str)]
+    return []
+
+
+def outcome(result: dict | None, command: bool) -> str:
+    """The outcome of a tool call from its result step (None: no result recorded)."""
+    if result is None:
+        return UNKNOWN
+    status = str(result.get("status") or "")
+    error = str(result.get("error") or "")
+    if status == "DONE" and not error:
+        if command:
+            code = str(result.get("exit_code") or "").strip()
+            return SUCCEEDED if code in ("", "0") else FAILED   # it ran; a script may still have written
+        return SUCCEEDED
+    if DENY_STATUS_RE.search(status) or DENIAL_ERROR_RE.search(error):
+        return NOT_RUN
+    if not error and status in ("RUNNING", "PENDING", ""):
+        return UNKNOWN
+    return FAILED
+
+
+def tool_call_actions(item: dict, results: list[dict] | None, ref: str) -> tuple[list[Action], list[dict]]:
+    """The state-changing actions of one PLANNER_RESPONSE step and the subagents it started.
+
+    results are its result steps in the calls' order (None when they cannot be paired). Read-only
+    tools, read-only commands and agy's internal tools are left out; file text is never read as a
+    path."""
+    actions: list[Action] = []
+    subagents: list[dict] = []
+    calls = [c for c in item.get("tool_calls") or [] if isinstance(c, dict)]
+    for n, call in enumerate(calls):
         name = str(call.get("name") or "")
-        if READ_ONLY_TOOL_RE.match(name):
-            continue
         args = call.get("args")
         args = args if isinstance(args, dict) else {"args": args}
-        command = next((_decode_arg(v) for k, v in args.items() if _COMMAND_ARG_RE.match(str(k))), None)
-        if isinstance(command, str) and is_read_only_command(command):
+        decoded = {str(k): _decode_arg(v) for k, v in args.items()}
+        result = results[n] if results is not None and n < len(results) else None
+        cref = f"{ref}, call {n + 1}" if len(calls) > 1 else ref
+        if name == SUBAGENT_TOOL:
+            found = SUBAGENT_ID_RE.search(str((result or {}).get("content") or ""))
+            subagents.append({"conversation_id": found.group(1) if found else None, "role": decoded.get("Role"),
+                              "type": decoded.get("TypeName"), "ref": cref})
             continue
-        parts = []
-        for key, value in args.items():
-            if CONTENT_ARG_RE.search(str(key)):
-                continue
-            value = _decode_arg(value)
-            parts.append(f"{key}={value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}")
-        lines.append(f"{name} " + " ".join(parts))
-    return lines
+        if READ_ONLY_TOOL_RE.match(name) or name in INTERNAL_TOOLS:
+            continue
+        cwd = next((v for k, v in decoded.items() if CWD_ARG_RE.match(k) and isinstance(v, str)), None)
+        command = next((v for k, v in decoded.items() if _COMMAND_ARG_RE.match(k)), None)
+        if isinstance(command, str):
+            if not is_read_only_command(command):
+                actions.append(Action(COMMAND, outcome(result, True), tool=name, command=command, cwd=cwd, ref=cref))
+            continue
+        paths = [p for k, v in decoded.items() if PATH_ARG_RE.match(k) for p in _strings(v)]
+        if FILE_TOOL_RE.match(name) and paths:
+            actions.append(Action(FILE_EDIT, outcome(result, False), tool=name, paths=paths, cwd=cwd, ref=cref))
+            continue
+        # A tool this driver does not know: its non-text arguments may name what it changed (weak).
+        others = [p for k, v in decoded.items() if not CONTENT_ARG_RE.search(k) for p in _strings(v)]
+        actions.append(Action(TOOL, outcome(result, False), tool=name, paths=paths or others, cwd=cwd, ref=cref))
+    return actions, subagents
 
 
 def count_lines(path: Path | None) -> int:
@@ -88,7 +146,7 @@ def read_transcript(path: Path | None, offset: int) -> dict:
         return {"available": False,
                 "reason": f"transcript has {len(lines)} lines, fewer than the {offset} recorded before "
                           "the run (it may have been compacted), so this run's steps cannot be located"}
-    steps, unparsed, evidence, evidence_len = [], 0, [], 0
+    steps, unparsed, rows = [], 0, []
     for line in lines[offset:]:
         if not line.strip():
             continue
@@ -102,21 +160,37 @@ def read_transcript(path: Path | None, offset: int) -> dict:
             step["content"] = str(item.get("content") or "")[:300]
             step["error"] = str(item.get("error") or "")[:300]
             steps.append(step)
-            if evidence_len >= MAX_EVIDENCE_CHARS:
-                continue
-            # Evidence of what the agent did: its state-changing tool calls. Not evidence:
-            # the brief, the agent's thinking and prose (which may ask Claude to run a command
-            # rather than report running it), and tool output (git status output, for one,
-            # names files that Claude changed at the same time).
-            new = tool_call_evidence(item)
-            if not new and item.get("type") not in KNOWN_STEP_TYPES:
-                # A format agy 1.5.32 does not write: keep all but the thinking. Too much
-                # evidence errs towards reporting a change as the agent's (a limitation).
-                new = [json.dumps({k: v for k, v in item.items() if k != "thinking"}, ensure_ascii=False)]
-            evidence += new
-            evidence_len += sum(len(t) for t in new)
+            rows.append(item)
+    # Evidence of what the agent did: its state-changing tool calls, with the outcome of each from
+    # its result step. Not evidence: the brief, the agent's thinking and prose (which may ask
+    # Claude to run a command rather than report running it), and tool output (git status output,
+    # for one, names files that Claude changed at the same time).
+    actions: list[Action] = []
+    subagents: list[dict] = []
+    unpaired = 0
+    for i, item in enumerate(rows):
+        ref = f"step {item.get('step_index', offset + i)}"
+        calls = [c for c in item.get("tool_calls") or [] if isinstance(c, dict)]
+        if calls:
+            results = []
+            for later in rows[i + 1:]:
+                if later.get("type") != "GENERIC":
+                    break
+                results.append(later)
+            if len(results) > len(calls):   # cannot tell which result belongs to which call
+                unpaired += 1
+                results = None
+            new, started = tool_call_actions(item, results, ref)
+            actions += new
+            subagents += started
+        elif item.get("type") not in KNOWN_STEP_TYPES:
+            # A format agy 1.5.32 does not write: keep it as text, all but the thinking. It counts
+            # as weak evidence only ("possible"), never as a confirmed modification.
+            text = json.dumps({k: v for k, v in item.items() if k != "thinking"}, ensure_ascii=False)
+            actions.append(Action(RECORD, UNKNOWN, tool=f"step type {item.get('type')}", command=text, ref=ref))
     return {"available": True, "path": str(path), "steps": steps, "unparsed_lines": unparsed,
-            "evidence": "\n".join(evidence)[:MAX_EVIDENCE_CHARS]}
+            "actions": actions, "subagents": subagents, "unpaired_steps": unpaired,
+            "evidence": evidence_text(actions)[:MAX_EVIDENCE_CHARS]}
 
 
 def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[dict], dict]:
@@ -158,4 +232,11 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
         summary["tool_error_samples"] = tool_errors[:MAX_TOOL_ERROR_SAMPLES]
     if transcript.get("unparsed_lines"):
         summary["unparsed_lines"] = transcript["unparsed_lines"]
+    summary["actions"] = action_counts(transcript.get("actions") or [])
+    if transcript.get("subagents"):
+        summary["subagents"] = transcript["subagents"]
+    if transcript.get("unpaired_steps"):
+        # Steps with more results than tool calls: their actions count with an unknown outcome
+        # (weaker evidence), never as confirmed modifications.
+        summary["unpaired_steps"] = transcript["unpaired_steps"]
     return findings, summary

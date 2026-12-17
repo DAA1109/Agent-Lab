@@ -225,7 +225,8 @@ class CodexDriver(Driver):
                            + f"; requested {ctx.requested_model}")})
 
         subagents = reading.subagent_records()
-        report.evidence = "\n".join(actions["evidence"])
+        report.actions = actions["actions"]
+        report.evidence = actions["evidence"]
         # The stream holds the main agent's actions only. With subagents at work, a change it
         # does not name may be theirs, so it is "unknown", not "unattributed".
         report.evidence_checked = not subagents

@@ -26,6 +26,7 @@ import re
 from collections import Counter
 from typing import Any
 
+from ..attribution import COMMAND, FAILED, FILE_EDIT, NOT_RUN, SUCCEEDED, TOOL, UNKNOWN, Action, evidence_text
 from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command
 
 
@@ -230,8 +231,14 @@ class StreamReading:
         return total, warnings
 
     def actions(self, final_ok: bool) -> dict:
-        """Commands, file changes and other tool calls: evidence, refusals and errors."""
-        evidence, limitations, declined, tool_errors = [], [], [], []
+        """Commands, file changes and other tool calls: the agent's actions with their outcomes
+        (evidence for change attribution), refusals and errors.
+
+        A completed file_change names the exact files it changed (absolute paths, live in the
+        DCGG LP pilot) and is the reliable evidence. A command item carries no working directory:
+        commands run in the workspace (-C), unless the command itself changes directory."""
+        acts: list[Action] = []
+        limitations, declined, tool_errors = [], [], []
         commands = Counter()
         file_changes: Counter = Counter()
         changed_paths: list[str] = []
@@ -245,6 +252,12 @@ class StreamReading:
                 command = str(item.get("command") or "")
                 inner = inner_command(command)
                 commands["run" if status != "declined" else "declined"] += 1
+                if not is_read_only_command(inner):
+                    exit_code = item.get("exit_code")
+                    result = (NOT_RUN if status == "declined" else FAILED if status == "failed"
+                              else (SUCCEEDED if exit_code in (0, None) else FAILED) if status == "completed"
+                              else UNKNOWN)
+                    acts.append(Action(COMMAND, result, tool="command_execution", command=inner, ref=item_id))
                 if status == "declined":
                     declined.append(f"command: {_text(inner, 200)}")
                     limitations.append({"kind": "permission", "basis": "event_stream",
@@ -252,8 +265,6 @@ class StreamReading:
                                                   f"exec mode): {_text(inner, 200)}",
                                         "evidence": _text(item.get("aggregated_output") or "", 200)})
                     continue
-                if not is_read_only_command(inner):
-                    evidence.append(f"command {inner}")
                 if status == "failed":
                     commands["failed"] += 1
                     output = str(item.get("aggregated_output") or "")
@@ -268,9 +279,13 @@ class StreamReading:
             elif kind == "file_change":
                 changes = [c for c in item.get("changes") or [] if isinstance(c, dict)]
                 file_changes[str(status)] += 1
+                result = {"completed": SUCCEEDED, "failed": FAILED, "declined": NOT_RUN}.get(str(status), UNKNOWN)
+                for change in changes:
+                    if isinstance(change.get("path"), str):
+                        acts.append(Action(FILE_EDIT, result, tool=f"file_change {change.get('kind')}",
+                                           paths=[change["path"]], ref=item_id))
                 if status == "completed":
                     for change in changes:
-                        evidence.append(f"file_change {change.get('kind')} {change.get('path')}")
                         if len(changed_paths) < MAX_LISTED:
                             changed_paths.append(str(change.get("path")))
                 elif status == "failed":
@@ -282,7 +297,10 @@ class StreamReading:
                 mcp += 1
                 name = f"{item.get('server')}/{item.get('tool')}"
                 if status == "completed":
-                    evidence.append(f"mcp_tool_call {name}")
+                    arguments = item.get("arguments")
+                    named = [v for v in (arguments.values() if isinstance(arguments, dict) else [])
+                             if isinstance(v, str)][:20]
+                    acts.append(Action(TOOL, SUCCEEDED, tool=f"mcp_tool_call {name}", paths=named, ref=item_id))
                 elif status == "failed":
                     message = str((item.get("error") or {}).get("message") or "")
                     if DENIAL_ERROR_RE.search(message):
@@ -313,7 +331,8 @@ class StreamReading:
             summary["tool_error_samples"] = tool_errors[:MAX_SAMPLES]
         if unfinished:
             summary["unfinished_actions"] = len(unfinished)
-        return {"evidence": evidence, "limitations": limitations, "declined": declined, "summary": summary}
+        return {"actions": acts, "evidence": evidence_text(acts), "limitations": limitations, "declined": declined,
+                "summary": summary}
 
     def error_items(self) -> tuple[list[dict], list[str], list[str]]:
         """(reroutes, warnings, other non-fatal errors) from the stream's error items."""

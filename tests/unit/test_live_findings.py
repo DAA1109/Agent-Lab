@@ -59,14 +59,17 @@ class ToolCallEvidenceTests(unittest.TestCase):
             {"name": "edit_file", "args": {"Path": json.dumps("C:\\ws\\a.py"), "Target": json.dumps("x"),
                                            "Replacement": json.dumps("import yaml")}},
             {"name": "run_command", "args": {"CommandLine": json.dumps("git commit -m 'x'")}}]}
-        lines = agy_transcript.tool_call_evidence(item)
-        self.assertEqual(len(lines), 3)                       # read_file left out
-        text = "\n".join(lines)
-        self.assertIn("Path=C:\\ws\\notes.md", text)            # decoded, single backslashes
-        self.assertIn("CommandLine=git commit -m 'x'", text)
-        for absent in ("requirements.txt", "setup.py", "import yaml"):
+        results = [{"type": "GENERIC", "status": "DONE"}, {"type": "GENERIC", "status": "DONE"},
+                   {"type": "GENERIC", "status": "DONE"}, {"type": "GENERIC", "status": "DONE", "exit_code": "0"}]
+        actions, _ = agy_transcript.tool_call_actions(item, results, "step 1")
+        self.assertEqual([(a.kind, a.tool, a.outcome) for a in actions],          # read_file left out
+                         [("file_edit", "write_file", "succeeded"), ("file_edit", "edit_file", "succeeded"),
+                          ("command", "run_command", "succeeded")])
+        self.assertEqual(actions[0].paths, ["C:\\ws\\notes.md"])              # decoded, single backslashes
+        self.assertEqual(actions[2].command, "git commit -m 'x'")
+        text = "\n".join(a.text() for a in actions)
+        for absent in ("requirements.txt", "setup.py", "import yaml"):           # file text is not evidence
             self.assertNotIn(absent, text)
-        self.assertTrue(governance._mentions(text, "notes.md"))
         self.assertTrue(governance.GIT_WRITE_RE.search(text))
 
     def test_tool_output_is_not_evidence(self, ):
