@@ -50,7 +50,7 @@ class AgentReport:
     status is SUCCESS, FAILED or INTERRUPTED when the CLI's output says so, and None when
     the output could not be read (parsed False) or does not say. agent_status keeps the
     CLI's own value for the record. usage_scope says whether usage counts this run only
-    ("run") or the whole conversation so far ("conversation", as agy reports it); the
+    ("run") or the whole conversation so far ("conversation", as agy and codex exec report it); the
     runner subtracts the conversation's earlier totals in the latter case.
 
     limitations are findings from the CLI's own records (a transcript, an event stream,

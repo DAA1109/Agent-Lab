@@ -318,6 +318,9 @@ def main() -> int:
         response = reply(files="- feature.py", requirements="- [handover] Please review and commit feature.py.")
     elif scenario == "resume":
         response = reply(status=f"completed: continued thread {thread_id}.")
+        # Like codex exec (Stage 3, L4), report the thread's cumulative usage: this turn's
+        # plus an earlier turn's, assumed to have used USAGE as well.
+        usage = {k: 2 * v for k, v in USAGE.items()}
     else:
         sys.stderr.write(f"fake codex: unknown scenario {scenario}\n")
         return 2

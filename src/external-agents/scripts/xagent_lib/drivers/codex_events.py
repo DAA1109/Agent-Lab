@@ -207,7 +207,13 @@ class StreamReading:
         return "INTERRUPTED", "no turn"
 
     def usage(self) -> tuple[dict | None, list[str]]:
-        """The run's usage: the sum of its completed turns (the main thread only)."""
+        """The thread's usage so far: the last completed turn's figures.
+
+        codex exec reports usage cumulatively over the thread (Stage 3, L4: a resumed turn
+        reported the totals of every turn of the thread, not its own), so the latest
+        turn.completed holds the totals and earlier ones must not be added to it. The runner
+        subtracts the totals recorded after the conversation's previous run.
+        """
         reported = [t["usage"] for t in self.turns if t["status"] == "completed" and t["usage"]]
         warnings = []
         missing = sum(1 for t in self.turns if t["status"] != "completed")
@@ -215,11 +221,12 @@ class StreamReading:
             warnings.append(f"token usage is missing for {missing} turn(s) that did not complete")
         if not reported:
             return None, warnings
-        total = {k: sum(int(u.get(k) or 0) for u in reported) for k in USAGE_FIELDS}
+        total = {k: int(reported[-1].get(k) or 0) for k in USAGE_FIELDS}
         total["total_tokens"] = total["input_tokens"] + total["output_tokens"]
         total["turns_counted"] = len(reported)
-        total["basis"] = ("sum of turn.completed usage in this run, main thread only (subagents excluded); "
-                          "total_tokens = input_tokens + output_tokens, computed by xagent")
+        total["basis"] = ("the last turn.completed usage of the run: codex exec reports the thread's cumulative "
+                          "totals, main thread only; total_tokens = input_tokens + output_tokens, computed by "
+                          "xagent")
         return total, warnings
 
     def actions(self, final_ok: bool) -> dict:

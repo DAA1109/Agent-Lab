@@ -98,8 +98,8 @@ def append_index(home: Path, result: dict) -> None:
 def conversation_totals(home: Path, conversation_id: str) -> tuple[dict | None, list[str]]:
     """The agent-reported usage of the latest recorded run in a conversation that reported any.
 
-    agy reports usage cumulatively over a conversation, so a continuation's own usage is its
-    totals minus these. Returns ({"run_id", "usage"} or None, warnings about records skipped).
+    agy and codex exec report usage cumulatively over a conversation, so a continuation's own
+    usage is its totals minus these. Returns ({"run_id", "usage"} or None, warnings about records skipped).
     """
     index = home / "runs.jsonl"
     if not index.is_file():

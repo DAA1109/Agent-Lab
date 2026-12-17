@@ -576,7 +576,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         "transcript": report.evidence_summary,
         # usage: this run's own; conversation_usage: the agent CLI's totals for the conversation,
         # where the CLI reports usage cumulatively over a conversation (agy, with duration_seconds
-        # and num_turns), else None.
+        # and num_turns; codex exec, per thread), else None.
         "usage": usage, "conversation_usage": conversation_usage,
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": report.agent_s, "num_turns": report.num_turns,

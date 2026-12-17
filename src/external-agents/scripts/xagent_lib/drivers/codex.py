@@ -163,7 +163,8 @@ class CodexDriver(Driver):
             warnings.append("the Codex stream had event or item types this driver does not know: "
                             + ", ".join(f"{k} x{n}" for k, n in sorted(reading.unknown_types.items()))
                             + " (the CLI's output format may have changed; they are counted, not read)")
-        report = AgentReport(parsed=reading.events > 0, warnings=warnings, usage_scope="run")
+        # codex exec reports usage cumulatively over the thread (live finding, Stage 3 L4).
+        report = AgentReport(parsed=reading.events > 0, warnings=warnings, usage_scope="conversation")
         report.conversation_id = (reading.thread_ids[0] if reading.thread_ids else None) or ctx.conversation_id
         if ctx.conversation_id and reading.thread_ids and reading.thread_ids[0] != ctx.conversation_id:
             warnings.append(f"Codex resumed thread {reading.thread_ids[0]}, not the requested "

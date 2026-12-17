@@ -165,17 +165,21 @@ class StreamReadingTests(unittest.TestCase):
         self.assertEqual(r.denied_actions, ["command: git push"])
         self.assertEqual([(l["kind"], l["basis"]) for l in r.limitations], [("permission", "event_stream")])
 
-    def test_usage_is_summed_and_total_computed(self):
+    def test_usage_is_the_last_cumulative_total_not_a_sum(self):
+        """codex exec reports the thread's cumulative usage (Stage 3, L4), so the last
+        turn.completed is the total; adding the turns would count the first one twice."""
         sb = Sandbox(self, git=False)
-        u = {"input_tokens": 100, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 20,
-             "reasoning_output_tokens": 5}
+        u1 = {"input_tokens": 100, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 20,
+              "reasoning_output_tokens": 5}
+        u2 = {k: 2 * v for k, v in u1.items()}
         text = stream({"type": "thread.started", "thread_id": "t"},
-                      {"type": "turn.started"}, {"type": "turn.completed", "usage": u},
-                      {"type": "turn.started"}, {"type": "turn.completed", "usage": u})
+                      {"type": "turn.started"}, {"type": "turn.completed", "usage": u1},
+                      {"type": "turn.started"}, {"type": "turn.completed", "usage": u2})
         r = CodexDriver().read_output(text, ctx(sb))
         self.assertEqual(r.usage["input_tokens"], 200)
         self.assertEqual(r.usage["total_tokens"], 240)
-        self.assertEqual((r.usage_scope, r.num_turns), ("run", 2))
+        self.assertEqual((r.usage_scope, r.num_turns), ("conversation", 2))
+        self.assertIn("cumulative", r.extra["codex"]["usage_basis"])
         self.assertIn("computed by xagent", r.extra["codex"]["usage_basis"])
 
     def test_turn_without_end_is_interrupted(self):
@@ -234,7 +238,7 @@ class CodexRunTests(unittest.TestCase):
         self.assertEqual(d["agent_status"], "turn.completed")
         self.assertEqual(d["task_status"], "completed")
         self.assertEqual(d["usage"]["total_tokens"], 1500)
-        self.assertIsNone(d["conversation_usage"])
+        self.assertEqual(d["conversation_usage"], d["usage"])      # a new thread: its totals are this run's
         c = d["codex"]
         self.assertEqual(c["thread_id"], d["conversation_id"])
         self.assertEqual((c["sign_in"], c["model_check"]["status"]), ("chatgpt", "no_reroute_reported"))
@@ -510,7 +514,10 @@ class CodexRunTests(unittest.TestCase):
         self.assertEqual((r.data["conversation_id"], r.data["parent_run_id"]), (thread, first.data["run_id"]))
         self.assertIn(thread, r.data["response"])
         self.assertTrue(fake["stdin"].startswith("(Follow-up message from Claude."))
-        self.assertEqual(r.data["usage"]["total_tokens"], 1500)       # this run's own (Codex reports per turn)
+        # codex exec reports the thread's totals (3000 in the fake); the run's own is the difference
+        self.assertEqual(r.data["conversation_usage"]["total_tokens"], 3000)
+        self.assertEqual(r.data["usage"]["total_tokens"], 1500)
+        self.assertEqual(r.data["usage"]["input_tokens"], 1200)
 
     def test_retry_of_a_failed_turn_resumes_the_conversation(self):
         sb = self.sb()
@@ -520,6 +527,10 @@ class CodexRunTests(unittest.TestCase):
         self.assertEqual(r.code, 0, r.stdout)
         self.assertEqual(sb.fake_argv()["parsed"]["resume"], first.data["conversation_id"])
         self.assertEqual(r.data["purpose"], "retry")
+        # No earlier run of the thread recorded usage, so this run's own share is unknown, not the totals.
+        self.assertIsNone(r.data["usage"])
+        self.assertEqual(r.data["conversation_usage"]["total_tokens"], 3000)
+        self.assertTrue(any("own usage is unknown" in w for w in r.data["warnings"]), r.data["warnings"])
 
     # sign-in and environment isolation ---------------------------------------------------------------
 
