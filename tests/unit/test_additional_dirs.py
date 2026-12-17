@@ -7,7 +7,9 @@ work wherever it is; avoid scanning unrelated directories and recording file con
 
 from __future__ import annotations
 
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -49,6 +51,12 @@ class MetadataTests(unittest.TestCase):
         venv = root / ".venv"
         (venv / "Lib" / "site-packages").mkdir(parents=True)
         (venv / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+        # An environment exists long before a run. On Windows a folder's modification time often
+        # does not change when an entry is added within milliseconds of the folder's creation
+        # (measured: 181 of 200 times), so the environment is back-dated as if made earlier.
+        earlier = time.time() - 3600
+        for folder in (venv, venv / "Lib" / "site-packages"):
+            os.utime(folder, (earlier, earlier))
         before = governance.walk_metadata(root, [])
         self.assertNotIn(".venv/pyvenv.cfg", before["files"])     # environments by fingerprint only
         (root / "edit.txt").write_text("after, longer\n", encoding="utf-8")
