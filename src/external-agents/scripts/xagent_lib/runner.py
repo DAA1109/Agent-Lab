@@ -25,6 +25,7 @@ from .diagnostics import (
     REQUIRED_SECTIONS, heuristic_findings, meaningful, parse_requirements, parse_status, split_sections,
     suspect_cause,
 )
+from . import concurrency
 from .attribution import RunEvidence
 from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
                          take_snapshot)
@@ -601,6 +602,9 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     if spec.add_dirs:
         changes["additional_dirs"] = extra_notes + additional_dir_changes(
             diff_dirs(extra_before, extra_after, spec.access, home, git), ev, limitations, warnings)
+    if changes.get("tracked"):
+        # Other xagent runs that overlapped this one, and the files they also claim.
+        warnings += concurrency.annotate(home, base["run_id"], started, changes)
 
     if error is None and not requirements and any(l["kind"] == "permission" for l in limitations):
         warnings.append("denied or blocked actions were detected but the agent reported no requirement; "

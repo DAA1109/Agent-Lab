@@ -1,4 +1,5 @@
-"""The xagent command line: run, continue, retry, show, list, agents, doctor, policy, data-auth."""
+"""The xagent command line: run, continue, retry, show, list, changes, agents, doctor, policy,
+data-auth."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from . import policy
+from . import concurrency, policy
 from .common import (
     EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MIN_TIMEOUT_S, RESULT_SCHEMA,
     XAGENT_VERSION, XagentError, force_utf8_stdio, print_json,
@@ -281,6 +282,43 @@ def cmd_list(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_changes(args: argparse.Namespace) -> int:
+    """Combine the change attribution of finished runs, per file, with the finished runs that
+    overlapped them in time (unless --only). Reads records only."""
+    home = xagent_home()
+    requested = list(dict.fromkeys(args.run_ids))
+    results = []
+    for run_id in requested:
+        run_dir = run_dir_for(home, run_id)
+        if (run_dir / "invocation.json").is_file() and not (run_dir / "result.json").is_file():
+            raise XagentError("usage_error", f"run {run_id} has no result yet: it is still running, or it was "
+                                             "stopped before it could write one")
+        results.append(load_result(home, run_id))
+    pending: list[dict] = []
+    if not args.only:
+        seen = set(requested)
+        for result in list(results):
+            start = concurrency.parse_time((result.get("timing") or {}).get("started"))
+            if start is None:
+                continue
+            end = concurrency.end_time(start, (result.get("timing") or {}).get("wall_s"))
+            mine = concurrency.folders(result)
+            finished, waiting = concurrency.overlapping(home, start, end, seen)
+            for entry in finished:
+                try:
+                    other = load_result(home, entry["run_id"])
+                except (XagentError, OSError, ValueError) as exc:
+                    sys.stderr.write(f"xagent: warning: overlapping run {entry['run_id']} skipped: {exc}\n")
+                    continue
+                if concurrency.related(mine, concurrency.folders(other)):   # not another project's run
+                    results.append(other)
+                    seen.add(entry["run_id"])
+            pending += [p for p in waiting if p["run_id"] not in {q["run_id"] for q in pending}
+                        and (not p.get("workspace") or concurrency.related(mine, [concurrency.key(p["workspace"])]))]
+    print_json(concurrency.combine(results, pending, set(requested)))
+    return EXIT_OK
+
+
 def cmd_agents(args: argparse.Namespace) -> int:
     registry, path = load_registry()
     out = {"registry": str(path), "agents": {}}
@@ -425,6 +463,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("list", help="list recent runs")
     p.add_argument("--last", type=int, default=20)
     p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("changes", help="combine the change attribution of finished runs, per file, with the "
+                                       "finished runs that overlapped them")
+    p.add_argument("run_ids", nargs="+", metavar="run_id")
+    p.add_argument("--only", action="store_true", help="only the runs named, not the runs that overlapped them")
+    p.set_defaults(func=cmd_changes)
 
     p = sub.add_parser("agents", help="show the agent registry")
     p.set_defaults(func=cmd_agents)
