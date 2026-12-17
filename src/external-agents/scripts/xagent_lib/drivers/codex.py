@@ -1,6 +1,7 @@
 """Driver for the OpenAI Codex CLI (`codex exec`), built in Stage 2 (2026-12-17) from Codex CLI
-0.178.0's local help and its source at tag rust-v0.178.0. Not yet validated live (Stage 3):
-what rests on the source rather than on observation is marked SOURCE or ASSUMED below.
+0.178.0's local help and its source at tag rust-v0.178.0, and validated live in Stage 3
+(2026-12-17). What still rests on the source rather than on observation is marked SOURCE or
+ASSUMED below.
 
 xagent starts the trusted native executable directly, with the scoped CODEX_HOME and without
 API-key variables (the registry's environment and environment_remove). The prompt goes
@@ -59,8 +60,10 @@ class CodexDriver(Driver):
 
     name = "codex"
     prompt_transport = "stdin"
-    # ASSUMED (A5, to verify live): exec refuses an approval request (a declined command, a
-    # failed file change) and the agent's turn goes on, so a refusal does not end it silently.
+    # ASSUMED (A5; not observed in Stage 3, where Codex reported known refusals as requirements
+    # instead of attempting them): exec refuses an approval request (a declined command, a failed
+    # file change) and the agent's turn goes on, so a refusal does not end it silently. A sandbox
+    # failure did leave the turn going on (live, L5).
     ends_turn_on_denial = False
     output_description = "a readable JSONL event stream (codex exec --json)"
     supports_effort = True

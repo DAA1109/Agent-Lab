@@ -2,10 +2,10 @@
 
 | Level | What | Agent calls | Phase | Status |
 |---|---|---|---|---|
-| T1 offline | Adapter, skill files and installer against a fake `agy`, a fake Codex CLI and synthetic policy files | 0 | 1, 1.5, 2, governance, 3, Codex Stage 2 | Done: 303 tests at Codex Stage 2 ([report](test-reports/2026-12-17-codex-stage-2.md)) |
+| T1 offline | Adapter, skill files and installer against a fake `agy`, a fake Codex CLI and synthetic policy files | 0 | 1, 1.5, 2, governance, 3, Codex Stage 2 | Done: 305 tests after Codex Stage 3 ([report](test-reports/2026-12-17-codex-stage-3.md)) |
 | T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Done: 13 calls ([Phase 2](test-reports/2026-12-16-phase-2.md)) |
 | T3 skill scenarios | Natural-language activation, permissions and collaboration through the skill | about 6 | 3 | Done ([Phase 3](test-reports/2026-12-16-phase-3.md)) |
-| C3 Codex live | Codex driver against the real Codex CLI, in a disposable workspace | at most 11 Codex (provisional ceiling, not authorised) | Codex Stage 3 | Planned: see below |
+| C3 Codex live | Codex driver against the real Codex CLI, in a disposable workspace | 9 of 11 Codex authorised | Codex Stage 3 | Done ([report](test-reports/2026-12-17-codex-stage-3.md)) |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Planned |
 
 ## T1: offline tests
@@ -133,10 +133,11 @@ Phase 2 ran all of these on 2026-12-16 (13 calls): see `test-reports/2026-12-16-
 | PowerShell never used | Done: every adapter call went through Bash |
 | Long runs in the background | Done with the fake agent (M1, chosen by the session); live end-to-end runs were in the foreground at the user's request |
 
-## C3: Codex live tests (Stage 3, planned, not authorised)
+## C3: Codex live tests (Stage 3, done 2026-12-17)
 
-The revised plan is in the [Codex Stage 2 report](test-reports/2026-12-17-codex-stage-2.md#revised-stage-3-live-test-plan):
-at most 11 Codex calls as a provisional ceiling, 0 Neon calls, 0 headless Claude sessions.
+Plan: [Codex Stage 2 report](test-reports/2026-12-17-codex-stage-2.md#revised-stage-3-live-test-plan).
+Results: [Codex Stage 3 report](test-reports/2026-12-17-codex-stage-3.md). 9 of the 11 authorised Codex
+calls, 0 Neon calls, 0 headless Claude sessions; four adapter defects fixed (D84–D87).
 
 ## Phase 4: practical validation (observation list)
 

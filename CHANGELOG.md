@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0 (continued): Codex Stage 3 live tests (2026-12-17, branch `codex-integration`)
+
+9 live Codex calls (of 11 authorised), 0 Neon calls; details in
+[docs/test-reports/2026-12-17-codex-stage-3.md](docs/test-reports/2026-12-17-codex-stage-3.md).
+Decisions D84–D88. The version stays 0.6.0 (not yet merged).
+
+- **Usage on resumed Codex threads** is cumulative in `codex exec`; the driver now reports it as
+  conversation usage and the runner subtracts the previous run's totals (D84).
+- **Subagents' tokens** are not in a Codex run's usage; the subagent warning says so (D85).
+- **Codex timeout** without a grace period: `codex exec` has no timeout of its own (D86).
+- **Usage after a run that recorded none** (for example a timeout) carries a warning naming that run (D87).
+- **Docs:** Codex reference and skill status updated with the live findings; the driver's SOURCE and
+  ASSUMED marks reviewed.
+- **Tests:** 305 offline tests.
+
 ## 0.6.0: Codex Stage 2, the Codex driver (2026-12-17, branch `codex-integration`)
 
 Applies the user's Codex Stage 2 instructions. Decisions D71–D83. Offline only: no live Codex or Neon

@@ -70,8 +70,9 @@ User ── natural language ──▶ Claude Code  (interface, orchestrator, in
                   Gemini 4 Neon                            OpenAI Codex (gpt-6.3-astra by default)
 ```
 
-Codex was added in Stage 2 of its integration (2026-12-17), validated offline only so far: see
-§10 and [assessments/2026-12-17-codex-feasibility.md](assessments/2026-12-17-codex-feasibility.md).
+Codex was added in Stage 2 of its integration (2026-12-17) and validated live in Stage 3 the same
+day: see §10, [assessments/2026-12-17-codex-feasibility.md](assessments/2026-12-17-codex-feasibility.md)
+and [test-reports/2026-12-17-codex-stage-3.md](test-reports/2026-12-17-codex-stage-3.md).
 
 | Component | Location (deployable unit) | Responsibility |
 |---|---|---|

@@ -16,7 +16,7 @@ Registered agents (agent-specific facts in each file):
 | Agent | Model and CLI | Provider | Facts |
 |---|---|---|---|
 | `neon` | Gemini 4 Neon, Antigravity CLI | Google | [reference/agents/neon.md](reference/agents/neon.md) |
-| `codex` | OpenAI Codex (default gpt-6.3-astra, effort xhigh), Codex CLI | OpenAI | [reference/agents/codex.md](reference/agents/codex.md): **offline-validated only; live validation pending** |
+| `codex` | OpenAI Codex (default gpt-6.3-astra, effort xhigh), Codex CLI | OpenAI | [reference/agents/codex.md](reference/agents/codex.md) (validated live in Stage 3) |
 
 Involve the agent the user names. If the user names several, each gets its own brief and conversation.
 
