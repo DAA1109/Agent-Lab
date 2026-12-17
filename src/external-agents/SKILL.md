@@ -1,6 +1,6 @@
 ---
 name: external-agents
-description: Collaborate with external AI agents, currently Neon (Gemini 4 Neon through the Antigravity CLI), via the xagent adapter. Use only when the user explicitly asks to involve Neon or another registered external agent in the current task, for example "ask Neon what it thinks", "tell Neon to do B", "let Neon lead or implement this", "both of you analyse this independently", "have Neon review it" or "ask Neon to challenge your assumptions". Do not use it for questions or discussion about Neon, its capabilities or this integration, for tasks in which the user did not ask for Neon, or when the user says not to involve Neon.
+description: Collaborate with external AI agents, currently Neon (Gemini 4 Neon through the Antigravity CLI) and Codex (OpenAI Codex CLI), via the xagent adapter. Use only when the user explicitly asks to involve Neon, Codex or another registered external agent in the current task, for example "ask Neon what it thinks", "tell Codex to do B", "let Neon lead or implement this", "both of you analyse this independently", "have Codex review it" or "ask Neon to challenge your assumptions". Do not use it for questions or discussion about these agents, their capabilities or this integration, for tasks in which the user did not ask for them, or when the user says not to involve them.
 allowed-tools: Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)
 ---
 
@@ -11,7 +11,14 @@ fully capable development agents that you delegate to and work with. Each runs i
 harness. You reach them through the **xagent** adapter in this skill folder; it adds an operating
 charter that tells them the user's rules and their role.
 
-Registered agents: `neon` (Gemini 4 Neon, provider Google). Agent-specific facts: [reference/agents/neon.md](reference/agents/neon.md).
+Registered agents (agent-specific facts in each file):
+
+| Agent | Model and CLI | Provider | Facts |
+|---|---|---|---|
+| `neon` | Gemini 4 Neon, Antigravity CLI | Google | [reference/agents/neon.md](reference/agents/neon.md) |
+| `codex` | OpenAI Codex (default gpt-6.3-astra, effort xhigh), Codex CLI | OpenAI | [reference/agents/codex.md](reference/agents/codex.md): **offline-validated only; live validation pending** |
+
+Involve the agent the user names. If the user names several, each gets its own brief and conversation.
 
 ## 1. When to involve an external agent
 
@@ -19,20 +26,28 @@ Registered agents: `neon` (Gemini 4 Neon, provider Google). Agent-specific facts
 participation throughout the task: briefs, follow-ups, clarification, revision, requirement
 resolution, validation and resumption. Do not ask the user again for each invocation.
 
-| The user says | Involve Neon? |
+| The user says | Involve an external agent? |
 |---|---|
-| "Ask Neon what it thinks about this proposal." / "Get Neon's opinion." | Yes: consult |
-| "You do A and tell Neon to do B." | Yes: parallel work |
+| "Ask Neon what it thinks about this proposal." / "Get Codex's opinion." | Yes, the agent named: consult |
+| "You do A and tell Neon to do B." / "Codex does B, Neon does C." | Yes: parallel work |
 | "Both of you analyse this independently." / "Ask Neon to challenge your assumptions." | Yes: independent analysis or challenge |
 | "Let Neon take technical leadership." / "Let Neon implement it and you review it." | Yes: Neon leads or implements |
 | "Review Neon's implementation and discuss any disagreements." | Yes: review in the same conversation |
 | "Organise your respective subagents to complete this." | Yes: both agents may use their own subagents |
-| "Can Neon run tests?" / "What is Neon good at?" / "How does the Neon integration work?" | **No**: answer the question; do not invoke |
-| A task that does not mention Neon (even one Neon would suit) | **No**. You may mention once that Neon could help; do not invoke it |
+| "Have Neon and Codex both review it." | Yes, both: one conversation each |
+| "Can Neon run tests?" / "What is Codex good at?" / "How does the integration work?" | **No**: answer the question; do not invoke |
+| A task that does not mention an external agent (even one an agent would suit) | **No**. You may mention once that one could help; do not invoke it |
+| "Ask Neon" (and nothing about Codex) | Neon only: never add an agent the user did not name |
 | "Do not involve Neon in this." | **No**, for the whole task |
 
-An authorisation covers the task it was given for, not later unrelated tasks. If it is unclear whether
-the user wants Neon involved, ask.
+An authorisation covers the task and the agents it was given for, not later unrelated tasks or other
+agents. If it is unclear whether the user wants an agent involved, or which one, ask.
+
+**Model and effort.** Use the registry's default unless the user asks for another model or reasoning
+effort (`--model`, `--effort`; Neon's model ids carry the effort). The adapter refuses a model or effort
+the registry does not allow for that model, and never substitutes one: tell the user instead of picking
+another. Within its authorised task an agent may use its own native subagents, and choose their models
+and efforts where its CLI supports that.
 
 ## 2. Governance you apply (summary of [reference/governance.md](reference/governance.md))
 
@@ -80,13 +95,13 @@ command line.
 
 | Command | Use |
 |---|---|
-| `run neon --brief-file B [--access read-only] [--model M] [--add-dir D] [--timeout S] [--label L]` | Start a task (new conversation) |
+| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
 | `continue RUN_ID --brief-file B [--purpose P] [--add-dir D]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
 | `retry RUN_ID [--force]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
-| `data-auth check --path P --agent neon`, `data-auth grant/revoke/list` | Standing data authorisations |
-| `doctor neon` | Health check (no model call) |
+| `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
+| `doctor AGENT` | Health check (no model call) |
 
 Exit codes and result fields: [reference/adapter.md](reference/adapter.md). In short: `0` success,
 `10` success with limitations, `11` needs input, `12` policy review required or policy unavailable,
@@ -95,7 +110,8 @@ Exit codes and result fields: [reference/adapter.md](reference/adapter.md). In s
 **Foreground or background.** A foreground Bash call stops after 10 minutes. For a short consultation
 or review, run in the foreground with `--timeout 480` and a Bash timeout of 600000 ms. For
 implementation or anything that may take longer, run with `run_in_background: true` (the default
-`--timeout` is 1200 s); you are notified when it ends. Meanwhile do your own part of the task. Do not
+`--timeout` is 1200 s for Neon, 1800 s for Codex); you are notified when it ends. The run's start notice
+on stderr names its records folder; `show RUN_ID --part stdout` shows its output so far. Meanwhile do your own part of the task. Do not
 poll.
 
 **Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
@@ -135,11 +151,16 @@ to verify it and continue. Do not wait for the user to tell you to resume an aut
 |---|---|
 | `0` success | Integrate and verify. Handle `handovers` (for example review and commit): they are not limitations |
 | `10` success with limitations | Read `limitations`, `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
-| `11` needs input | Resolve each blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (`denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
+| `11` needs input | Resolve each blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
 | `12` policy review required or unavailable | Section 6. Then rerun the same command |
 | `13` incomplete | Find out why from the reply and transcript summary; `continue` with what it needs, or report |
 | `5` timeout, `6`/`8` CLI or agent failure | If `error.retryable`, one `retry RUN_ID`. Otherwise diagnose first. Never loop |
-| `7` invalid output, `4` CLI not found | Do not retry blindly: run `doctor neon`, report to the user |
+| `7` invalid output, `4` CLI not found | Do not retry blindly: run `doctor AGENT`, report to the user |
+
+**Declined actions are visible even after success.** Codex's turn goes on after its CLI declines an
+action, so a successful run can carry `denied_actions` and `permission` limitations (basis
+`event_stream`). Check whether the result relies on a workaround; if the declined step mattered, do it
+or grant what it needed, and continue the conversation.
 
 **What needs the user.** If resolving a requirement needs the user's approval under their rules
 (system software, protected environments, credentials, research data outside an authorisation, a
@@ -181,7 +202,8 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
   split in the brief. Avoid editing files the agent owns while it runs; do not commit while it runs
   (its run's change attribution compares before and after).
 - Commits, branches and merges are yours. Commit the agent's work after review, with a body line such
-  as `Work by Neon (xagent run RUN_ID).` Separate worktrees are optional, for large parallel changes.
+  as `Work by Neon (xagent run RUN_ID).` or `Work by Codex (xagent run RUN_ID).` Separate worktrees are
+  optional, for large parallel changes.
 - The result's `workspace_changes.attribution` shows which changed files the agent's tool calls or
   report name (`path_basis`) and which have no evidence (`other_paths`). Do not credit unattributed
   infrastructure changes to the agent.

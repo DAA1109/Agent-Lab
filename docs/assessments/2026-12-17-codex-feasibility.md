@@ -16,8 +16,9 @@ Claude session, no change to Agent-Lab (still at `0b408af`) or to user-level con
 >   section 8 is a provisional planning figure, not an authorisation.
 >
 > This document records the assessment as presented. The Stage 2 implementation and its departures
-> from this proposal are described in `docs/architecture.md`, `docs/decisions.md` and the Stage 2
-> test report.
+> from this proposal are described in `docs/architecture.md`, `docs/decisions.md` (D71–D83) and the
+> [Stage 2 test report](../test-reports/2026-12-17-codex-stage-2.md), which also holds the revised
+> Stage 3 plan. Main departure: `forced_login_method` is not used (D74).
 
 ## Evidence labels
 

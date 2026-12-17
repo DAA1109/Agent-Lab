@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.0: Codex Stage 2, the Codex driver (2026-12-17, branch `codex-integration`)
+
+Applies the user's Codex Stage 2 instructions. Decisions D71–D83. Offline only: no live Codex or Neon
+call was made; live validation is Stage 3, after review. `main` is unchanged.
+
+- **Driver contract (refactor, no behaviour change for Neon):** drivers turn their CLI's output into a
+  normalised `AgentReport`; the runner is agent-neutral. agy's transcript reading moved to
+  `drivers/agy_transcript.py`. Neon differential check: 42 fake-agy scenarios identical.
+- **Generic capabilities:** output recorded as it arrives (`stdout.raw`, `stderr.txt`,
+  `stdout.times.jsonl`), kept after timeouts, interruptions and a stopped adapter; Ctrl+C or Ctrl+Break
+  gives exit 130 (`interrupted`); a start notice on stderr; `show --part stdout-times`; registry
+  `environment` and `environment_remove` (values never recorded); `%VAR%` in executables; prompts on
+  stdin; `Driver.preflight`; `Driver.error_line`.
+- **Reasoning effort:** registry `efforts` and `default_effort`, `run --effort`; refused, never
+  replaced, when the model does not allow it; inherited and re-checked by `continue` and `retry`.
+  Field `effort` in results (schema `xagent.result/5`), invocation records, dry runs and the run index.
+- **Codex driver** (`drivers/codex.py`, `drivers/codex_events.py`) and registry entry `codex`: the
+  trusted `codex.exe` with an isolated `CODEX_HOME` and without API-key variables; ChatGPT sign-in
+  checked before each run (`forced_login_method` evaluated and not used: it deletes the sign-in on a
+  mismatch); `codex exec --json --strict-config`, prompt on stdin, `resume` after every option;
+  sandbox profiles without network; stream reading for status, final message, per-run usage, declined
+  actions (kept visible after success), refused writes, failed file changes, MCP refusals, model
+  reroutes, subagents (ids, parents, states, arrival times; model, effort, usage marked unavailable),
+  web searches and the to-do list. `.codex` reserved as agent configuration.
+- **Skill:** agent-neutral wording, Codex listed as offline-validated only, `--effort`, declined actions
+  after success; `reference/agents/codex.md`; `reference/adapter.md` for 0.6.0. The charter is
+  unchanged.
+- **Tests:** 303 offline tests (220 before), with `tests/fakes/fake_codex.py`.
+
 ## 0.5.0: Phase 3, the delegation skill (2026-12-16, branch `phase-3`)
 
 Applies the user's Phase 3 instructions (governance, data, accountability, consistency checking,

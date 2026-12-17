@@ -61,13 +61,17 @@ User ── natural language ──▶ Claude Code  (interface, orchestrator, in
                                ▼
                   xagent.py + xagent_lib/  (Invocation Adapter: Python 3.10+, standard library only)
                     registry → driver → direct process start (no shell)
-                    charter + Environment section + brief → prompt → argv or file
-                    timeouts · JSON parsing · limitation detection · run record
-                               ▼
-                  agy.exe     (separate harness: own sign-in and own configuration, never modified)
-                               ▼
-                  Gemini 4 Neon
+                    charter + Environment section + brief → prompt → argv, file or stdin
+                    timeouts · output reading · limitation detection · run record (written as it arrives)
+                               ▼                                        ▼
+                  agy.exe (driver agy)                     codex.exe (driver codex, CODEX_HOME isolated)
+                  separate harnesses: own sign-in and own configuration, never modified by xagent
+                               ▼                                        ▼
+                  Gemini 4 Neon                            OpenAI Codex (gpt-6.3-astra by default)
 ```
+
+Codex was added in Stage 2 of its integration (2026-12-17), validated offline only so far: see
+§10 and [assessments/2026-12-17-codex-feasibility.md](assessments/2026-12-17-codex-feasibility.md).
 
 | Component | Location (deployable unit) | Responsibility |
 |---|---|---|
@@ -87,10 +91,10 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 |---|---|
 | `xagent.py` | Entry point only: puts its own folder first on `sys.path` (needed under `-I`), switches off bytecode writing, calls `cli.main` |
 | `common` | Constants, exit codes, `XagentError`, UTF-8 input/output helpers |
-| `drivers/` | Provider-specific invocation: `base.Driver` (the interface), `agy.AgyDriver`, the `DRIVERS` registry |
+| `drivers/` | Provider-specific invocation and output reading: `base` (the `Driver` interface and the normalised `AgentReport`), `agy` and `agy_transcript` (Neon), `codex` and `codex_events` (Codex), the `DRIVERS` registry |
 | `config` | Agent registry and operating charter |
-| `process` | Executable lookup, Windows Job Object, `run_process`, the record of leftover processes |
-| `diagnostics` | Reply sections, task status, requirements, denial heuristics, stderr, transcript and its evidence |
+| `process` | Executable lookup, the agent's environment, Windows Job Object, `run_process` (stdin, output recorded as it arrives, interruption), the record of leftover processes |
+| `diagnostics` | Reply sections, task status, requirements, denial heuristics, stderr, read-only command detection (agent-neutral) |
 | `governance` | Git snapshots, change events and their attribution |
 | `workspace` | Workspace parity: Claude's additional directories, the Environment section |
 | `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
@@ -304,18 +308,20 @@ warning says to check whether the result relies on a workaround.
 ## 8. Processes and time limits
 
 - Timeouts have three layers:
-  1. `agy`'s own `--print-timeout`;
+  1. the CLI's own limit where it has one (`agy --print-timeout`; Codex has none);
   2. the adapter's clock (timeout plus `kill_grace_s`, default 30 s), which ends the whole process tree;
   3. a Windows Job Object with "kill on close". If the adapter itself is stopped (for example when Claude
      Code stops a background task), Windows ends the agent and everything it started.
+- Ctrl+C or Ctrl+Break in the adapter's console ends the agent's process tree, writes a result with
+  error `interrupted` (exit 130) and keeps the output received until then.
 - When a run ends, processes the agent left running are also ended. They are recorded first
   (`leftover_processes`, with a warning). Only processes the agent CLI started are in the job; other
   processes on the machine, including the user's interactive `agy` sessions, are never ended.
 - On Windows only `.exe` files are started. Batch files would bring back `cmd.exe` quoting.
 - The current directory is never searched for the executable.
 - Claude Code's foreground commands stop after 10 minutes. The skill runs short consultations in the
-  foreground with `--timeout 480`, and implementation in the background (default timeout 1200 s);
-  Claude is notified when a background run ends.
+  foreground with `--timeout 480`, and implementation in the background (default timeout 1200 s for
+  Neon, 1800 s for Codex); Claude is notified when a background run ends.
 
 ## 9. Run records
 
@@ -326,32 +332,44 @@ warning says to check whether the result relies on a workaround.
   and `policy/data-authorisations.json` in the same folder.
 - **Contents:** one folder per run, `runs/<date>/<run-id>/`, holding:
   - `brief.md` and `prompt.md`;
-  - `invocation.json` (command line with the prompt left out, versions, time limits);
-  - `stdout.raw` and `stderr.txt`;
+  - `invocation.json` (command line with the prompt left out, model, effort, the agent's environment
+    changes by name, versions, time limits);
+  - `stdout.raw`, `stderr.txt` and `stdout.times.jsonl` (when each stdout line arrived), written as
+    the output arrives, so they can be followed during a run and survive a timeout, an interruption or
+    a stopped adapter;
+  - `last_message.md` (Codex's own copy of its final message);
   - `response.md`;
   - `result.json`.
 - **Index:** `runs.jsonl` gets one line per run and also serves as the error and anomaly log.
-- **Retention:** nothing is deleted automatically. `agy`'s own conversation store is never touched.
+- **Retention:** nothing is deleted automatically. The agent CLIs' own conversation stores are never
+  touched.
 
 ## 10. Extending to other agents
 
 - **New agent on an existing CLI:** a registry entry.
 - **New CLI:** a subclass of `drivers/base.Driver` in its own module, registered in
-  `drivers/__init__.py`, implementing:
-  - `check_profile_args`;
-  - `build_command`;
-  - `version`;
-  - `health`;
-  - `parse_output`;
-  - `agent_error`;
-  - `transcript_path`;
-  - optionally `environment_notes` (the CLI's own limits, labelled as such), `prompt_warnings` (text
-    the CLI may interpret) and `denied_actions`.
+  `drivers/__init__.py` (the driver contract, Codex Stage 2). It declares:
+  - `prompt_transport` (`argv`, with `prompt.md` for long prompts, or `stdin`), `ends_turn_on_denial`,
+    `supports_effort`, `output_description`;
+  - `check_profile_args` (allow-list of the flags an access profile may set) and `build_command`;
+  - `read_output`, which turns the CLI's output and its own records into a normalised `AgentReport`
+    (status, conversation id, response, error, usage and its scope, denied actions, limitations,
+    evidence for change attribution, extra result fields);
+  - `version` and `health` (no model tokens), optionally `preflight` (checks before a run that may
+    refuse it), `before_run`, `error_line`, `stderr_findings`, `environment_notes` (the CLI's own
+    limits, labelled as such) and `prompt_warnings` (text the CLI may interpret).
 
-  The run flow, records, governance detection and charter are shared. The governance principles apply
-  to the new agent unchanged; only its provider limits differ.
-- **Codex** would use `codex exec --json`, ideally with the prompt on standard input. Codex is not
-  installed; nothing has been built for it.
+  The run flow, process control, records, governance detection, outcome decision and charter are
+  shared. The governance principles apply to every agent unchanged; only its provider limits differ.
+  The registry's `environment` and `environment_remove` set and remove variables for the agent CLI
+  (`%VAR%` expanded where xagent runs).
+- **Codex** (driver `codex`, Stage 2): the trusted `codex.exe`, started directly with
+  `CODEX_HOME=%USERPROFILE%\.codex-cli` and without API-key variables; `codex exec --json` with the
+  prompt on stdin; `resume <thread id>` after every option for follow-ups; a ChatGPT sign-in check
+  before every run; model and effort checked against the registry, never substituted; the JSONL event
+  stream read for status, usage, declined actions, file changes, model reroutes and subagents (main
+  agent's view only; a subagent's model, effort, usage and actions are recorded as unavailable). Facts
+  and limits: `src/external-agents/reference/agents/codex.md`.
 
 ## 11. Delegation skill (implemented in Phase 3)
 

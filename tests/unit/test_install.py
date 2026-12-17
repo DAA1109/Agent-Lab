@@ -112,7 +112,9 @@ class SkillFileTests(unittest.TestCase):
         self.assertEqual(fields["name"], "external-agents")
         self.assertLessEqual(len(fields["description"]), 1024)
         self.assertIn("only when the user explicitly asks", fields["description"])
-        self.assertIn("Do not use it for questions or discussion about Neon", fields["description"])
+        self.assertIn("Do not use it for questions or discussion about these agents", fields["description"])
+        for agent in ("Neon", "Codex"):   # every registered agent is named, so the skill triggers for it
+            self.assertIn(agent, fields["description"])
         self.assertNotIn("<", fields["description"])
         self.assertIn('${CLAUDE_SKILL_DIR}/scripts/xagent.py', fields["allowed-tools"])
         self.assertLess(len(text.splitlines()), 500)
