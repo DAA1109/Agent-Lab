@@ -46,8 +46,10 @@ agents. If it is unclear whether the user wants an agent involved, or which one,
 **Model and effort.** Use the registry's default unless the user asks for another model or reasoning
 effort (`--model`, `--effort`; Neon's model ids carry the effort). The adapter refuses a model or effort
 the registry does not allow for that model, and never substitutes one: tell the user instead of picking
-another. Within its authorised task an agent may use its own native subagents, and choose their models
-and efforts where its CLI supports that.
+another. **Native subagents.** Each participating harness, yours included, decides for itself whether
+to use its own native subagents and chooses their models and efforts from those available to it (the
+charter tells the external agents so). This is optional and needs no further approval; it does not
+authorise involving another external agent, which still needs the user's explicit request.
 
 ## 2. Governance you apply (summary of [reference/governance.md](reference/governance.md))
 
