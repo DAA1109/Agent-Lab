@@ -20,6 +20,8 @@ Other environment variables:
   FAKE_CODEX_ARGV_OUT   file that receives the parsed command line, cwd, stdin and probed variables
   FAKE_CODEX_ENV_PROBE  comma-separated variable names whose values go into FAKE_CODEX_ARGV_OUT
   FAKE_CODEX_PID_FILE   file that receives "<own pid> [<child pid>]" (process scenarios)
+  FAKE_CODEX_STARTED_FILE  file written when exec starts (the adapter's "before" snapshot is taken)
+  FAKE_CODEX_PLAN       scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
 """
 
 from __future__ import annotations
@@ -154,6 +156,57 @@ def ps(command: str) -> str:
     return f'"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command \'{command}\''
 
 
+def wait_for(path: str, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while not Path(path).exists():
+        if time.monotonic() > deadline:
+            raise SystemExit(f"fake codex: timed out waiting for {path}")
+        time.sleep(0.05)
+
+
+def run_plan(s: Stream, plan: dict, thread_id: str) -> str:
+    """Scenario "plan" (FAKE_CODEX_PLAN): steps for concurrent-work and attribution tests.
+
+    edit {path, text, status}: a structured file change (file_change item; the file is written
+    only when status is completed); command {command, creates: {path: text}, status, exit_code}:
+    a command item, the files it creates written unless declined (a script naming only what its
+    command line says); read {path}: a read-only command; subagent: a spawned subagent;
+    wait_for {path} / touch {path}: synchronisation with the test. Returns the reply."""
+    for step in plan.get("steps", []):
+        op = step["op"]
+        if op == "wait_for":
+            wait_for(step["path"], step.get("timeout", 30))
+        elif op == "touch":
+            Path(step["path"]).write_text("x", encoding="utf-8")
+        elif op == "edit":
+            path = Path(step["path"]).resolve()
+            status = step.get("status", "completed")
+            kind = "update" if path.exists() else "add"
+            if status == "completed":
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(step.get("text", "x\n"), encoding="utf-8")
+            s.file_change([(str(path), kind)], status=status)
+        elif op == "command":
+            status = step.get("status", "completed")
+            if status != "declined":
+                for name, text in (step.get("creates") or {}).items():
+                    Path(name).parent.mkdir(parents=True, exist_ok=True)
+                    Path(name).write_text(text, encoding="utf-8")
+            s.command(ps(step["command"]), status=status, exit_code=step.get("exit_code", 0),
+                      output="command execution approval is not supported in exec mode"
+                      if status == "declined" else "")
+        elif op == "read":
+            s.command(ps(f"Get-Content {step['path']}"), output="(file text)\n")
+        elif op == "subagent":
+            s.item({"type": "collab_tool_call", "tool": "spawn_agent", "sender_thread_id": thread_id,
+                    "receiver_thread_ids": ["sub-1"], "prompt": "Help.", "agents_states": {},
+                    "status": "completed"}, started=True)
+            for name, text in (step.get("creates") or {}).items():
+                Path(name).write_text(text, encoding="utf-8")
+    return (reply(files=plan.get("files_changed", "none"))
+            .replace("## Commands run\nnone", "## Commands run\n" + plan.get("commands_run", "none")))
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -201,6 +254,8 @@ def main() -> int:
     sys.stderr.flush()
     if opts.get("-C") and Path(opts["-C"]).is_dir():
         os.chdir(opts["-C"])
+    if os.environ.get("FAKE_CODEX_STARTED_FILE"):   # the adapter has taken its "before" snapshot
+        Path(os.environ["FAKE_CODEX_STARTED_FILE"]).write_text("started", encoding="utf-8")
 
     s = Stream()
     thread_id = opts["resume"] or str(uuid.uuid4())
@@ -316,6 +371,8 @@ def main() -> int:
         Path("feature.py").write_text("x = 1\n", encoding="utf-8")
         s.file_change([(str(Path.cwd() / "feature.py"), "add")])
         response = reply(files="- feature.py", requirements="- [handover] Please review and commit feature.py.")
+    elif scenario == "plan":
+        response = run_plan(s, json.loads(Path(os.environ["FAKE_CODEX_PLAN"]).read_text(encoding="utf-8")), thread_id)
     elif scenario == "resume":
         response = reply(status=f"completed: continued thread {thread_id}.")
         # Like codex exec (Stage 3, L4), report the thread's cumulative usage: this turn's
