@@ -17,7 +17,7 @@ from pathlib import Path
 from .common import (
     ERROR_EXIT, EXIT_INCOMPLETE, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS,
     RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, decode_utf8, first_line, now_iso, print_json, write_json,
+    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, write_json,
     write_text_exact,
 )
 from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
@@ -200,7 +200,7 @@ def classify_error(proc: ProcResult, report: AgentReport, stderr_text: str,
         return XagentError("timeout", f"no result within {spec.timeout_s} s plus {grace:g} s grace; "
                                       "the agent's process tree was stopped", retryable=True)
     if proc.returncode != 0:
-        msg = agent_err or first_line(stderr_text) or "no error message"
+        msg = agent_err or spec.driver.error_line(stderr_text) or "no error message"
         if cause == "timeout":
             return XagentError("timeout", f"agent CLI exited with code {proc.returncode}: {msg}",
                                basis="heuristic", suspected_cause=cause, retryable=True)

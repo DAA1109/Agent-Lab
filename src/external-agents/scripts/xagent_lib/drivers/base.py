@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..common import first_line
 from ..diagnostics import stderr_findings
 
 
@@ -125,6 +126,10 @@ class Driver:
     def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
         """Read the CLI's stdout (and its own records) into the normalised report."""
         raise NotImplementedError
+
+    def error_line(self, stderr_text: str) -> str:
+        """The stderr line that best describes a failed run (by default the first non-empty one)."""
+        return first_line(stderr_text)
 
     def stderr_findings(self, stderr_text: str) -> tuple[list[dict], list[str]]:
         """Limitations and warnings from the CLI's stderr."""
