@@ -117,6 +117,9 @@ class RegistryEntryTests(unittest.TestCase):
                          ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false"])
         self.assertEqual(cfg["access_profiles"]["read-only"], ["--sandbox", "read-only"])
         self.assertEqual(cfg["validated_cli_versions"], ["0.178.0"])
+        # codex exec has no timeout of its own: a grace period would only let the turn overrun
+        # --timeout (Stage 3, L6c: stopped at 45 + 30 s), so xagent stops it at --timeout.
+        self.assertEqual(cfg["kill_grace_s"], 0)
 
 
 # -- the event stream ----------------------------------------------------------------------
@@ -383,6 +386,7 @@ class CodexRunTests(unittest.TestCase):
         sb = self.sb()
         r = sb.run_codex("Do it.", "--timeout", "1", scenario="partial_then_hang", timeout=90)
         self.assertEqual(r.code, 5, r.stdout)
+        self.assertIn("plus 1 s grace", r.data["error"]["message"])   # the test registry's grace
         pid = int(sb.pid_file.read_text(encoding="utf-8").split()[0])
         self.addCleanup(force_kill, pid)
         self.assertEqual(r.data["error"]["kind"], "timeout")
@@ -390,6 +394,17 @@ class CodexRunTests(unittest.TestCase):
         self.assertEqual(r.data["codex"]["turns"][0]["status"], "incomplete")
         raw = (sb.run_dir(r) / "stdout.raw").read_text(encoding="utf-8")
         self.assertIn('"item.started"', raw)
+        self.assertTrue(wait_until(lambda: not pid_alive(pid), timeout=10), "the fake CLI was not stopped")
+
+    def test_timeout_without_grace_stops_at_the_timeout(self):
+        sb = Sandbox(self, codex=True, codex_overrides={"kill_grace_s": 0})
+        r = sb.run_codex("Do it.", "--timeout", "2", scenario="partial_then_hang", timeout=90)
+        self.assertEqual(r.code, 5, r.stdout)
+        pid = int(sb.pid_file.read_text(encoding="utf-8").split()[0])
+        self.addCleanup(force_kill, pid)
+        self.assertEqual(r.data["error"]["kind"], "timeout")
+        self.assertNotIn("grace", r.data["error"]["message"])
+        self.assertLess(r.data["timing"]["wall_s"], 2 + 15)
         self.assertTrue(wait_until(lambda: not pid_alive(pid), timeout=10), "the fake CLI was not stopped")
 
     def test_cli_dies_mid_turn(self):
@@ -520,6 +535,26 @@ class CodexRunTests(unittest.TestCase):
         self.assertEqual(r.data["conversation_usage"]["total_tokens"], 3000)
         self.assertEqual(r.data["usage"]["total_tokens"], 1500)
         self.assertEqual(r.data["usage"]["input_tokens"], 1200)
+
+    def test_usage_after_a_run_without_usage_is_flagged(self):
+        """Stage 3, L6c: a turn stopped by the timeout reports no usage, yet its tokens are in the
+        thread's totals, so the next run's difference may include them: xagent says so."""
+        sb = self.sb()
+        first = sb.run_codex("Start.")
+        stopped = sb.xagent("continue", first.data["run_id"], "--brief-file", str(sb.brief("More.", "b2.md")),
+                            "--timeout", "1", scenario="partial_then_hang", timeout=90)
+        self.assertEqual(stopped.data["error"]["kind"], "timeout")
+        pid = int(sb.pid_file.read_text(encoding="utf-8").split()[0])
+        self.addCleanup(force_kill, pid)
+        self.assertIsNone(stopped.data["usage"])
+        r = sb.xagent("continue", stopped.data["run_id"], "--brief-file", str(sb.brief("Go on.", "b3.md")),
+                      scenario="resume")
+        self.assertEqual(r.code, 0, r.stdout)
+        self.assertEqual(r.data["usage"]["total_tokens"], 1500)
+        flagged = [w for w in r.data["warnings"] if "recorded no usage" in w]
+        self.assertEqual(len(flagged), 1, r.data["warnings"])
+        self.assertIn(stopped.data["run_id"], flagged[0])
+        self.assertIn(first.data["run_id"], flagged[0])
 
     def test_retry_of_a_failed_turn_resumes_the_conversation(self):
         sb = self.sb()

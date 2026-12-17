@@ -193,7 +193,7 @@
         ]
       },
       "default_timeout_s": 1800,
-      "kill_grace_s": 30,
+      "kill_grace_s": 0,
       "spare_background_processes": [],
       "validated_cli_versions": [
         "0.178.0"

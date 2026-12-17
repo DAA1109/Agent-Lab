@@ -197,7 +197,8 @@ def classify_error(proc: ProcResult, report: AgentReport, stderr_text: str,
         return XagentError("interrupted", "the run was interrupted (Ctrl+C or Ctrl+Break); the agent's process "
                                           "tree was stopped and the output received until then is in the record")
     if proc.timed_out:
-        return XagentError("timeout", f"no result within {spec.timeout_s} s plus {grace:g} s grace; "
+        extra = f" plus {grace:g} s grace" if grace else ""
+        return XagentError("timeout", f"no result within {spec.timeout_s} s{extra}; "
                                       "the agent's process tree was stopped", retryable=True)
     if proc.returncode != 0:
         msg = agent_err or spec.driver.error_line(stderr_text) or "no error message"
@@ -519,6 +520,11 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
             usage, usage_warning = usage_delta(report.usage, previous)
             if usage_warning:
                 warnings.append(usage_warning)
+            elif usage is not None and previous and previous.get("unreported_runs"):
+                warnings.append("this run's usage is the conversation's totals minus those after run "
+                                f"{previous['run_id']}, so it may include tokens used by the later run(s) "
+                                f"{', '.join(previous['unreported_runs'])}, which recorded no usage "
+                                "(for example, stopped by a timeout)")
 
     task_status, requirements, handovers, report_files, report_commands = None, [], [], "", ""
     if response is not None:
