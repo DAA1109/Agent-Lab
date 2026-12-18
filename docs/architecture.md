@@ -324,6 +324,12 @@ filesystem monitoring, additional permission restrictions or new infrastructure.
    or a matching wildcard), and `unattributed` when the command line names neither (paths built
    inside the script). In the pilot, 16 PNG files written by a script that named their folder were
    `possible`. The Monitor should show these classes as recorded, not promote them.
+4. *Claude Code's native subagents as a possible source* (recorded 2026-12-18, D114). The user
+   observed that Claude Code's native subagents expose an agent ID and a `SubagentHandback` event.
+   This may give the Monitor a view of Claude's own delegated work (items 1 and 2), which xagent
+   cannot observe. Not investigated. The future observability assessment should establish whether
+   machine-readable session records hold subagent creation, parent-child relationships, completion,
+   model selection, activity and token usage, and how reliably.
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
