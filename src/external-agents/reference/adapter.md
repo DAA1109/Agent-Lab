@@ -1,4 +1,4 @@
-# xagent command-line interface (version 0.8.0)
+# xagent command-line interface (version 0.9.0)
 
 Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`, from the Bash tool (Git Bash).
 Every command prints JSON on stdout in UTF-8 with `\n` line endings, except `show`, which prints the
@@ -118,7 +118,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
 Handovers never affect the outcome.
 
-## Result (`xagent.result/7`)
+## Result (`xagent.result/8`)
 
 `run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
 Errors found before a run starts (usage, policy, registry, consistency check) print
