@@ -234,7 +234,8 @@ Additional paid test sessions are avoided; their expected cost is stated before 
   the ticket reaches commands under `codex exec` (only `codex sandbox` was checked; `codex exec` runs
   its own embedded app-server, not Codex's daemon, D138) and under agy in a model run, whether signed
   requests are accepted, whether any agent prints the ticket, render times, refused or failed requests
-  in `render.jsonl`, and whether previews stay out of the deliverables.
+  in `render.jsonl`, and whether previews stay out of the deliverables. The recorded limitations
+  (D136) are accepted for the current pilot (D139).
 
 ## T4: deployment (Phase 5)
 
