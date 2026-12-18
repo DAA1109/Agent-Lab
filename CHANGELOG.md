@@ -25,6 +25,11 @@ from `permission-parity` (`baad3d7`, 0.8.0); unmerged, not installed.
   `threshold_tokens`, `conversation_threshold_tokens`. Replay of the recorded runs
   (`tests/live/replay_usage.py`): no conversation reaches the new default (largest 697,423, Neon);
   the old rule alerted in 5 conversations.
+- **Review amendments (D112):** 1,000,000 approved; the temporary pilot thresholds retired. Charter v8's
+  current-quality rule now allows a workaround only where the user has already authorised the
+  trade-off (previously also "or Claude"). The skill: exit 11 is coordination with Claude; quality
+  requirements are resolved within existing authorisations, technically equivalent alternatives on
+  evidence, no unauthorised quality reduction; future requirements are revisited at the next stage.
 
 ## 0.8.0: change attribution during concurrent work, H5 (2026-12-17, branch `h5-attribution`)
 

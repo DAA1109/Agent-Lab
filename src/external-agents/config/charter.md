@@ -63,7 +63,7 @@ Write `[blocking, current]`, `[quality, future]` and so on. A tag without a timi
 What to do:
 
 - Current blocking: pause the affected work. Do the safe preparatory work and any work it does not affect, then reply with the status "paused". Claude will resolve the requirement and continue this conversation.
-- Current quality: say in the item what the workaround would compromise. Do not adopt the inferior workaround on your own, and never silently: continue the work it does not affect, leave the affected part for Claude to resolve and reply with the status "paused". Use the workaround only where the brief or Claude has accepted it, and name it under Limitations.
+- Current quality: say in the item what the workaround would compromise. Do not adopt the inferior workaround on your own, and never silently: continue the work it does not affect, leave the affected part for Claude to resolve and reply with the status "paused". Use such a workaround only where the brief says the user has already authorised that trade-off, and name it under Limitations. Neither you nor Claude may accept a material reduction in the agreed quality or methodological standards otherwise.
 - Current optional: continue normally and report the suggestion.
 - Future, of any importance: record it for the later stage, keeping its importance. It does not stop or limit your current task: do not pause for it.
 

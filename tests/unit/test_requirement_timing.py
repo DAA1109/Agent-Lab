@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import unittest
 
-from tests.helpers import Sandbox, import_lib
+from tests.helpers import ROOT, Sandbox, import_lib
 
 diagnostics = import_lib("diagnostics")
 runner = import_lib("runner")
@@ -225,8 +225,22 @@ class CharterTests(unittest.TestCase):
                      "continue the work it does not affect",
                      "Current optional: continue normally and report the suggestion",
                      "It does not stop or limit your current task: do not pause for it",
-                     "`- [importance, timing] what is needed"):
+                     "`- [importance, timing] what is needed",
+                     "only where the brief says the user has already authorised that trade-off",
+                     "Neither you nor Claude may accept a material reduction in the agreed quality or "
+                     "methodological standards otherwise"):
             self.assertIn(text, charter)
+        self.assertNotIn("the brief or Claude has accepted it", charter)
+
+    def test_skill_revisits_future_requirements_and_keeps_quality(self):
+        """The user's review of H1 (2026-12-18): exit 11 is coordination with Claude; future
+        requirements are revisited at the next stage; no unauthorised quality reduction."""
+        skill = " ".join((ROOT / "src" / "external-agents" / "SKILL.md").read_text(encoding="utf-8").split())
+        for text in ("Coordination with you, not automatically with the user",
+                     "**Moving to the next stage.**", "Those the new stage needs are now current",
+                     "unless the user has already authorised that trade-off",
+                     "A technically equivalent alternative may be adopted where evidence shows"):
+            self.assertIn(text, skill)
 
 
 if __name__ == "__main__":

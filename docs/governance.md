@@ -461,8 +461,10 @@ Charter v8 (H1, D104–D106) rewrites the Requirements section: each requirement
 brief assigns; a tag without a timing counts as current, and future is to be used only when the
 assigned task can be done properly without the item, never to avoid an interruption. Per class: current
 blocking pauses the affected work; current quality states the compromise, never adopts the workaround on
-the agent's own or silently, continues unaffected work and pauses the affected part unless the workaround
-was accepted; current optional continues; future items are recorded and do not stop the current task.
+the agent's own or silently, continues unaffected work and pauses the affected part unless the user has
+already authorised that trade-off (neither the agent nor Claude may accept a material reduction in the
+agreed quality or methodological standards otherwise); current optional continues; future items are
+recorded and do not stop the current task.
 The reply format's Requirements line names both tags.
 
 `policy status` run with the source adapter on the development branch showed only the charter as

@@ -44,6 +44,10 @@ Optional sections, only when they apply:
 
 - **Reassigned responsibility**: only if the user explicitly reassigned a reserved responsibility;
   quote the user's instruction.
+- **Outstanding requirements**: at the start of a later stage, the earlier stage's future
+  requirements: which were resolved, which remain open.
+- **Authorised trade-offs**: only if the user has authorised accepting a specific quality or
+  methodological trade-off; quote the user's instruction.
 - **Subagents**: "You may organise your own subagents for this; report their work as yours."
 - **Independence**: "Form your own view; Claude is analysing the same question separately." (Omit your
   own conclusions from the brief.)

@@ -42,7 +42,7 @@ Each requirement has two independent dimensions (charter v8, xagent 0.9.0, H1): 
 | Importance | Meaning | Current (needed for the assigned task) | Future (needed for a later stage or task) |
 |---|---|---|---|
 | `blocking` | The work cannot be done properly without it | The agent pauses the affected work; `needs_input` (exit 11) | Recorded as a dependency of the later stage; outcome unchanged |
-| `quality` | The agent could continue only with a workaround that materially compromises the result | The agent states the compromise, does not adopt the workaround on its own, continues unaffected work and pauses the affected part (exit 11), unless the brief or Claude accepted the workaround; `success_with_limitations` (exit 10) if it nevertheless completed | Recorded as a recommendation; outcome unchanged |
+| `quality` | The agent could continue only with a workaround that materially compromises the result | The agent states the compromise, does not adopt the workaround on its own, continues unaffected work and pauses the affected part (exit 11), unless the user has already authorised that trade-off; `success_with_limitations` (exit 10) if it nevertheless completed | Recorded as a recommendation; outcome unchanged |
 | `optional` | Would help; the result is sound without it | Reported; outcome unchanged | Reported; outcome unchanged |
 
 The agent writes `[blocking, current]`, `[quality, future]` and so on. **A tag without a timing counts as
@@ -57,8 +57,12 @@ effect whatever the timing of the requirements.
 
 Claude resolves a current requirement within its authority (for example `continue --add-dir`, a
 dependency installed under the user's rules, a step the agent's CLI cannot do, an answer) or escalates
-it to the user, then resumes the same conversation with `continue`. Future requirements are carried
-into the brief of the stage that needs them. Technically equivalent alternatives remain the agent's own
+it to the user, then resumes the same conversation with `continue`. Exit 11 starts coordination with
+Claude, not automatically with the user: Claude resolves within the existing authorisations, adopts a
+technically equivalent alternative only on evidence, and accepts no material reduction in the agreed
+quality or methodological standards unless the user has already authorised that trade-off. At the
+start of the next stage of the same task, Claude revisits the earlier stage's future requirements;
+those the new stage needs are now current. Technically equivalent alternatives remain the agent's own
 decision.
 
 ## 3. Components

@@ -213,13 +213,17 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 - agy 1.6.0 (automatic update, unvalidated; D102): the registry's `compatibility_checks`, observed
   during the next suitable real Neon task, including the transcript format and tool-result pairing
   (`unpaired_steps`, `pairing` in the transcript summary);
-- requirement timing (charter v8, H1; D104–D106): whether the agents tag importance and timing as
+- requirement timing (charter v8, H1; D104–D106, D112): whether both agents tag importance and timing as
   the charter asks, in particular `future` for what only a later stage needs and `current` when
   unsure; whether untagged blocking items still appear (the timing hint), and whether a staged task's
   brief names the stage clearly enough;
 - provider-neutral token accounting (H3; D107–D110): threshold tokens per run and conversation in real
   tasks, whether the 1,000,000 default flags only genuinely abnormal conversations, and agy 1.6.0's usage
-  object (the same keys; `thinking_tokens` never above `output_tokens`).
+  object (the same keys; `thinking_tokens` never above `output_tokens`);
+- native subagent usage visibility (Codex: subagents' tokens outside the main thread's stream, D85;
+  Neon: subagents in conversations of their own, D98), for future resource management;
+- stage transitions (D112): whether Claude revisits the earlier stage's future requirements when it
+  briefs the next stage.
 
 ## T4: deployment (Phase 5)
 

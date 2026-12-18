@@ -153,7 +153,7 @@ to verify it and continue. Do not wait for the user to tell you to resume an aut
 |---|---|
 | `0` success | Integrate and verify. Handle `handovers` (for example review and commit): they are not limitations |
 | `10` success with limitations | Read `limitations`, current `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
-| `11` needs input | Resolve each current blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
+| `11` needs input | Coordination with you, not automatically with the user. Resolve each current blocking or quality requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
 | `12` policy review required or unavailable | Section 6. Then rerun the same command |
 | `13` incomplete | Find out why from the reply and transcript summary; `continue` with what it needs, or report |
 | `5` timeout, `6`/`8` CLI or agent failure | If `error.retryable`, one `retry RUN_ID`. Otherwise diagnose first. Never loop |
@@ -168,6 +168,21 @@ adapter never reclassifies one. If a completed run lists untagged blocking items
 places them in a later stage (a `warnings` hint says when this applies), you may treat them as future:
 say so in your report. Do not do that merely to avoid an interruption; when in doubt they are current.
 Judge timing against the scope you gave in the brief.
+
+**Moving to the next stage.** Before you brief the next stage of the same task (for example
+implementation after planning), go back to the earlier runs' outstanding future requirements
+(`requirements[]` with `timing: future`; `xagent show RUN_ID`). Those the new stage needs are now
+current: resolve them before or with the brief, and tell the agent which were resolved and which remain
+open. The run records hold them; nothing else needs tracking.
+
+**Quality requirements.** A current quality requirement means the agent could go on only with a
+workaround that would materially compromise the result: it did the unaffected work and paused the
+affected part (exit 11). Resolve it within the existing authorisations (grant access, provide a tool or
+data, do the step) and resume the same conversation. A technically equivalent alternative may be adopted
+where evidence shows it does not compromise the result: say so to the agent and in your report. Neither
+you nor the agent may accept a material reduction in the agreed quality or methodological standards
+unless the user has already authorised that trade-off; otherwise put the trade-off to the user. The
+user's global approval requirements are unchanged.
 
 **Declined actions are visible even after success.** Codex's turn goes on after its CLI declines an
 action, so a successful run can carry `denied_actions` and `permission` limitations (basis
