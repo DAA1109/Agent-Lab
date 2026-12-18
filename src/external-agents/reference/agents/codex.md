@@ -76,7 +76,7 @@ From the `codex exec --json` event stream (live):
 - `effort`: the requested effort; `effective` is always `null` (not in the stream).
 - `usage`: this run's own tokens, main agent only. `codex exec` reports the thread's cumulative totals
   (`conversation_usage`); xagent subtracts the totals after the conversation's previous run (live).
-  Subagents' tokens are extra and not shown (warned). A run stopped by its timeout has no usage, and
+  Subagents' tokens are not in it: xagent reads them separately (below). A run stopped by its timeout has no usage, and
   the next run's difference may include its tokens (warned). `total_tokens = input + output` is
   computed by the adapter and includes cached input.
 - Threshold tokens (`token_accounting`, 0.9.0): `input_tokens` includes `cached_input_tokens`, which is
@@ -88,6 +88,15 @@ From the `codex exec --json` event stream (live):
   none (`prompt: null`, empty `agents_states`, live). Its model, effort, usage and own actions are
   **not in the stream** and are listed as `unavailable`. `subagent_activity` counts activity that the
   stream reports without ids (in 0.178.0: one `completed` per subagent, live).
+- Subagent usage (`token_accounting.subagents`, 0.10.0): read after each run from CODEX_HOME, read-only.
+  `state_5.sqlite` (opened with SQLite's read-only mode; Codex keeps it in write-ahead-log mode, so
+  SQLite keeps its usual `-wal` and `-shm` companion files beside it) gives the spawn edges from the
+  conversation's thread, followed to every descendant, and each thread's rollout path, model, effort
+  and nickname; never the account columns. Each rollout's last cumulative `thread_token_usage` (else its
+  last `token_count` total) is the thread's usage, each request record counted once by `response_id`.
+  Checked on the pilot's run `6860`: Dirac 15,250 and Confucius 4,517 threshold tokens, 59% of the
+  combined 33,360. A compressed rollout (`.jsonl.zst`), a missing rollout or a missing thread makes the
+  reading `partial` or `unknown`, never a guess. Format validated on 0.178.0 only (source and records).
 - `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
 - The final message is cross-checked against the `-o` last-message file.
 

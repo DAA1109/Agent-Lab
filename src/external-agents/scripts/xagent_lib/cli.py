@@ -18,13 +18,14 @@ from .common import (
     EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MAX_USAGE_ALERT, MIN_TIMEOUT_S, RESULT_SCHEMA,
     XAGENT_VERSION, XagentError, force_utf8_stdio, print_json,
 )
-from .config import ACCESS_LEVELS, checked_effort, load_charter, load_registry
+from .config import ACCESS_LEVELS, checked_effort, coordination_limits, load_charter, load_registry
 from .governance import find_git
 from .process import child_environment, resolve_executable
 from .runner import (
     CONTINUE_PURPOSES, RunSpec, compatibility, execute, read_brief, resolve_dirs, resolve_workspace,
 )
-from .storage import load_result, run_dir_for, xagent_home, xagent_home_with_source
+from .storage import (conversation_figure, labelled_conversations, load_result, run_dir_for, xagent_home,
+                      xagent_home_with_source)
 from .workspace import (
     added_dirs_note, base_python, claude_additional_dirs, environment_context, git_context,
     instruction_files, project_environments,
@@ -58,13 +59,35 @@ def cmd_run(args: argparse.Namespace) -> int:
     inherited = [d for d in inherited if os.path.normcase(d["path"]) not in explicit_keys]
     brief_text = read_brief(Path(args.brief_file))
     policy_state = policy_gate(args.dry_run)
+    alert, limit = usage_alert(args.usage_alert, None), usage_limit(args.usage_limit, None)
+    setup_warnings += earlier_heavy_conversations(args.agent, args.label, cfg, alert, limit)
     spec = RunSpec(agent_name=args.agent, cfg=cfg, model=model, access=access, timeout_s=timeout_s,
                    workspace=workspace, add_dirs=add_dirs, label=args.label,
                    use_charter=not args.no_charter, brief_text=brief_text,
                    inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
                    setup_warnings=setup_warnings, policy=policy_state, effort=effort,
-                   inherit_dirs=not args.no_inherit_dirs, usage_alert=usage_alert(args.usage_alert, None))
+                   inherit_dirs=not args.no_inherit_dirs, usage_alert=alert, usage_limit=limit)
     return execute(spec, args.dry_run)
+
+
+def earlier_heavy_conversations(agent: str, label: str | None, cfg: dict, alert: dict | None,
+                                limit: dict | None) -> list[str]:
+    """Warnings for a new conversation whose label an earlier conversation of the same agent used,
+    when that one reached a usage threshold: a fresh conversation must not be a way round them."""
+    if not label:
+        return []
+    review = (alert or {}).get("tokens") or coordination_limits(cfg)["conversation_threshold_tokens"]
+    approval = (limit or {}).get("tokens") or coordination_limits(cfg)["conversation_limit_tokens"]
+    out = []
+    for cid, fig in labelled_conversations(xagent_home(), agent, label).items():
+        if fig["tokens"] >= review:
+            tier = "approval" if fig["tokens"] >= approval else "review"
+            out.append(f"an earlier {agent} conversation labelled {label!r} ({cid}, run {fig['run_id']}) reached "
+                       f"{fig['tokens']:,} threshold tokens, past the {tier} threshold: do not start a new "
+                       "conversation for the same task to get round the usage thresholds; continue that one (with "
+                       "--usage-review, or --usage-approved after the user's approval) unless this is a different "
+                       "task or the user asked for a fresh conversation")
+    return out
 
 
 def first_context(cfg: dict, access: str, workspace: Path, add_dirs: list[str]) -> str:
@@ -130,6 +153,82 @@ def usage_alert(tokens: int | None, parent: dict | None) -> dict | None:
     return None
 
 
+def usage_limit(tokens: int | None, parent: dict | None) -> dict | None:
+    """The approval threshold set for this task with --usage-limit, now or earlier in the chain (kept
+    by continuations and retries). None: the registry's conversation_limit_tokens applies."""
+    if tokens is not None:
+        if not 1 <= tokens <= MAX_USAGE_ALERT:
+            raise XagentError("usage_error", f"--usage-limit must be from 1 to {MAX_USAGE_ALERT:,} tokens")
+        return {"tokens": tokens, "source": "--usage-limit"}
+    earlier = ((parent or {}).get("token_accounting") or {}).get("limit") or {}
+    if earlier.get("source") == "--usage-limit" and isinstance(earlier.get("tokens"), int):
+        return {"tokens": earlier["tokens"], "source": "--usage-limit",
+                "set_in_run": earlier.get("set_in_run") or parent["run_id"]}
+    return None
+
+
+MAX_NOTE_CHARS = 2000
+
+
+def _note(value: str | None, flag: str) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(value.split())
+    if not text:
+        raise XagentError("usage_error", f"{flag} needs a non-empty text")
+    if len(text) > MAX_NOTE_CHARS:
+        raise XagentError("usage_error", f"{flag} is limited to {MAX_NOTE_CHARS} characters")
+    return text
+
+
+def usage_gate(cfg: dict, conversation_id: str, parent: dict, alert: dict | None, limit: dict | None,
+               review: str | None, approved: str | None, dry_run: bool) -> dict:
+    """The two-tier usage check before a conversation continues (the user's decision, 2026-12-18).
+
+    From the conversation's latest recorded figure (threshold tokens, its native subagents included):
+    at or above the review threshold, the continuation needs Claude's recorded assessment
+    (--usage-review); at or above the approval threshold, the user's approval (--usage-approved, quoting
+    it). A threshold raised on this continuation (--usage-alert, --usage-limit) applies from its result
+    on; this continuation is checked against the lower of the old and the new value, so raising one
+    cannot stand in for the review or the approval. The check gates the next continuation: it cannot
+    stop a run already working, whose time limit stays the safeguard against runaway consumption. A
+    dry run reports instead of refusing."""
+    review, approved = _note(review, "--usage-review"), _note(approved, "--usage-approved")
+    defaults = coordination_limits(cfg)
+
+    def tokens_of(setting: dict | None, key: str) -> int:
+        return (setting or {}).get("tokens") or defaults[key]
+
+    review_at = min(tokens_of(alert, "conversation_threshold_tokens"),
+                    tokens_of(usage_alert(None, parent), "conversation_threshold_tokens"))
+    approval_at = min(tokens_of(limit, "conversation_limit_tokens"),
+                      tokens_of(usage_limit(None, parent), "conversation_limit_tokens"))
+    figure = conversation_figure(xagent_home(), conversation_id)
+    tokens = figure["tokens"] if figure else None
+    tier = ("approval" if tokens is not None and tokens >= approval_at
+            else "review" if tokens is not None and tokens >= review_at else "below")
+    gate = {"conversation_threshold_tokens": tokens, "figure": figure, "review_threshold": review_at,
+            "approval_threshold": approval_at, "tier": tier, "review": review, "approved": approved}
+    refusal = None
+    if tier == "approval" and not approved:
+        refusal = XagentError("usage_approval_required", (
+            f"this conversation has used {tokens:,} threshold tokens (run {figure['run_id']}; {figure['basis']}), at "
+            f"or above the approval threshold of {approval_at:,}: ask the user whether it should continue, then "
+            "pass --usage-approved quoting the user's approval"))
+    elif tier == "review" and not (review or approved):
+        refusal = XagentError("usage_review_required", (
+            f"this conversation has used {tokens:,} threshold tokens (run {figure['run_id']}; {figure['basis']}), at "
+            f"or above the review threshold of {review_at:,}: assess progress, the work remaining, any repetition "
+            "and whether further consumption is justified, then pass --usage-review with that assessment"))
+    if refusal is not None:
+        if not dry_run:
+            raise refusal
+        gate["would_refuse"] = refusal.to_dict()
+    elif (review or approved) and tier == "below":
+        gate["note"] = "the conversation is below the review threshold: the note is recorded but was not needed"
+    return gate
+
+
 def checked_timeout(value: int | None, cfg: dict) -> int:
     timeout_s = value if value is not None else cfg["default_timeout_s"]
     if not MIN_TIMEOUT_S <= timeout_s <= MAX_TIMEOUT_S:
@@ -159,8 +258,11 @@ def directories_now(parent: dict, workspace: Path, extra_dirs: list[str] | None
 
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool,
-                      alert_tokens: int | None = None) -> RunSpec:
+                      alert_tokens: int | None = None, limit_tokens: int | None = None,
+                      review: str | None = None, approved: str | None = None) -> RunSpec:
     agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
+    alert, limit = usage_alert(alert_tokens, parent), usage_limit(limit_tokens, parent)
+    gate = usage_gate(cfg, parent["conversation_id"], parent, alert, limit, review, approved, dry_run)
     add_dirs, new_dirs, inherited, setup_warnings = directories_now(parent, workspace, extra_dirs)
     return RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
                    timeout_s=checked_timeout(timeout, cfg), workspace=workspace, add_dirs=add_dirs,
@@ -170,7 +272,7 @@ def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_di
                    inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
                    context=added_dirs_note(new_dirs) if new_dirs else None, setup_warnings=setup_warnings,
                    purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort,
-                   usage_alert=usage_alert(alert_tokens, parent))
+                   usage_alert=alert, usage_limit=limit, usage_gate=gate)
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
@@ -181,7 +283,8 @@ def cmd_continue(args: argparse.Namespace) -> int:
     brief_text = read_brief(Path(args.brief_file))
     spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                              label=args.label, purpose=args.purpose, dry_run=args.dry_run,
-                             alert_tokens=args.usage_alert)
+                             alert_tokens=args.usage_alert, limit_tokens=args.usage_limit,
+                             review=args.usage_review, approved=args.usage_approved)
     return execute(spec, args.dry_run)
 
 
@@ -203,7 +306,9 @@ def cmd_retry(args: argparse.Namespace) -> int:
     brief_text = read_brief(run_dir_for(home, args.run_id) / "brief.md")
     if parent.get("conversation_id"):
         spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
-                                 label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert)
+                                 label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert,
+                                 limit_tokens=args.usage_limit, review=args.usage_review,
+                                 approved=args.usage_approved)
     else:
         agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
         add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
@@ -215,7 +320,8 @@ def cmd_retry(args: argparse.Namespace) -> int:
                        context=first_context(cfg, parent["access"], workspace, add_dirs),
                        setup_warnings=setup_warnings,
                        purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort,
-                       usage_alert=usage_alert(args.usage_alert, parent))
+                       usage_alert=usage_alert(args.usage_alert, parent),
+                       usage_limit=usage_limit(args.usage_limit, parent))
     return execute(spec, args.dry_run)
 
 
@@ -430,8 +536,15 @@ class _Parser(argparse.ArgumentParser):
         raise XagentError("usage_error", message)
 
 
-USAGE_ALERT_HELP = ("alert threshold in threshold tokens (uncached input + output) for this task's conversation, "
-                    "instead of the registry's conversation_threshold_tokens; kept by its continuations and retries")
+USAGE_ALERT_HELP = ("review threshold in threshold tokens (uncached input + output, native subagents included) for "
+                    "this task's conversation, instead of the registry's conversation_threshold_tokens; kept by its "
+                    "continuations and retries")
+USAGE_LIMIT_HELP = ("approval threshold in threshold tokens for this task's conversation, instead of the registry's "
+                    "conversation_limit_tokens; kept by its continuations and retries. Only on the user's instruction")
+USAGE_REVIEW_HELP = ("Claude's assessment of progress, remaining work, repetition and whether further consumption "
+                     "is justified: needed to continue a conversation past the review threshold (recorded)")
+USAGE_APPROVED_HELP = ("the user's approval to continue past the approval threshold, quoted or referenced "
+                       "(recorded); only after the user has approved")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -453,6 +566,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-inherit-dirs", action="store_true",
                    help="do not give the agent the additional directories from Claude's settings")
     p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
+    p.add_argument("--usage-limit", type=int, metavar="TOKENS", help=USAGE_LIMIT_HELP)
     p.add_argument("--no-charter", action="store_true", help="send the brief without the operating charter (diagnostics only)")
     p.add_argument("--dry-run", action="store_true", help="show the planned command without running it")
     p.set_defaults(func=cmd_run)
@@ -465,6 +579,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int)
     p.add_argument("--label")
     p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
+    p.add_argument("--usage-limit", type=int, metavar="TOKENS", help=USAGE_LIMIT_HELP)
+    p.add_argument("--usage-review", metavar="TEXT", help=USAGE_REVIEW_HELP)
+    p.add_argument("--usage-approved", metavar="TEXT", help=USAGE_APPROVED_HELP)
     p.add_argument("--purpose", choices=CONTINUE_PURPOSES, default="follow-up",
                    help="why the conversation continues; the agent is told (default: follow-up)")
     p.add_argument("--dry-run", action="store_true")
@@ -474,6 +591,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run_id")
     p.add_argument("--timeout", type=int)
     p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
+    p.add_argument("--usage-limit", type=int, metavar="TOKENS", help=USAGE_LIMIT_HELP)
+    p.add_argument("--usage-review", metavar="TEXT", help=USAGE_REVIEW_HELP)
+    p.add_argument("--usage-approved", metavar="TEXT", help=USAGE_APPROVED_HELP)
     p.add_argument("--force", action="store_true", help="retry although the failure is not marked retryable")
     p.add_argument("--add-dir", action="append",
                    help="give the agent another directory as well, e.g. one granted to another agent in the "

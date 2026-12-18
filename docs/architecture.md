@@ -315,10 +315,12 @@ filesystem monitoring, additional permission restrictions or new infrastructure.
    only as `unattributed` changes, and not at all between runs. The Monitor must not read
    `unattributed` as Claude's work; showing Claude's activity needs a source of its own.
 2. *Native subagent activity remains partially observable.* Codex: the stream shows `spawn` items, but
-   the subagents' actions, models and tokens are only in Codex's session files, which xagent does not
-   read (D88). Neon: the `invoke_subagent` result names the subagent's conversation, whose steps xagent
-   does not read. Runs with subagents have incomplete records: unexplained changes are `unknown`, and
-   the agent's report is the only trace of its subagents' edits (`possible`).
+   the subagents' actions, models and tokens are only in Codex's session files (D88). Neon: the
+   `invoke_subagent` result names the subagent's conversation, which has its own transcript. Since
+   0.10.0 (D121) xagent's readers follow both to every descendant after each run and record their
+   models, efforts and usage (§9.1), but not their actions: runs with subagents still have incomplete
+   attribution records, unexplained changes are `unknown`, and the agent's report is the only trace of
+   its subagents' edits (`possible`).
 3. *Script-generated files may lack direct attribution evidence.* A file written by a script, build
    or test tool that the agent ran is at most `possible` (when the command names the file, its folder
    or a matching wildcard), and `unattributed` when the command line names neither (paths built
@@ -330,6 +332,17 @@ filesystem monitoring, additional permission restrictions or new infrastructure.
    cannot observe. Not investigated. The future observability assessment should establish whether
    machine-readable session records hold subagent creation, parent-child relationships, completion,
    model selection, activity and token usage, and how reliably.
+5. *Architectural preference: an independent, read-only Monitor* (recorded 2026-12-18 at the user's
+   instruction, D125). The Monitor should read each provider's own records through provider-specific
+   readers, as xagent's `readers/` do (D121), and eventually show parent-child relationships, agent
+   lifecycle and activity, native model and effort, usage, the task and tool activity the records hold,
+   and states that are unknown or unavailable as such. Where the evidence permits, it should
+   distinguish native delegated subagents from internal provider helpers (for example agy's
+   `invoke_subagent` children from its `run_workflow` workers, D122), and it must not create duplicate
+   agent identities when a conversation or subagent is resumed. Monitoring stays operationally
+   independent of task execution: a Monitor failure must not interrupt agents or their coordination.
+   Not implemented: no Monitor, collectors or visual interface were built in the H7/H3/H6 maintenance
+   task.
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
@@ -475,10 +488,26 @@ is the CLI's latest totals, which also cover earlier runs that reported nothing 
 without usage keeps the last known conversation figure, marked incomplete and naming the runs it leaves
 out; totals that go down are taken to restart from zero and are added (which may overcount).
 
-The `high_usage` alert compares the **conversation's** threshold tokens (the chain's when the
-conversation's are unknown) with `conversation_threshold_tokens` (registry; default 1,000,000, D108) or
-`--usage-alert TOKENS` for one task's conversation, which its continuations and retries keep. It is an
-operational alert for runaway, looping or unexpectedly heavy work. It is not a financial cost and not
+**Native subagents (0.10.0, D121–D122).** Neither CLI's figures include the native subagents its
+agent starts (Codex: spawned threads, outside the exec stream; agy: `invoke_subagent` children, outside
+its headless totals, re-checked for each conversation). After each run the driver's reader
+(`xagent_lib/readers/`) follows the CLI's own records from the conversation to every descendant,
+read-only, and returns each one's model, effort and cumulative usage. `token_accounting` keeps three
+views: the agent's own (`run`, `conversation`), the subagents' (`subagents`: per child its cumulative
+figure and its growth since the previous run's reading) and both together (`combined`). A reading is
+`none`, `complete`, `partial` or `unknown`; anything but `none` and `complete` makes the combined
+figure a lower bound, and the result says so. The readers are reusable by the future Monitor: they
+take a conversation id and a record location and return a provider-neutral shape.
+
+**Two-tier thresholds (D123).** On the conversation's combined figure: at the review threshold
+(`conversation_threshold_tokens`, default 1,000,000, or `--usage-alert`) the `usage_review` alert asks
+Claude to assess progress, remaining work, repetition and whether further consumption is justified,
+and `continue`/`retry` need that assessment as `--usage-review` (recorded); at the approval threshold
+(`conversation_limit_tokens`, default 2,000,000, or `--usage-limit`) the `usage_limit` alert asks for
+the user's approval, and `continue`/`retry` need it as `--usage-approved` (recorded). The gate reads the
+conversation's latest recorded figure, so it applies to the next continuation; a run already working
+is bounded by its time limit. A threshold raised on a continuation applies from that run on. These are
+operational alerts for runaway, looping or unexpectedly heavy work, not a financial cost and not
 subscription quota consumption: providers meter those in ways xagent cannot see.
 
 ## 10. Extending to other agents

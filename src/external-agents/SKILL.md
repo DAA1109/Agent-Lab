@@ -97,9 +97,9 @@ command line.
 
 | Command | Use |
 |---|---|
-| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
-| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-alert TOKENS]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
-| `retry RUN_ID [--force] [--add-dir D]` | Only after a failed run marked retryable; refused after a repeated failure |
+| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS] [--usage-limit TOKENS]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
+| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-review "..."] [--usage-approved "..."]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved`. The two usage notes: section 5 |
+| `retry RUN_ID [--force] [--add-dir D] [--usage-review "..."] [--usage-approved "..."]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
 | `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
@@ -196,18 +196,40 @@ approval do it and resume automatically. Never use a provider limit as a route a
 organisational rule (for example, doing for the agent a step the user's rules require approval for).
 
 **Stop and consult the user** when `coordination_alerts` report `repeated_failure`,
-`repeated_requirement`, `no_progress`, `long_chain` or `high_usage`, when the user cancels, or when a
+`repeated_requirement`, `no_progress`, `long_chain` or `usage_limit`, when the user cancels, or when a
 technical disagreement is significant and unresolved. Rounds are otherwise flexible: one reply round in
 peer review is a default, not a limit; continue while exchanges are productive.
 
 **Token usage.** `token_accounting` gives each run's and the conversation's **threshold tokens**:
 uncached input + output (cached input excluded, reasoning counted once), the same measure for every
 provider, with the CLI's original figures alongside (`processed_total`, `input_cached`, `reasoning`).
-`high_usage` fires when a conversation reaches the alert threshold (the registry's
-`conversation_threshold_tokens`, 1,000,000 by default). It is an operational alert for runaway, looping
-or unexpectedly heavy work, not a financial cost or subscription quota: never present it as either. When
-the user sets another threshold for a task or conversation, pass it with `--usage-alert TOKENS` on the
-task's `run`; continuations and retries keep it, and `continue --usage-alert` changes it.
+Neither CLI counts the native subagents an agent starts, so xagent reads them from the CLI's own records
+after each run: `run` and `conversation` are the agent's own figures, `subagents` each subagent's, and
+`combined` both together. The thresholds apply to the **combined conversation figure**. When
+`combined.lower_bound` is true (a subagent's usage could not be read), the true figure is higher: say
+so. These are operational alerts for runaway, looping or unexpectedly heavy work, not a financial cost
+or subscription quota: never present them as either. Two tiers:
+
+- **Review** (`usage_review`, the registry's `conversation_threshold_tokens`, 1,000,000 by default):
+  before continuing that conversation, assess for yourself the progress made, the work remaining, any
+  repetition or looping, and whether further consumption is justified. If it is, continue with
+  `--usage-review "<your assessment>"`, which is recorded; if not, stop or change the approach and tell
+  the user. No user approval is needed at this tier.
+- **Approval** (`usage_limit`, the registry's `conversation_limit_tokens`, 2,000,000 by default): ask
+  the user before the conversation continues. Only after the user approves, continue with
+  `--usage-approved "<the user's approval, quoted or referenced>"`. Each continuation past this tier
+  needs its own approval unless the user raised the limit for the task (`--usage-limit`).
+
+`continue` and `retry` refuse with exit `3` (`usage_review_required` or `usage_approval_required`) when
+the note a tier needs is missing; the check uses the conversation's latest recorded figure, so it gates
+the next continuation, not a run already working (its time limit is the safeguard there). Never start a
+fresh conversation for the same task to get round a threshold: continue the existing one with the note
+the tier needs. Start a new one only for a genuinely different task or when the user asks; `run` warns
+when an earlier conversation with the same `--label` reached a tier. Task-specific thresholds: when the
+user sets them, pass `--usage-alert TOKENS` (review) or `--usage-limit TOKENS` (approval) on the task's
+`run`; continuations and retries keep them. Raise `--usage-limit` only on the user's instruction. A
+threshold raised on a continuation applies from that run on: it does not replace the note for the
+continuation that raises it.
 
 Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
 permission interruption, execution failure and retry.
@@ -261,6 +283,7 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
 works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
 was verified, how and by whom; limitations, assumptions and open issues; effect on their environment;
 decisions needed from them. Include the run ids, model, time and tokens used (`token_accounting`: threshold tokens per run and
-conversation, and the processed total where it helps; `timing`).
+conversation, the agent's own and with its native subagents (`combined`), whether the subagent figures
+are complete, and the processed total where it helps; `timing`).
 Explain in accessible terms without losing accuracy. Present the agent's conclusions faithfully, mark
 where you disagree and why.

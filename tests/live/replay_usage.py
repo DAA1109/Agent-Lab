@@ -1,6 +1,6 @@
 """Recalculate recorded token usage with provider-neutral accounting (H3, xagent 0.9.0). Read-only.
 
-Usage:  py -3.13 -I tests/live/replay_usage.py [--home DIR] [--json OUT]
+Usage:  py -3.13 -I tests/live/replay_usage.py [--home DIR] [--json OUT] [--subagents]
 
 For every run under the records folder (.runtime), the usage the agent CLI reported is read again
 with its driver's usage semantics (xagent_lib.tokens): threshold tokens = uncached input + output,
@@ -18,6 +18,12 @@ Older records hold usage in older forms, and each is read for what it is:
 The old figure, total_tokens (input + output, with cached input inside Codex's input but outside
 agy's), and the chain totals and high_usage alerts of the time are shown next to the new figures.
 Nothing is written to the run records. Only run ids and counts are printed or saved.
+
+--subagents (xagent 0.10.0): for every recorded conversation, its native subagents are read now from
+the agent CLI's own records with the drivers' readers (read-only; only conversations that xagent's
+records name, and descendants their records link to), and the combined figure (the agent's own
+plus its subagents') is set against the two thresholds of the registry: review and approval.
+The subagents' usage at the time of each run cannot be reconstructed, so this is per conversation.
 """
 
 from __future__ import annotations
@@ -32,8 +38,11 @@ REGISTRY = ROOT / "src" / "external-agents" / "config" / "agents.json"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 
+from xagent_lib.config import coordination_limits  # noqa: E402
 from xagent_lib.drivers import DRIVERS  # noqa: E402
-from xagent_lib.tokens import normalise  # noqa: E402
+from xagent_lib.drivers.base import SubagentContext  # noqa: E402
+from xagent_lib.process import child_environment  # noqa: E402
+from xagent_lib.tokens import normalise, subagent_accounting  # noqa: E402
 
 CANDIDATES = (500_000, 750_000, 1_000_000, 1_500_000, 2_000_000, 3_000_000)
 
@@ -55,13 +64,15 @@ def cumulative_usage(r: dict) -> tuple[dict | None, str]:
 
 
 def main(argv: list[str]) -> int:
-    home, out = ROOT / ".runtime", None
+    home, out, with_subagents = ROOT / ".runtime", None, False
     it = iter(argv)
     for a in it:
         if a == "--home":
             home = Path(next(it))
         elif a == "--json":
             out = Path(next(it))
+        elif a == "--subagents":
+            with_subagents = True
     agents = load(REGISTRY)["agents"]
     records = [load(p) for p in home.glob("runs/*/*/result.json")]
     records.sort(key=lambda r: ((r.get("timing") or {}).get("started") or "", r["run_id"]))
@@ -94,6 +105,7 @@ def main(argv: list[str]) -> int:
                 row["conversation_threshold"] = before + cum["threshold_tokens"]
             conv["last"] = {"threshold_tokens": row["conversation_threshold"], "run_id": r["run_id"],
                             "processed_total": cum["processed_total"]}
+            conv["last_raw"] = cum_raw
             conv["old_total"] = (cum_raw or {}).get("total_tokens")
             if conv["unknown_runs"]:
                 row["includes_unreported_runs"] = list(conv["unknown_runs"])
@@ -142,9 +154,65 @@ def main(argv: list[str]) -> int:
     run_values = sorted(r["run_threshold"] for r in runs if r["run_threshold"])
     print(f"  runs: {len(run_values)} with usage, largest single run {run_values[-1]:,}; "
           f"{sum(1 for r in runs if r['run_threshold'] is None)} without usage")
+    subagent_rows = replay_subagents(convs, agents) if with_subagents else None
     if out:
-        out.write_text(json.dumps({"runs": runs, "conversations": convs}, indent=2), encoding="utf-8", newline="\n")
+        out.write_text(json.dumps({"runs": runs, "conversations": [{k: v for k, v in c.items() if k != "last_raw"}
+                                                                  for c in convs],
+                                   "subagents": subagent_rows}, indent=2), encoding="utf-8", newline="\n")
     return 0
+
+
+def replay_subagents(convs: list[dict], agents: dict) -> list[dict]:
+    rows = []
+    print("\nNative subagents, read now from the agent CLIs' records (combined = the agent's own figure + its "
+          "subagents'):")
+    print(f"{'conversation (last run)':28} {'agent':5} {'own':>9} {'subs':>4} {'sub thr':>8} {'combined':>9} "
+          f"{'status':8} {'tier':8} in-CLI-totals  notes")
+    for c in convs:
+        if not c["conversation_id"] or not c["last"]:
+            continue
+        cfg = agents[c["agent"]]
+        driver = DRIVERS[cfg["driver"]]
+        env, _ = child_environment(cfg.get("environment"), cfg.get("environment_remove"))
+        reading = driver.read_subagents(SubagentContext(options=cfg.get("driver_options", {}),
+                                                        conversation_id=c["conversation_id"], env=env,
+                                                        reported_usage=c.get("last_raw")))
+        if reading is None:
+            continue
+        acc = subagent_accounting(driver.usage_semantics, reading, None, False)
+        own = c["last"]["threshold_tokens"]
+        sub = acc["conversation"]["threshold_tokens"]
+        combined = own + sub
+        limits = coordination_limits(cfg)
+        tier = ("approval" if combined >= limits["conversation_limit_tokens"]
+                else "review" if combined >= limits["conversation_threshold_tokens"] else "below")
+        row = {"conversation_id": c["conversation_id"], "last_run_id": c["last"]["run_id"], "agent": c["agent"],
+               "own_threshold": own, "subagents": acc["count"], "subagent_threshold": sub,
+               "combined_threshold": combined, "status": acc["status"], "tier": tier,
+               "children_in_provider_totals": acc["children_in_provider_totals"],
+               "children": [{"id": ch.get("id"), "parent_id": ch.get("parent_id"), "depth": ch.get("depth"),
+                             "model": ch.get("model"), "effort": ch.get("effort"), "usage_status": ch.get("usage_status"),
+                             "threshold": (ch.get("cumulative") or {}).get("threshold_tokens")}
+                            for ch in acc["children"]],
+               "notes": acc["notes"]}
+        rows.append(row)
+        print(f"{c['last']['run_id']:28} {c['agent']:5} {own:>9,} {acc['count']:>4} {sub:>8,} {combined:>9,} "
+              f"{str(acc['status']):8} {tier:8} {str(acc['children_in_provider_totals']):13}  "
+              + "; ".join(acc["notes"])[:160])
+    statuses: dict[str, int] = {}
+    for row in rows:
+        statuses[row["status"]] = statuses.get(row["status"], 0) + 1
+    print(f"  {len(rows)} conversations read: " + ", ".join(f"{k} {v}" for k, v in sorted(statuses.items())))
+    with_subs = [r for r in rows if r["subagents"]]
+    for row in with_subs:
+        share = row["subagent_threshold"] / row["combined_threshold"] if row["combined_threshold"] else 0
+        print(f"  {row['agent']} {row['last_run_id']}: {row['subagents']} subagent(s), +{row['subagent_threshold']:,} "
+              f"threshold tokens ({share:.0%} of the combined {row['combined_threshold']:,})")
+    for tier in ("review", "approval"):
+        hit = [r for r in rows if r["tier"] == tier]
+        print(f"  conversations at the {tier} tier: {len(hit)}"
+              + (": " + ", ".join(f"{r['agent']} {r['last_run_id']}" for r in hit) if hit else ""))
+    return rows
 
 
 if __name__ == "__main__":

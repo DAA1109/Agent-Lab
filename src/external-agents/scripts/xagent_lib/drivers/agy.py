@@ -14,7 +14,7 @@ from ..common import first_line
 from ..diagnostics import json_denial_findings
 from .agy_transcript import count_lines, read_transcript, transcript_findings
 from ..tokens import UsageSemantics
-from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
+from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
 
 
 VERSION_TIMEOUT_S = 20
@@ -407,6 +407,14 @@ class AgyDriver(Driver):
             else:
                 out.append(str(item))
         return out
+
+    def read_subagents(self, ctx: SubagentContext) -> dict | None:
+        """invoke_subagent children (and their descendants) from agy's transcripts (H3)."""
+        from ..readers.agy_children import read_descendants
+        if self.transcript_path(ctx.options, ctx.conversation_id) is None:
+            return None
+        return read_descendants(lambda cid: self.transcript_path(ctx.options, cid), ctx.conversation_id,
+                                ctx.reported_usage)
 
     @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:

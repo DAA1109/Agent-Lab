@@ -13,12 +13,12 @@ from typing import Any
 
 
 XAGENT_VERSION = "0.10.0"
-RESULT_SCHEMA = "xagent.result/8"
+RESULT_SCHEMA = "xagent.result/9"
 
 IS_WINDOWS = os.name == "nt"
 
 MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 4 * 3600
-MAX_USAGE_ALERT = 10_000_000_000   # --usage-alert upper bound (a sanity limit, not a budget)
+MAX_USAGE_ALERT = 10_000_000_000   # --usage-alert and --usage-limit upper bound (a sanity limit, not a budget)
 
 EXIT_OK, EXIT_INTERNAL, EXIT_USAGE, EXIT_POLICY = 0, 1, 2, 3
 EXIT_NOT_FOUND, EXIT_TIMEOUT, EXIT_CLI_ERROR, EXIT_BAD_OUTPUT = 4, 5, 6, 7
@@ -31,6 +31,8 @@ ERROR_EXIT = {
     "usage_error": EXIT_USAGE,
     "policy_refused": EXIT_POLICY,
     "registry_invalid": EXIT_POLICY,
+    "usage_review_required": EXIT_POLICY,     # past the review threshold without --usage-review
+    "usage_approval_required": EXIT_POLICY,   # past the approval threshold without --usage-approved
     "cli_not_found": EXIT_NOT_FOUND,
     "timeout": EXIT_TIMEOUT,
     "agent_cli_error": EXIT_CLI_ERROR,

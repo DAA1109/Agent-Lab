@@ -11,8 +11,9 @@ collab_tool_call, web_search, todo_list or error.
 Only the main thread's events reach the stream. A subagent appears through the main agent's
 collaboration calls (collab_tool_call: spawn, wait, close and so on, with the agents' last
 reported states) and as sub_agent_activity without its id. A subagent's own actions, model,
-reasoning effort and token usage are not in the stream: they are recorded as unavailable,
-never inferred. Times are when xagent received each line (its own clock); the stream itself
+reasoning effort and token usage are not in the stream: they are recorded as unavailable here,
+never inferred (xagent 0.10.0 reads model, effort and usage from CODEX_HOME instead:
+readers/codex_threads.py, recorded in token_accounting.subagents). Times are when xagent received each line (its own clock); the stream itself
 carries none.
 
 The schema is read from the source of the installed version; it is confirmed live in

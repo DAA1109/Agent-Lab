@@ -65,9 +65,23 @@ Neon has native subagents and uses them headless (observed, P3-L2b: tool `invoke
 `research`, two run in parallel in plan mode; their results come back as system messages in its
 transcript). Tell Neon in the brief when it may organise subagents. The charter asks it to report their
 work and changes as its own. Each subagent works in a conversation of its own (the `invoke_subagent`
-result names its `conversationId`), whose steps are not in Neon's transcript and which xagent does not
-read. A run with subagents therefore has an incomplete record: a change without evidence is "unknown",
+result names its `conversationId`; the result comes back at once and the subagent works asynchronously,
+reporting back by message), whose steps are not in Neon's transcript. For change attribution xagent does
+not read them: a run with subagents has an incomplete record, a change without evidence is "unknown",
 not "unattributed", and Neon's report (class `possible`) is the only trace of a subagent's edits.
+
+Subagent usage (`token_accounting.subagents`, 0.10.0) is read after each run from the children's own
+transcripts, read-only: the `conversationId` of each `invoke_subagent` result tied to its call, checked
+against the child's first message (`sender=` the parent's conversation id), then followed to nested
+children. A child's usage is the sum of its requests' `input_tokens`, `cache_read_tokens` and
+`output_tokens`, once per step. agy's own totals leave the children out: in the pilot's conversation
+`cc299da5`, the parent's transcript equalled agy's reported totals exactly, and its two children added
+53,083 threshold tokens (48% of the combined 109,972). xagent checks this for every conversation
+(`children_in_provider_totals`) and does not add children that agy's totals already hold. Results do not
+name the subagent's role, so with several children in one step the roles are tied by order
+(`name_basis`); the accounting does not depend on it. `run_workflow` workers, which agy documents as
+included in its headless totals, are neither read nor added, and make the reading `partial` (no xagent
+conversation has used them). Format validated on agy 1.5.32 records; unvalidated for 1.6.0.
 
 Change attribution (attribution 2, 0.8.0): agy records no tool-call identifiers, so each tool call is
 paired with its result step by order: one result step per call, in the calls' order, numbered directly

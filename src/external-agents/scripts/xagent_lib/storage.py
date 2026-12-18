@@ -95,10 +95,53 @@ def append_index(home: Path, result: dict) -> None:
         "threshold_tokens": ((result.get("token_accounting") or {}).get("run") or {}).get("threshold_tokens"),
         "conversation_threshold_tokens": (((result.get("token_accounting") or {}).get("conversation") or {})
                                           .get("threshold_tokens")),
+        # 0.10.0: the agent's own figures plus its native subagents' (what the thresholds apply to)
+        "combined_threshold_tokens": ((((result.get("token_accounting") or {}).get("combined") or {})
+                                       .get("run") or {}).get("threshold_tokens")),
+        "combined_conversation_threshold_tokens": ((((result.get("token_accounting") or {}).get("combined") or {})
+                                                    .get("conversation") or {}).get("threshold_tokens")),
+        "combined_complete": ((((result.get("token_accounting") or {}).get("combined") or {})
+                               .get("conversation") or {}).get("complete")),
+        "subagent_status": (((result.get("token_accounting") or {}).get("subagents") or {}).get("status")),
         "wall_s": result["timing"].get("wall_s"), "run_dir": result["run_dir"],
     }
     with (home / "runs.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def index_entries(home: Path, match) -> tuple[list[dict], int]:
+    """The index entries for which match(entry) is true, oldest first, and the unreadable line count."""
+    index = home / "runs.jsonl"
+    if not index.is_file():
+        return [], 0
+    found, unreadable = [], 0
+    for line in index.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            unreadable += 1
+            continue
+        if isinstance(entry, dict) and match(entry):
+            found.append(entry)
+    return found, unreadable
+
+
+def _conversation_results(home: Path, conversation_id: str, what: str, warnings: list[str]):
+    """The conversation's run records, newest first (unreadable ones reported in warnings)."""
+    candidates, unreadable = index_entries(home, lambda e: e.get("conversation_id") == conversation_id)
+    if unreadable:
+        warnings.append(f"{unreadable} unreadable line(s) in {home / 'runs.jsonl'} were skipped when looking up "
+                        f"the conversation's {what}")
+    for entry in reversed(candidates):
+        path = Path(str(entry.get("run_dir"))) / "result.json"
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            warnings.append(f"run record {path} skipped when looking up the conversation's {what}: {exc}")
+            continue
+        yield entry, result
 
 
 def conversation_totals(home: Path, conversation_id: str) -> tuple[dict | None, list[str]]:
@@ -109,38 +152,54 @@ def conversation_totals(home: Path, conversation_id: str) -> tuple[dict | None, 
     warnings about records skipped). unreported_runs are the conversation's later runs that
     recorded no usage (a run stopped by a timeout, say): tokens they used may be in the difference.
     """
-    index = home / "runs.jsonl"
-    if not index.is_file():
-        return None, []
-    candidates, unreadable = [], 0
-    for line in index.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            unreadable += 1
-            continue
-        if isinstance(entry, dict) and entry.get("conversation_id") == conversation_id:
-            candidates.append(entry)
-    warnings = []
-    if unreadable:
-        warnings.append(f"{unreadable} unreadable line(s) in {index} were skipped when looking up "
-                        "the conversation's earlier usage")
+    warnings: list[str] = []
     unreported: list[str] = []
-    for entry in reversed(candidates):
-        path = Path(str(entry.get("run_dir"))) / "result.json"
-        try:
-            result = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            warnings.append(f"run record {path} skipped when looking up the conversation's earlier usage: {exc}")
-            continue
+    for entry, result in _conversation_results(home, conversation_id, "earlier usage", warnings):
         usage = result.get("conversation_usage") or result.get("usage")
         if isinstance(usage, dict) and usage.get("total_tokens"):
             return {"run_id": result.get("run_id"), "usage": usage,
                     "unreported_runs": list(reversed(unreported))}, warnings
         unreported.append(str(result.get("run_id") or entry.get("run_id")))
     return None, warnings
+
+
+def conversation_subagents(home: Path, conversation_id: str) -> tuple[dict | None, list[str]]:
+    """The native subagent figures recorded by the latest run of a conversation that read them
+    (xagent 0.10.0 and later, reading not unknown): {"run_id", "children": {id: cumulative usage
+    object}}, or None. A subagent whose usage was unknown then is left out (its next figure counts
+    whole)."""
+    warnings: list[str] = []
+    for _entry, result in _conversation_results(home, conversation_id, "native subagents", warnings):
+        sub = (result.get("token_accounting") or {}).get("subagents")
+        if isinstance(sub, dict) and sub.get("status") not in (None, "unknown"):
+            children = {c["id"]: c["usage"] for c in sub.get("children") or []
+                        if isinstance(c, dict) and c.get("id") and isinstance(c.get("usage"), dict)}
+            return {"run_id": result.get("run_id"), "children": children}, warnings
+    return None, warnings
+
+
+def conversation_figure(home: Path, conversation_id: str) -> dict | None:
+    """The conversation's latest recorded threshold tokens, native subagents included where they were
+    read: {"tokens", "run_id", "complete", "basis"}, or None when no run of it recorded a figure."""
+    entries, _ = index_entries(home, lambda e: e.get("conversation_id") == conversation_id)
+    for entry in reversed(entries):
+        if isinstance(entry.get("combined_conversation_threshold_tokens"), int):
+            return {"tokens": entry["combined_conversation_threshold_tokens"], "run_id": entry.get("run_id"),
+                    "complete": entry.get("combined_complete") is True,
+                    "basis": f"combined (the agent and its native subagents; reading {entry.get('subagent_status')})"}
+        if isinstance(entry.get("conversation_threshold_tokens"), int):
+            return {"tokens": entry["conversation_threshold_tokens"], "run_id": entry.get("run_id"), "complete": False,
+                    "basis": "the agent's own figure (recorded before xagent 0.10.0 read native subagents)"}
+    return None
+
+
+def labelled_conversations(home: Path, agent: str, label: str) -> dict[str, dict]:
+    """The latest figure of each conversation of an agent's runs with this label: {conversation id:
+    conversation_figure}."""
+    entries, _ = index_entries(home, lambda e: e.get("agent") == agent and e.get("label") == label
+                               and e.get("conversation_id"))
+    return {cid: fig for cid in dict.fromkeys(e["conversation_id"] for e in entries)
+            if (fig := conversation_figure(home, cid)) is not None}
 
 
 def load_result(home: Path, run_id: str) -> dict:

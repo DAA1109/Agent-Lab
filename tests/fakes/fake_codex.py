@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -164,6 +165,53 @@ def wait_for(path: str, timeout: float) -> None:
         time.sleep(0.05)
 
 
+# Spawned threads of the scenario "subagents", as Codex records them in CODEX_HOME (state_5.sqlite and
+# rollouts; format of Codex CLI 0.178.0): cumulative usage after the turn.
+SUBAGENT_USAGE = {
+    "sub-1": {"input_tokens": 400, "cached_input_tokens": 100, "output_tokens": 50, "reasoning_output_tokens": 20,
+              "total_tokens": 450},
+    "sub-2": {"input_tokens": 200, "cached_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0,
+              "total_tokens": 220},
+}
+CREATOR_ID = "user-SECRET-creator-id"   # an account identifier the reader must never select
+
+
+def record_threads(thread_id: str, children: dict[str, dict]) -> None:
+    """Keep CODEX_HOME's state database as Codex does: one threads row per thread (with account
+    columns), spawn edges and one rollout per spawned thread."""
+    home = os.environ.get("CODEX_HOME")
+    if not home:
+        return
+    home_path = Path(home)
+    home_path.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(home_path / "state_5.sqlite")
+    with con:
+        con.execute("CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, model TEXT, "
+                    "reasoning_effort TEXT, agent_nickname TEXT, agent_role TEXT, agent_path TEXT, thread_source TEXT, "
+                    "cli_version TEXT, tokens_used INTEGER, creator_user_id TEXT, creator_account_id TEXT)")
+        con.execute("CREATE TABLE IF NOT EXISTS thread_spawn_edges (parent_thread_id TEXT, "
+                    "child_thread_id TEXT PRIMARY KEY, status TEXT)")
+        con.execute("INSERT OR IGNORE INTO threads (id, thread_source, cli_version, creator_user_id, "
+                    "creator_account_id) VALUES (?, 'exec', '0.178.0', ?, ?)", (thread_id, CREATOR_ID, CREATOR_ID))
+        for n, (child, usage) in enumerate(children.items()):
+            rollout = home_path / "sessions" / "2026" / "12" / "18" / f"rollout-2026-12-18T00-00-0{n}-{child}.jsonl"
+            rollout.parent.mkdir(parents=True, exist_ok=True)
+            lines = [{"type": "session_meta", "payload": {"id": child, "parent_thread_id": thread_id,
+                                                          "thread_source": "subagent", "cli_version": "0.178.0"}},
+                     {"type": "turn_context", "payload": {"model": "gpt-6.3-astra", "effort": "medium"}},
+                     {"type": "token_usage_record", "payload": {"thread_id": child, "response_id": f"resp-{child}",
+                                                                "usage": usage, "thread_token_usage": usage}},
+                     {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage}}}]
+            rollout.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+            con.execute("INSERT OR REPLACE INTO threads (id, rollout_path, model, reasoning_effort, agent_nickname, "
+                        "agent_role, agent_path, thread_source, cli_version, tokens_used, creator_user_id, "
+                        "creator_account_id) VALUES (?, ?, 'gpt-6.3-astra', 'medium', ?, 'worker', ?, 'subagent', "
+                        "'0.178.0', ?, ?, ?)", (child, str(rollout), f"Helper {n + 1}", f"/root/{child}",
+                                                usage["total_tokens"], CREATOR_ID, CREATOR_ID))
+            con.execute("INSERT OR REPLACE INTO thread_spawn_edges VALUES (?, ?, 'open')", (thread_id, child))
+    con.close()
+
+
 def run_plan(s: Stream, plan: dict, thread_id: str) -> str:
     """Scenario "plan" (FAKE_CODEX_PLAN): steps for concurrent-work and attribution tests.
 
@@ -267,6 +315,7 @@ def main() -> int:
         return 1
     s.emit({"type": "thread.started", "thread_id": thread_id})
     s.emit({"type": "turn.started"})
+    record_threads(thread_id, SUBAGENT_USAGE if scenario == "subagents" else {})
     response: str | None = CHARTER_REPLY
     end = "completed"
     failure = None

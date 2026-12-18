@@ -220,8 +220,12 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 - provider-neutral token accounting (H3; D107–D110): threshold tokens per run and conversation in real
   tasks, whether the 1,000,000 default flags only genuinely abnormal conversations, and agy 1.6.0's usage
   object (the same keys; `thinking_tokens` never above `output_tokens`);
-- native subagent usage visibility (Codex: subagents' tokens outside the main thread's stream, D85;
-  Neon: subagents in conversations of their own, D98), for future resource management;
+- native subagent usage (0.10.0, D121–D123): in the first real tasks with subagents, whether the
+  readers find every descendant and its usage (`token_accounting.subagents.status` complete), whether
+  agy 1.6.0 still leaves `invoke_subagent` children out of its totals (`children_in_provider_totals`)
+  and writes the same child back-link, whether Codex compresses rollouts in practice, and whether the
+  two tiers (review at 1,000,000, approval at 2,000,000, combined) trigger only for genuinely heavy
+  conversations; `run_workflow` workers remain unobserved;
 - stage transitions (D112): whether Claude revisits the earlier stage's future requirements when it
   briefs the next stage.
 

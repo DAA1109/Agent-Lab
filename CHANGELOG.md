@@ -20,6 +20,20 @@ rendering-specific model call. Unmerged and not reinstalled until the user's rev
   and not to request execution outside the sandbox (the charter's common rule).
 - `tests/live/h7_fixture.py` and `tests/live/h7_probe.py`: the disposable fixture, host-side responder
   and verification, and the sandbox probe used for H7 and the H6 file-exchange check.
+- **H3, native subagent usage** (D121-D122): read-only provider readers (`xagent_lib/readers/`:
+  `codex_threads`, `agy_children`) read every descendant's model, effort and cumulative usage from the
+  CLI's own records after each run; `token_accounting.subagents` and `.combined` (`xagent.tokens/2`)
+  keep the agent's own, the subagents' and the combined figures apart, with an explicit status and
+  lower bounds; agy's `invoke_subagent` children are checked per conversation to be outside agy's
+  totals; the chain sums combined figures. Drivers gain `read_subagents`. Both fake CLIs record
+  subagents (`subagents` scenarios; the fake Codex keeps a state database in its test `CODEX_HOME`).
+- **Two-tier usage thresholds** (D123): `usage_review` at `conversation_threshold_tokens` (1,000,000)
+  and `usage_limit` at the new `conversation_limit_tokens` (2,000,000), on the combined conversation
+  figure, replace `high_usage`. `continue`/`retry` past a tier need `--usage-review` or
+  `--usage-approved` (recorded; exit 3 `usage_review_required`/`usage_approval_required` otherwise);
+  `--usage-limit` sets a task's approval threshold; `run` warns about a fresh conversation under a label
+  whose earlier conversation reached a tier. Result schema `xagent.result/9` (D124).
+- `tests/live/replay_usage.py --subagents`: the per-conversation comparison of all recorded runs.
 
 ## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
 
