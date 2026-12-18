@@ -10,6 +10,15 @@ live tests, **documented** by agy, **assumed** (not verified).
   otherwise; `low` for quick, simple consultations.
 - `develop` (default): agy's auto mode with its terminal sandbox and `--disable-slash-commands`. File
   tools and terminal commands work in the workspace and the `--add-dir` directories (observed).
+- **Directories granted on a continuation (H7, 0.10.0).** When a conversation is resumed, agy's sandboxed
+  terminal can write only to the directories the conversation started with: a directory added with
+  `continue --add-dir` is readable but not writable for it, while the file tools write to it (observed
+  on agy 1.5.32 in the pilot and on 1.6.0 in the H7 tests N1/N2). On every continuation of a `develop`
+  run the adapter therefore adds session-only `write_file(<directory>)` allow rules for exactly the
+  workspace and the run's additional directories, which agy mounts read-write (agy documentation);
+  with them the resumed terminal wrote to the previously failing and to a newly granted directory, and
+  a never-granted directory stayed refused (observed, N3, agy 1.6.0). The rules are in the run's
+  `invocation.json`; never for a parent directory, never in the `read-only` profile, never saved.
 - Both profiles add the session-only setting `--settings {"permissions":{"allow":["read_url(*)"]}}`
   (network parity, 0.7.0). It lets Neon read web pages without an approval it cannot get headless,
   and agy also applies it to the terminal sandbox's outbound network (agy documentation). agy
@@ -46,6 +55,9 @@ Neon about them.
 | Overwriting a file outside the workspace and added directories is refused; creating new files elsewhere is allowed (observed) | Grant the directory if Neon should work there |
 | Slash commands written at the start of a line are expanded where expansion is on (observed: a `/plan` line mid-brief injected plan-mode instructions, P3-L1); agy's own skills are expanded too (documented in `agy --help`, not observed). `develop` turns expansion off; `read-only` cannot (plan mode needs it) | In read-only briefs, avoid lines that start with `/` (the adapter warns) |
 | `--dangerously-skip-permissions` would remove these checks | Never used (the adapter refuses it): Claude keeps its own permission checks too |
+| A shell command exits 0 although a step was refused: PowerShell runs on after a failed `Set-Content` or `Copy-Item` (observed: pilot run ac49; H7 N1, N2) | The adapter reads each command's output for the structural form of a refused write (an error record, a traceback, a shell's own error line) and reports it as a `permission` limitation with basis `command_output`; read-only commands are not read. Neon is told to check that files it writes from the terminal exist |
+| agy's `run_command` can ask to run **outside the terminal sandbox** (`BypassSandbox`); in auto mode agy decides such requests itself, safe ones without asking (documented), and public reports describe such commands running unprompted in print mode (agy issues #36, #2072, #1964; unresolved; not observed here). No session-only setting blocks it for a consumer account: `unsandboxed(...)` rules are business and enterprise only, `command(...)` rules cannot tell sandboxed from unsandboxed runs, `--settings` cannot carry hooks, and user and workspace hooks fail open (documented). agy does not record where a command actually ran | The charter forbids circumventing the sandbox (all agents); the Environment section says so for `BypassSandbox`. The adapter reports every request with its outcome from the transcript (`transcript.sandbox`: executed, denied, started, unknown), a warning and a `sandbox_bypass` limitation unless it was denied. A command without the request is reported as meant for the sandbox, not as confirmed sandboxed. None of the 99 recorded `run_command` calls asked for it (the 15 conversations of earlier xagent runs and the H7 test conversation) |
+| agy adds a traverse-only permission entry for its sandbox capability (`S-1-15-3-1024-132000074-…`) to folders on the way to the directories it mounts, and to a directory granted on a continuation; the entries stay after the run (observed, H7) | Leave them: they grant traverse (`S,X`) only, no read or write. They explain the entries on Agent-Lab, `pilot`, `prototype` and `review` |
 
 ## Subagents
 

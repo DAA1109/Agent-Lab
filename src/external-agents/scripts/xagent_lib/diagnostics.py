@@ -343,6 +343,92 @@ DENIAL_ERROR_RE = re.compile(r"\bdenied\b|\bnot (?:allowed|permitted)\b|\bpermis
                              r"\brequires? (?:user |explicit )?(?:approval|confirmation)\b", re.I)
 
 
+# Refused writes in the output of a command that exited with code 0 (H7). A shell runs on after a
+# failed step and exits with the last step's code: observed with agy 1.5.32 and 1.6.0, where
+# "Set-Content ...; Write-Output ..." printed PowerShell's PermissionDenied error record and exited 0
+# (pilot run ac49; H7 tests N1, N2). Only an error's structural form counts, never a phrase: a
+# PowerShell error record (CategoryInfo PermissionDenied, or an UnauthorizedAccess error id), a
+# PowerShell 7 concise error ("Verb-Noun: Access to the path '...' is denied."), a Python traceback
+# that ends in PermissionError [Errno 13] / [WinError 5], cmd's "Access is denied." on a line of its
+# own, a POSIX tool's "tool: ...: Permission denied" line, Node's EACCES/EPERM error, and .NET's
+# unhandled UnauthorizedAccessException. Mentions in prose, a file's contents shown by a read-only
+# command, and an error quoted inside a line do not match. Callers skip read-only commands, whose
+# output is file contents, not errors of their own.
+_PS_RECORD_RE = re.compile(r"^\s*\+ CategoryInfo\s*:\s*PermissionDenied\b|"
+                           r"^\s*\+ FullyQualifiedErrorId\s*:\s*[\w.,]*UnauthorizedAccess", re.M)
+# PowerShell wraps long messages at the console width, inside the path too (observed: "Daniel Xianzhao \r\nXia").
+_PS_PATH_RE = re.compile(r"Access to the path '(?P<path>[^']{1,1000}?)' is\s+denied", re.S)
+_PS_CONCISE_RE = re.compile(r"^(?P<cmd>[A-Z][a-z]+-[A-Z][A-Za-z]+): Access to the path '(?P<path>[^'\r\n]+)' is\s+denied\.",
+                            re.M)
+_TRACEBACK_RE = re.compile(r"^Traceback \(most recent call last\):", re.M)
+_PY_EXC_RE = re.compile(r"^(?:PermissionError|OSError|IOError): \[(?:Errno 13|WinError 5)\] [^\r\n]*?"
+                        r"(?:'(?P<path>[^'\r\n]+)')?\s*$", re.M)
+_CMD_DENIED_RE = re.compile(r"^Access is denied\.\s*$", re.M)
+_POSIX_DENIED_RE = re.compile(r"^[\w.+-]{1,40}: (?:cannot [a-z ]{2,40}?'(?P<path>[^'\r\n]+)'|(?P<path2>[^:\r\n]{1,300})): "
+                              r"(?:Permission denied|Read-only file system)\s*$", re.M)
+_NODE_DENIED_RE = re.compile(r"^(?:\w*Error): (?:EACCES|EPERM): [^,\r\n]*, \w+ '(?P<path>[^'\r\n]+)'", re.M)
+_DOTNET_DENIED_RE = re.compile(r"^Unhandled exception\. System\.UnauthorizedAccessException: "
+                               r"(?:[^'\r\n]*'(?P<path>[^'\r\n]+)')?[^\r\n]*$", re.M)
+MAX_REFUSALS = 10
+
+
+def _excerpt(text: str, start: int, end: int, limit: int = 300) -> str:
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    return " ".join(text[line_start:line_end if line_end != -1 else len(text)].split())[:limit]
+
+
+def write_refusals(output: str) -> list[dict]:
+    """Refused writes or other permission failures that a command's own output shows by their
+    structural form: [{"signature", "path" (None when the error does not name one), "excerpt"}]."""
+    found: list[dict] = []
+    record_end = -1
+    for match in _PS_RECORD_RE.finditer(output):
+        if match.start() < record_end:      # the same error record's second line
+            continue
+        following = re.search(r"\r?\n\s*\r?\n|\r?\n(?!\s)", output[match.end():])
+        record_end = match.end() + (following.start() if following else len(output))
+        window = output[max(0, match.start() - 1500):match.start()]
+        paths = list(_PS_PATH_RE.finditer(window))
+        found.append({"signature": "powershell_error_record",
+                      "path": re.sub(r"\r?\n", "", paths[-1].group("path")) if paths else None,
+                      "excerpt": " ".join(window[paths[-1].start():].split())[:300] if paths
+                      else _excerpt(output, match.start(), match.end())})
+    if not found:   # a concise error is the same failure as a full record of it
+        for match in _PS_CONCISE_RE.finditer(output):
+            found.append({"signature": "powershell_error", "path": re.sub(r"\r?\n", "", match.group("path")),
+                          "excerpt": _excerpt(output, match.start(), match.end())})
+    first_traceback = _TRACEBACK_RE.search(output)
+    if first_traceback:
+        for match in _PY_EXC_RE.finditer(output, first_traceback.end()):
+            found.append({"signature": "python_traceback", "path": match.group("path"),
+                          "excerpt": _excerpt(output, match.start(), match.end())})
+    for pattern, signature in ((_CMD_DENIED_RE, "cmd_access_denied"), (_POSIX_DENIED_RE, "posix_permission_denied"),
+                               (_NODE_DENIED_RE, "node_permission_error"),
+                               (_DOTNET_DENIED_RE, "dotnet_unauthorized_access")):
+        for match in pattern.finditer(output):
+            path = match.groupdict().get("path") or match.groupdict().get("path2")
+            found.append({"signature": signature, "path": path.strip() if path else None,
+                          "excerpt": _excerpt(output, match.start(), match.end())})
+    return found[:MAX_REFUSALS]
+
+
+def refusal_finding(refusals: list[dict], command: str, exit_code: Any, ref: str | None = None) -> dict:
+    """The limitation for a command that exited normally although its output shows refused writes."""
+    first = refusals[0]
+    target = f" ({first['path']})" if first.get("path") else ""
+    named = [r["path"] for r in refusals if r.get("path")]
+    in_command = any(p and p.replace("\\", "/").lower() in command.replace("\\", "/").lower() for p in named)
+    return {"kind": "permission", "basis": "command_output",
+            "detail": (f"a terminal command exited with code {exit_code} but its output shows "
+                       f"{len(refusals)} refused write(s) or permission failure(s){target}: the exit code does not "
+                       f"show that the command did what it was meant to. Command: {command[:200]}"
+                       + (f" [{ref}]" if ref else "")),
+            "evidence": first["excerpt"][:300],
+            "signatures": sorted({r["signature"] for r in refusals}),
+            "paths": named[:MAX_REFUSALS], "path_in_command": in_command}
+
+
 # Commands that only read. A command counts as read-only only if every part of it (split at
 # ; && || |) starts with one of these and nothing is redirected with ">"; anything else, a
 # script or an unknown program included, may write and stays evidence.

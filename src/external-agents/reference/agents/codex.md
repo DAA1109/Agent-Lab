@@ -62,6 +62,8 @@ takes effect in the resumed turn (live).
 | Git writes fail in the sandbox | Git is yours anyway: Codex hands commits over (live) |
 | On Windows the `py` launcher may find no Python in the sandbox (assumed, by analogy with Neon; Codex used full paths and never tried it) | The Environment section names interpreters by full path |
 | No timeout of its own | xagent stops the process tree at `--timeout`, with no grace period (live). The partial stream and the last message so far are kept, and `retry` resumes the same thread |
+| A shell command can exit 0 although a step was refused (PowerShell runs on after a failed step; seen with Neon, the same shells run Codex's commands) | The adapter reads a completed command's output for the structural form of a refused write and reports a `permission` limitation with basis `command_output` (0.10.0). None of the 128 completed commands in the recorded Codex runs showed one |
+| The sandbox's process facts (`codex sandbox`, H6/H7 probe, no model): commands run in an AppContainer at low integrity with `TEMP` and `LOCALAPPDATA` redirected into the container's folder; the workspace is writable without any permission entry on it; a sibling directory outside the authorised ones is readable but not writable; environment variables set for `codex sandbox` reached the command (for `codex exec`, which applies its `shell_environment_policy`, not checked); a sandboxed process can wait for a file a host process writes into the workspace (observed) | — |
 | `danger-full-access`, approval bypasses, `--ignore-user-config`, `--ignore-rules`, profiles | Never used (the adapter's allow-list refuses them) |
 
 ## What the adapter records (`result.codex`)

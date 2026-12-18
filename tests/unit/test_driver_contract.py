@@ -69,16 +69,25 @@ class RegisteredDriverTests(unittest.TestCase):
 
 class AgyCommandLineTests(unittest.TestCase):
     def test_argv_is_unchanged(self):
-        """The command line of xagent 0.5.0, element for element."""
+        """The command line of xagent 0.5.0, element for element, for a new conversation; a resumed one
+        has, since 0.10.0 (H7), a --settings flag with write_file rules for its authorised directories."""
         sb = Sandbox(self, git=False)
         cfg = json.loads(sb.registry.read_text(encoding="utf-8"))["agents"]["neon"]
-        spec = spec_for(sb, cfg, add_dirs=["D:\\extra"], conversation_id="conv-1")
         exe = ["agy.exe"]
+        spec = spec_for(sb, cfg, add_dirs=["D:\\extra"])
         argv, transport, prompt_arg = runner.plan_command(spec, exe, "the prompt", sb.dir / "run")
         self.assertEqual((transport, prompt_arg), ("argv", "the prompt"))
         self.assertEqual(argv, ["agy.exe", "-p", "the prompt", "--model", "gemini-4-neon-high",
                                 "--output-format", "json", "--print-timeout", "60s",
-                                "--mode", "auto", "--sandbox", "--add-dir", "D:\\extra",
+                                "--mode", "auto", "--sandbox", "--add-dir", "D:\\extra"])
+        spec = spec_for(sb, cfg, add_dirs=["D:\\extra"], conversation_id="conv-1")
+        argv, _, _ = runner.plan_command(spec, exe, "the prompt", sb.dir / "run")
+        workspace = str(spec.workspace).replace("\\", "/")
+        rules = {"permissions": {"allow": [f"write_file({workspace})", "write_file(D:/extra)"]}}
+        self.assertEqual(argv, ["agy.exe", "-p", "the prompt", "--model", "gemini-4-neon-high",
+                                "--output-format", "json", "--print-timeout", "60s",
+                                "--mode", "auto", "--sandbox", "--settings",
+                                json.dumps(rules, separators=(",", ":")), "--add-dir", "D:\\extra",
                                 "--conversation", "conv-1"])
 
     def test_long_prompt_still_goes_through_prompt_md(self):

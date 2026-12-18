@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.9.0"
+XAGENT_VERSION = "0.10.0"
 RESULT_SCHEMA = "xagent.result/8"
 
 IS_WINDOWS = os.name == "nt"

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.0: H7 directory access, H3 native subagent usage, H6 render broker (2026-12-18, branch `h7-h3-h6-maintenance`)
+
+Harness maintenance, authorised by the user after the H6/H7/observability assessment (D115-). Branched
+from `permission-parity` (`76248f3`, 0.9.0). Three live Neon calls (H7 N1-N3), no live Codex call, no
+rendering-specific model call. Unmerged and not reinstalled until the user's review.
+
+- **H7, directories granted on a continuation (agy):** diagnosed live on agy 1.6.0 as agy's
+  continuation behaviour: the resumed terminal sandbox mounts read-write only the conversation's original
+  directories (D116). Fix: on continuations of write-capable sandboxed profiles the agy driver adds
+  session-only `write_file(<dir>)` allow rules for exactly the workspace and the run's additional
+  directories to the profile's `--settings` (D117); validated live (N3). New conversations and the
+  read-only profile are unchanged.
+- **Refused writes behind exit code 0** (both drivers): structural error signatures in a normally
+  ending command's output become a `permission` limitation with basis `command_output` (D118).
+- **Sandbox bypass visibility (agy):** `transcript.sandbox` records every `run_command`, every
+  `BypassSandbox` request and its outcome; a request that was not denied gives a warning and a
+  `sandbox_bypass` limitation (D119). The Environment section tells Neon to check terminal-written files
+  and not to request execution outside the sandbox (the charter's common rule).
+- `tests/live/h7_fixture.py` and `tests/live/h7_probe.py`: the disposable fixture, host-side responder
+  and verification, and the sandbox probe used for H7 and the H6 file-exchange check.
+
 ## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
 
 Harness maintenance, authorised separately (D104–D113). Offline only: no live Codex or Neon call.
