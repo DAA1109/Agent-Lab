@@ -49,6 +49,7 @@ and refuses options it does not know and options after `resume`, as the real CLI
 | `test_recording.py` | Output recorded as it arrives, with line times; partial output after a timeout, an interruption (Ctrl+Break, exit 130) or a stopped adapter; `show` of a run without a result; the agent environment (set, expanded, removed; values never recorded) |
 | `test_effort.py` | Registry efforts and default effort, refusal instead of substitution, drivers without an effort setting, Neon refusing `--effort` |
 | `test_codex.py` | The Codex driver: command line and option order for `resume`, profile allow-list, the shipped registry entry, stream reading (shell wrappers, line splitting, usage, declined actions, interrupted turns), runs through the fake CLI (success, prompt fidelity, dry run, model and effort selection, unavailable and rerouted models, declined and failed actions, failures, timeout with partial output, malformed and unknown output, subagents, web search, attribution, `.codex` reserved, handovers, continuation, retry, API-key removal, sign-in refusal, `doctor`, leftover processes) |
+| `test_render.py` | H6 render broker (0.10.0): request validation (paths, junctions, links, bounds, ticket), the spool protocol with a stand-in renderer (atomic results that cannot pass as older ones, heartbeat, cancellation, bounds, two runs, sweeps of abandoned spools and profiles), the real Edge (captures, capture errors, network isolation per layer, browser isolation and job limits, timeout, crash, cancellation, a killed owner, junctions), `run --render` with the fake agy, `xagent render`. Edge tests are skipped without Edge. Non-model checks with Edge: `tests/live/render_monitor_check.py`, `tests/live/render_sandbox_check.py` |
 
 ## T2: live tests (Phase 2)
 
@@ -228,6 +229,10 @@ Additional paid test sessions are avoided; their expected cost is stated before 
   conversations; `run_workflow` workers remain unobserved;
 - stage transitions (D112): whether Claude revisits the earlier stage's future requirements when it
   briefs the next stage.
+- rendering (H6, D126–D132): in the first real visual tasks with `--render`, whether each agent uses
+  the client as the prompt describes and inspects its images, whether the ticket reaches commands under
+  `codex exec` (only `codex sandbox` was checked) and under agy in a model run, render times, refused or
+  failed requests in `render.jsonl`, and whether previews stay out of the deliverables.
 
 ## T4: deployment (Phase 5)
 

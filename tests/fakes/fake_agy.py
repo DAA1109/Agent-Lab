@@ -27,6 +27,8 @@ Other environment variables:
   FAKE_AGY_ENV_PROBE  comma-separated variable names whose values are added to FAKE_AGY_ARGV_OUT
   FAKE_AGY_WRITE_DIR  folder the scenario edit_add_dir writes in (an additional directory)
   FAKE_AGY_PLAN      scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
+  FAKE_AGY_RENDER_ARGS  scenario "render": JSON list of arguments for the run's render client
+  FAKE_AGY_RENDER_OUT   scenario "render": file that receives the client's output and exit code
 """
 
 from __future__ import annotations
@@ -559,6 +561,24 @@ def main() -> int:
         response = run_plan(model, json.loads(Path(os.environ["FAKE_AGY_PLAN"]).read_text(encoding="utf-8")), steps)
     elif scenario == "subagents":
         subagent_steps(conversation_id, model, steps)
+    elif scenario == "render" and not os.environ.get("DCGG_RENDER_SPOOL"):  # a run without --render
+        if os.environ.get("FAKE_AGY_RENDER_OUT"):
+            Path(os.environ["FAKE_AGY_RENDER_OUT"]).write_text(json.dumps({"exit_code": None, "stdout": ""}),
+                                                               encoding="utf-8")
+    elif scenario == "render":  # H6: run the render client in the spool, as agy's terminal would
+        spool = Path(os.environ["DCGG_RENDER_SPOOL"])
+        args = json.loads(os.environ.get("FAKE_AGY_RENDER_ARGS") or '["--page", "site/page.html", "--out", "p.png"]')
+        cmd = [sys.executable, "-I", str(spool / "dcgg_render.py"), *args]
+        done = subprocess.run(cmd, capture_output=True, timeout=180)
+        if os.environ.get("FAKE_AGY_RENDER_OUT"):
+            Path(os.environ["FAKE_AGY_RENDER_OUT"]).write_text(json.dumps(
+                {"exit_code": done.returncode, "stdout": done.stdout.decode("utf-8", "replace")}), encoding="utf-8")
+        command_line = subprocess.list2cmdline(cmd)
+        steps[-1:-1] = [tool_call(model, "run_command", CommandLine=command_line, WaitMsBeforeAsync=5000,
+                                  toolSummary="Render the page"),
+                        {**tool_result(f"Command exited with code {done.returncode}."),
+                         "exit_code": str(done.returncode)}]
+        response = reply().replace("## Commands run\nnone", f"## Commands run\n- `{command_line}`")
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")

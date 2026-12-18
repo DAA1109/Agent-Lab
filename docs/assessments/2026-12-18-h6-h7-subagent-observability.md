@@ -5,8 +5,11 @@ xagent 0.9.0 installed at project level. The harness, the Monitor prototype and 
 are unchanged. No Codex or Neon model call, no separate paid Claude session, no installation, and no
 configuration or sandbox change.
 
-> **Status.** Presented for review. Nothing in this document is implemented. Section 8 lists the
-> decisions needed.
+> **Status.** Reviewed and approved by the user (consolidated authorisation, D115), with the two-tier
+> usage thresholds added (D123). Implemented in xagent 0.10.0 on branch `h7-h3-h6-maintenance`
+> (unmerged): H7 in D116–D120, native subagent usage in D121–D125, the render broker in D126–D132.
+> Results: [test report](../test-reports/2026-12-18-h7-h3-h6.md). The assessment below is kept as
+> written.
 
 ## Evidence labels
 

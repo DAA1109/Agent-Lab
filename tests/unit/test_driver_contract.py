@@ -43,6 +43,9 @@ RESULT_FIELDS_0_8 = RESULT_FIELDS_0_7
 # xagent 0.9.0 (result/8) adds the requirement summary per timing (H1: current and future requirements)
 # and the provider-neutral token accounting (H3).
 RESULT_FIELDS_0_9 = RESULT_FIELDS_0_8 | {"requirement_summary", "token_accounting"}
+# xagent 0.10.0 (result/9) adds the render broker's summary (H6; null without --render). H3's subagent
+# usage is inside token_accounting (xagent.tokens/2), not a top-level field.
+RESULT_FIELDS_0_10 = RESULT_FIELDS_0_9 | {"render"}
 
 
 def spec_for(sb: Sandbox, cfg: dict, **kw) -> "runner.RunSpec":
@@ -159,7 +162,8 @@ class ResultFieldTests(unittest.TestCase):
         sb = Sandbox(self)
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
-        self.assertEqual(set(r.data), RESULT_FIELDS_0_9)
+        self.assertEqual(set(r.data), RESULT_FIELDS_0_10)
+        self.assertIsNone(r.data["render"])
         self.assertIsNone(r.data["effort"])
         self.assertEqual(r.data["transport"], "argv")
         self.assertEqual(r.data["timing"]["agent_s_scope"], "run")

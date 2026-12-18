@@ -97,13 +97,14 @@ command line.
 
 | Command | Use |
 |---|---|
-| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS] [--usage-limit TOKENS]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
+| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS] [--usage-limit TOKENS] [--render]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
 | `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-review "..."] [--usage-approved "..."]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved`. The two usage notes: section 5 |
 | `retry RUN_ID [--force] [--add-dir D] [--usage-review "..."] [--usage-approved "..."]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
 | `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
 | `doctor AGENT` | Health check (no model call) |
+| `render --page P --out F.png [--query Q] [--size WxH] [--capture canvas --selector S]` | Your own render of a page (no agent involved) |
 
 Exit codes and result fields: [reference/adapter.md](reference/adapter.md). In short: `0` success,
 `10` success with limitations, `11` needs input, `12` policy review required or policy unavailable,
@@ -115,6 +116,15 @@ implementation or anything that may take longer, run with `run_in_background: tr
 `--timeout` is 1200 s for Neon, 1800 s for Codex); you are notified when it ends. The run's start notice
 on stderr names its records folder; `show RUN_ID --part stdout` shows its output so far. Meanwhile do your own part of the task. Do not
 poll.
+
+**Rendering.** The agents' terminal sandboxes cannot start a browser. When a task needs an agent to
+see what it builds (visual or layout work, a page to check), add `--render` to its `run` (develop
+access only; continuations keep it): xagent then runs a render broker for that run, outside the
+sandbox, and tells the agent how to request renders; it inspects the PNG images with its own tools.
+The broker and its folder `.dcgg-render/` are infrastructure: they exist only during the run, are not
+deliverables and are left out of change attribution. You render with `render` under the same checks
+and isolation. The result's `render` field summarises the run's requests; refused or failed ones are
+in its `render.jsonl`. Details: [reference/adapter.md](reference/adapter.md), "Rendering".
 
 **Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
 in which the skill was loaded. A background run that ends after that turn is handled in a new turn,

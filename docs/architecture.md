@@ -1,7 +1,9 @@
 # Architecture: Claude Code with external agents
 
-Status: adapter 0.7.0, charter v7 and the delegation skill, installed at project level in Agent-Lab
-(Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0, 2026-12-17). Governance policy: [governance.md](governance.md). Decisions and their evidence:
+Status: adapter 0.10.0 in development on branch `h7-h3-h6-maintenance` (H7, H3 subagent usage, H6
+render broker; unmerged); installed at project level in Agent-Lab: 0.9.0 with charter v8 (2026-12-18).
+History: Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0,
+2026-12-17; change attribution 2 in 0.8.0; requirement timing and token accounting in 0.9.0. Governance policy: [governance.md](governance.md). Decisions and their evidence:
 [decisions.md](decisions.md). Command-line contract: the skill's
 [reference/adapter.md](../src/external-agents/reference/adapter.md). Tests: [test-plan.md](test-plan.md).
 
@@ -118,6 +120,7 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
 | `policy` | Governance consistency check (digests, baseline, review, diffs) and standing data authorisations |
 | `readers/` | Native subagents from each CLI's own records, read-only (0.10.0, H3): `codex_threads` (Codex's state database), `agy_children` (agy's child transcripts); reusable by the future Monitor (§9.1) |
+| `render/` | The run-scoped render broker and Claude's direct renders (0.10.0, H6, §8.1): `request` (validation of untrusted requests), `browser` (headless Edge), `core` (one render), `broker` (the spool), `client` (the agent's side, copied into the spool), `integration` (its place in a run) |
 | `runner` | One run from specification to result, including the outcome decision |
 | `cli` | The commands |
 
@@ -344,6 +347,10 @@ filesystem monitoring, additional permission restrictions or new infrastructure.
    independent of task execution: a Monitor failure must not interrupt agents or their coordination.
    Not implemented: no Monitor, collectors or visual interface were built in the H7/H3/H6 maintenance
    task.
+6. *Render activity* (0.10.0, H6). Each run with a render broker records every request, refused ones
+   included, in its `render.jsonl` (time, agent, request, outcome, images, timing, blocked requests);
+   Claude's own renders go to `<records>/render/direct.jsonl`. Previews an agent writes are ordinary
+   files of that run (`possible`, basis `command`); the spool is never a deliverable.
 
 **Limits of technical enforcement** (the rules are enforced by instruction; these limits are deliberate,
 to avoid unnecessary complexity):
@@ -438,6 +445,61 @@ warning says to check whether the result relies on a workaround.
 - Claude Code's foreground commands stop after 10 minutes. The skill runs short consultations in the
   foreground with `--timeout 480`, and implementation in the background (default timeout 1200 s for
   Neon, 1800 s for Codex); Claude is notified when a background run ends.
+
+### 8.1 Rendering: the run-scoped render broker (0.10.0, H6)
+
+The agents' terminal sandboxes (agy's and Codex's AppContainers) cannot start a browser: Edge's browser
+process aborts there whatever the flags (H6 assessment). Visual work needs to see its result, so a run
+started with `--render` gets a **render broker**, infrastructure administered by Claude and used equally
+by every agent (and by Claude, directly).
+
+```
+agent CLI (sandbox)                       xagent process (outside the sandbox)
+  terminal: python -I dcgg_render.py ──▶  <workspace>/.dcgg-render/<run-id>/requests/<id>.json
+            (client, untrusted)              │  broker thread: validates (request.py), ticket check
+                                             ▼
+                                          render core (core.py) ── headless Edge (browser.py)
+                                             │  temp profile, no network, CDP over pipes, job object
+  client copies <id>-<n>.png to --out  ◀──   results/<id>.json (written last), <id>-<n>.png
+  agent inspects the PNG with its own tools
+```
+
+- **Lifecycle.** The broker is two threads of the xagent process (work and heartbeat), started before
+  the first workspace snapshot and stopped as soon as the agent CLI has ended, before the final
+  snapshot, so a render can never outlive its run;
+  there is no service, port, autostart or listener. Each render gets a new browser and a new temporary
+  profile (`%TEMP%\dcgg-render\profile-*`), deleted after it. Profiles and spools that an abruptly
+  ended xagent could not clean up are removed by a later broker's start once they are an hour old,
+  counted from their creation.
+- **Trust boundary.** Everything on the workspace side is untrusted: the client copy, request files and
+  the agent's HTML and JavaScript. The broker validates each request itself (known fields, id, bounds,
+  page type, canonical paths after links and junctions inside the workspace or an authorised directory,
+  no device or UNC paths) and executes only xagent's own code: no shell, browser flags or URLs come
+  from the request. The run's random ticket, passed only in the agent CLI's environment, identifies
+  the requester; the folder name proves nothing.
+- **Isolation of the browser** (measured, test report §3). Chromium's sandbox stays on (renderers run
+  at untrusted integrity). DevTools runs over anonymous pipes. Three network layers: the page origin
+  `https://dcgg-render.invalid/` is served by the core from the root only, and its Content Security
+  Policy refuses other origins inside the page (reported among the console messages); any request that
+  still leaves the page, workers' and frames' included, is failed by the interception and listed
+  (`network.blocked`); the browser's proxy is a local port that xagent
+  holds without listening, for every scheme and loopback too, and host names never resolve; WebRTC may
+  not use UDP outside the proxy. Downloads are denied, pop-ups closed, dialogs dismissed. A job
+  object bounds memory (4 GiB) and processes (40) and ends every browser process with the render or
+  with xagent.
+- **No stale success.** Results are named after a fresh request id, written last and atomically, and
+  carry the request's SHA-256 and the broker's instance id; the client checks them and each image's
+  hash, and deletes earlier images at its `--out` before submitting. A missing, stopped or silent
+  broker (heartbeat older than 6 s) is reported at once (`no_broker`).
+- **Records and attribution.** `render.jsonl` in the run folder; the result's `render` summary. The
+  spool is ignored by Git (its own `.gitignore`) and by change attribution; previews the agent asks for
+  are its files (`possible`).
+- **Direct mode.** `xagent render` gives Claude the same checks, core and isolation, without an agent
+  or a spool; output only into authorised folders or the temporary folder; logged in
+  `<records>/render/direct.jsonl`.
+- **Limits.** Windows and Microsoft Edge only. A `read-only` run cannot use it (its sandbox cannot
+  write the request). One render at a time per run. Static pages and scripted page states through the
+  query string only: no clicks, typing or general browser automation (outside the authorised scope).
 
 ## 9. Run records
 

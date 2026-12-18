@@ -41,6 +41,8 @@ ERROR_EXIT = {
     "policy_review_required": EXIT_POLICY_REVIEW,
     "policy_unavailable": EXIT_POLICY_REVIEW,
     "interrupted": EXIT_INTERRUPTED,
+    "render_unavailable": EXIT_NOT_FOUND,     # --render or xagent render without Edge or a usable Python
+    "render_failed": EXIT_AGENT_FAILED,       # xagent render: the page could not be rendered (error.code says why)
 }
 
 

@@ -1,5 +1,5 @@
 """The xagent command line: run, continue, retry, show, list, changes, agents, doctor, policy,
-data-auth."""
+data-auth, render."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import platform
+import secrets
 import sys
 import tempfile
 import traceback
@@ -15,8 +16,8 @@ from typing import Any
 
 from . import concurrency, policy
 from .common import (
-    EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MAX_USAGE_ALERT, MIN_TIMEOUT_S, RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, force_utf8_stdio, print_json,
+    ERROR_EXIT, EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MAX_USAGE_ALERT, MIN_TIMEOUT_S, RESULT_SCHEMA,
+    XAGENT_VERSION, XagentError, force_utf8_stdio, now_iso, print_json,
 )
 from .config import ACCESS_LEVELS, checked_effort, coordination_limits, load_charter, load_registry
 from .governance import find_git
@@ -66,7 +67,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                    use_charter=not args.no_charter, brief_text=brief_text,
                    inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
                    setup_warnings=setup_warnings, policy=policy_state, effort=effort,
-                   inherit_dirs=not args.no_inherit_dirs, usage_alert=alert, usage_limit=limit)
+                   inherit_dirs=not args.no_inherit_dirs, usage_alert=alert, usage_limit=limit,
+                   render=args.render)
     return execute(spec, args.dry_run)
 
 
@@ -256,10 +258,17 @@ def directories_now(parent: dict, workspace: Path, extra_dirs: list[str] | None
     return add_dirs, add_dirs[len(parent_dirs):], inherited, warnings
 
 
+def inherits_render(parent: dict, requested: bool) -> bool:
+    """A continuation or retry keeps rendering when its parent run had a render broker, or asked for
+    one and failed before its result could say so (each run gets a new broker)."""
+    render = parent.get("render") or {}
+    return requested or bool(render.get("enabled") or render.get("requested"))
+
+
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool,
                       alert_tokens: int | None = None, limit_tokens: int | None = None,
-                      review: str | None = None, approved: str | None = None) -> RunSpec:
+                      review: str | None = None, approved: str | None = None, render: bool = False) -> RunSpec:
     agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
     alert, limit = usage_alert(alert_tokens, parent), usage_limit(limit_tokens, parent)
     gate = usage_gate(cfg, parent["conversation_id"], parent, alert, limit, review, approved, dry_run)
@@ -272,7 +281,7 @@ def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_di
                    inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
                    context=added_dirs_note(new_dirs) if new_dirs else None, setup_warnings=setup_warnings,
                    purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort,
-                   usage_alert=alert, usage_limit=limit, usage_gate=gate)
+                   usage_alert=alert, usage_limit=limit, usage_gate=gate, render=inherits_render(parent, render))
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
@@ -284,7 +293,7 @@ def cmd_continue(args: argparse.Namespace) -> int:
     spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                              label=args.label, purpose=args.purpose, dry_run=args.dry_run,
                              alert_tokens=args.usage_alert, limit_tokens=args.usage_limit,
-                             review=args.usage_review, approved=args.usage_approved)
+                             review=args.usage_review, approved=args.usage_approved, render=args.render)
     return execute(spec, args.dry_run)
 
 
@@ -308,7 +317,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
         spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                                  label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert,
                                  limit_tokens=args.usage_limit, review=args.usage_review,
-                                 approved=args.usage_approved)
+                                 approved=args.usage_approved, render=args.render)
     else:
         agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
         add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
@@ -321,7 +330,8 @@ def cmd_retry(args: argparse.Namespace) -> int:
                        setup_warnings=setup_warnings,
                        purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort,
                        usage_alert=usage_alert(args.usage_alert, parent),
-                       usage_limit=usage_limit(args.usage_limit, parent))
+                       usage_limit=usage_limit(args.usage_limit, parent),
+                       render=inherits_render(parent, args.render))
     return execute(spec, args.dry_run)
 
 
@@ -369,6 +379,72 @@ def cmd_data_auth(args: argparse.Namespace) -> int:
 SHOW_PARTS = {"result": "result.json", "response": "response.md", "brief": "brief.md",
               "prompt": "prompt.md", "invocation": "invocation.json", "stdout": "stdout.raw",
               "stderr": "stderr.txt", "stdout-times": "stdout.times.jsonl"}
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    """Claude's direct use of the render core: the same request validation and browser isolation as
+    an agent's render broker, run in this process; recorded in <records>/render/direct.jsonl."""
+    from .render import SPOOL_DIRNAME
+    from .render import client as render_client
+    from .render import core as render_core
+    from .render.browser import BrowserError, find_edge, remove_tree, temp_root
+    from .render.request import RequestError, real, validate, within
+
+    workspace = resolve_workspace(args.workspace)
+    settings_dirs, warnings = claude_additional_dirs(workspace, git_context(find_git(), workspace)[0])
+    allowed = [workspace, *(Path(d) for d in resolve_dirs(args.add_dir)), *(Path(d["path"]) for d in settings_dirs)]
+    request_id = secrets.token_hex(16)
+    try:
+        raw = render_client.request_from_args(args, request_id)
+        req = validate(raw, workspace=workspace, allowed_roots=allowed)
+    except render_client.ClientError as exc:
+        raise XagentError("usage_error", exc.message) from None
+    except RequestError as exc:
+        raise XagentError("policy_refused" if exc.code == "path_refused" else "usage_error",
+                          f"{exc.code}: {exc.message}") from None
+    out = Path(args.out).expanduser()
+    out = Path(os.path.abspath(out if out.is_absolute() else Path.cwd() / out))
+    existing = out.parent
+    while not existing.exists() and existing != existing.parent:   # checked before anything is created
+        existing = existing.parent
+    out_dir = real(existing)
+    in_spool = os.path.normcase(SPOOL_DIRNAME) in {os.path.normcase(p) for p in (*out.parts, *out_dir.parts)}
+    if not any(within(out_dir, real(r)) for r in [*allowed, Path(tempfile.gettempdir())] if Path(r).exists()) \
+            or in_spool:
+        raise XagentError("policy_refused", f"--out must be inside the workspace, an authorised directory or the "
+                                            f"system temp folder, and not in a render spool: {out}")
+    try:
+        find_edge()
+    except BrowserError as exc:
+        raise XagentError("render_unavailable", exc.message) from None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    removed = render_client.remove_outputs(out, req.max_images)
+    scratch = Path(tempfile.mkdtemp(prefix="direct-", dir=temp_root()))
+    written = []
+    try:
+        result = render_core.render(req, scratch)
+        if result["ok"]:
+            paths = render_client.output_paths(out, len(result["images"]), req.max_images)
+            for image, dest in zip(result["images"], paths):
+                render_client.write_atomic(dest, (scratch / image["file"]).read_bytes())
+                written.append({"path": str(dest), **{k: image[k] for k in ("width", "height", "bytes", "sha256",
+                                                                               "label")}})
+    finally:
+        problem = remove_tree(scratch)
+    if problem:
+        result.setdefault("warnings", []).append(problem)
+    log = xagent_home() / "render" / "direct.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps({"time": now_iso(), "agent": "claude", "mode": "direct", "request_id": request_id,
+                            "request": req.describe(workspace), "outcome": "rendered" if result["ok"] else "failed",
+                            "error": result["error"], "images": written, "timing": result["timing"],
+                            "network": {k: result["network"][k] for k in ("served_files", "blocked_count")}}) + "\n")
+    print_json({"schema": "xagent.render/1", "ok": result["ok"], "request_id": request_id, "images": written,
+                "removed_before": removed, "url": result["url"], "error": result["error"], "timing": result["timing"],
+                "page": result["page"], "network": result["network"], "browser": result["browser"],
+                "warnings": warnings + result["warnings"], "log": str(log)})
+    return EXIT_OK if result["ok"] else ERROR_EXIT["render_failed"]
 
 
 def cmd_show(args: argparse.Namespace) -> int:
@@ -536,6 +612,8 @@ class _Parser(argparse.ArgumentParser):
         raise XagentError("usage_error", message)
 
 
+RENDER_HELP = ("give the agent a render broker for this run: it renders pages with headless Edge outside the "
+               "agent's sandbox (needs --access develop)")
 USAGE_ALERT_HELP = ("review threshold in threshold tokens (uncached input + output, native subagents included) for "
                     "this task's conversation, instead of the registry's conversation_threshold_tokens; kept by its "
                     "continuations and retries")
@@ -567,6 +645,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not give the agent the additional directories from Claude's settings")
     p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
     p.add_argument("--usage-limit", type=int, metavar="TOKENS", help=USAGE_LIMIT_HELP)
+    p.add_argument("--render", action="store_true", help=RENDER_HELP)
     p.add_argument("--no-charter", action="store_true", help="send the brief without the operating charter (diagnostics only)")
     p.add_argument("--dry-run", action="store_true", help="show the planned command without running it")
     p.set_defaults(func=cmd_run)
@@ -584,6 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--usage-approved", metavar="TEXT", help=USAGE_APPROVED_HELP)
     p.add_argument("--purpose", choices=CONTINUE_PURPOSES, default="follow-up",
                    help="why the conversation continues; the agent is told (default: follow-up)")
+    p.add_argument("--render", action="store_true", help=RENDER_HELP + " (kept from the parent run when it had one)")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_continue)
 
@@ -595,11 +675,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--usage-review", metavar="TEXT", help=USAGE_REVIEW_HELP)
     p.add_argument("--usage-approved", metavar="TEXT", help=USAGE_APPROVED_HELP)
     p.add_argument("--force", action="store_true", help="retry although the failure is not marked retryable")
+    p.add_argument("--render", action="store_true", help=RENDER_HELP + " (kept from the parent run when it had one)")
     p.add_argument("--add-dir", action="append",
                    help="give the agent another directory as well, e.g. one granted to another agent in the "
                         "same task meanwhile (repeatable)")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_retry)
+
+    p = sub.add_parser("render", help="render a page with the trusted render core: Claude's direct use, with the "
+                                      "same controls as the agents' render broker")
+    from .render.client import add_request_arguments
+    add_request_arguments(p)
+    p.add_argument("--workspace", help="workspace the page is in (default: Git top level of the current directory)")
+    p.add_argument("--add-dir", action="append", help="another authorised directory (repeatable)")
+    p.set_defaults(func=cmd_render)
 
     p = sub.add_parser("show", help="print part of a run record")
     p.add_argument("run_id")

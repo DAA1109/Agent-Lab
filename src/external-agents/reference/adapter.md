@@ -25,12 +25,14 @@ run <agent> --brief-file PATH   Start a task in a new agent conversation.
                                 continuations and retries.
     [--usage-limit TOKENS]      Approval threshold, instead of the registry's conversation_limit_tokens;
                                 kept likewise. Only on the user's instruction.
+    [--render]                  Give the agent a render broker for this run (0.10.0, H6; Windows,
+                                Microsoft Edge; needs --access develop): see "Rendering" below.
     [--no-charter]              Send the brief without the operating charter (diagnostics only).
     [--dry-run]                 Print the planned command; start nothing, write nothing, refuse nothing.
 
 continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT]
          [--usage-alert TOKENS] [--usage-limit TOKENS] [--usage-review TEXT] [--usage-approved TEXT]
-         [--dry-run]
+         [--render] [--dry-run]
     Follow-up in the same agent conversation. Model, effort, access, workspace and extra directories
     are inherited (and checked again against the registry). --add-dir grants further directories from now on; the follow-up announces them.
     Directories that Claude's settings (permissions.additionalDirectories) authorise now but did not
@@ -49,9 +51,10 @@ continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout 
     referenced), refused otherwise with usage_approval_required (exit 3). The notes are recorded in
     token_accounting.gate. A threshold changed on this continuation counts for it at the lower of its
     old and new values. A dry run reports the gate (usage_gate, with would_refuse) instead of refusing.
+    --render as for run; a continuation of a run that had a render broker gets one too (a new one).
 
 retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--usage-alert TOKENS] [--usage-limit TOKENS]
-      [--usage-review TEXT] [--usage-approved TEXT] [--dry-run]
+      [--usage-review TEXT] [--usage-approved TEXT] [--render] [--dry-run]
     Run a failed invocation again with its original brief: in the same conversation if it has one
     (purpose "retry", with the usage gate of continue), else as a fresh run. Directories as for continue: the run's own, --add-dir
     (for example one granted to another agent of the task meanwhile) and new ones from Claude's settings. Refused when the run did not fail, when the failure is
@@ -88,7 +91,53 @@ data-auth revoke ID --user-statement "the user's words"
 data-auth check --path P... (--agent NAME | --provider NAME)
                          Which active authorisations cover each path for the provider; category
                          grants are listed for Claude to judge.
+
+render --page PATH --out FILE.png [--root DIR] [--query Q] [--size WxH] [--scale 1|2] [--wait-ms MS]
+       [--capture viewport|element|canvas] [--selector CSS] [--max-images N] [--timeout S]
+       [--workspace DIR] [--add-dir DIR]...
+                         Claude's own render (direct mode, 0.10.0): the same request checks and render
+                         core as the broker, with no agent involved. --root must be in the workspace,
+                         an --add-dir or one of Claude's additionalDirectories; --out in one of these or
+                         the system temp folder, never in a render spool. Earlier images at --out are
+                         deleted first. Prints xagent.render/1; logged in <records>/render/direct.jsonl.
+                         Exit 0 rendered, 8 render failed, 4 Edge not available, 3 path refused, 2 usage.
 ```
+
+## Rendering (`--render`, 0.10.0, H6)
+
+The agents' terminal sandboxes cannot start a browser, so a run started with `--render` gets a
+**render broker**: a thread of the xagent process that renders pages with headless Microsoft Edge
+outside the sandbox, on the agent's request, and returns PNG images, which the agent inspects with its
+own tools. It exists only for that run: no service, listener or autostart.
+
+- **Exchange:** the spool `<workspace>/.dcgg-render/<run-id>/` holds the client `dcgg_render.py`,
+  `broker.json` (heartbeat), `requests/` and `results/`. The agent runs the client with the validated
+  Python interpreter the prompt names (its "Rendering (this run)" section). The client writes a
+  request atomically, waits for the result and copies the images to its `--out`. The folder carries a
+  `.gitignore` that ignores everything in it, change attribution leaves it out, and it is deleted when
+  the run ends.
+- **Identity:** the run's ticket, a random value given only to the agent CLI's environment
+  (`DCGG_RENDER_TICKET`; `DCGG_RENDER_SPOOL` names the spool). A request without it is refused
+  (`ticket_refused`); the folder name proves nothing.
+- **Checks (the broker's own; the client is untrusted):** known fields only, request id, page type
+  (`.html .htm .xhtml .svg`), page and root inside the workspace or an authorised directory after
+  resolving links and junctions, no device or UNC paths, bounds (viewport 64-2048, scale 1 or 2, wait
+  up to 20 s, timeout 5-120 s, at most 16 images, 16 KiB per request, 16 pending, 1,000 per run).
+- **Isolation of the browser:** a new temporary profile per render, Chromium's sandbox on, DevTools over
+  pipes (no port), no network (a proxy address that refuses connections, names that never resolve,
+  page requests served only from the root; others refused by the page's Content Security Policy,
+  reported among the console messages, or failed and listed in `network.blocked`), downloads denied,
+  pop-ups closed, dialogs dismissed; a job object bounds memory (4 GiB) and processes (40) and ends the
+  browser with the render or with xagent.
+- **Stale results cannot pass as new:** results are named after the request id and carry the request's
+  SHA-256 and the broker's instance id, which the client checks; it deletes earlier images at `--out`
+  before it submits.
+- **Result:** the run's result has `render` (below); every request, refused ones included, is logged in
+  the run folder's `render.jsonl`. Previews the client writes are attributed to the agent as
+  `possible` (basis `command`), like other files a command writes.
+- **Errors:** `--render` with `--access read-only` is a usage error (exit 2: the agent could not write
+  its requests); on other systems than Windows, or without Edge, `render_unavailable` (exit 4) before
+  the agent starts.
 
 ## Records folder
 
@@ -101,6 +150,8 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 <records>/runs/<YYYY-MM-DD>/<run-id>/
     brief.md  prompt.md  invocation.json  stdout.raw  stdout.times.jsonl  stderr.txt  response.md  result.json
     last_message.md                      (codex: the CLI's own copy of the final message)
+    render.jsonl                         (--render: one line per render request, refused ones included)
+<records>/render/direct.jsonl             Claude's direct renders (xagent render)
 <records>/policy/baseline.json            the reviewed policy state
 <records>/policy/reviews.jsonl            one line per consistency review
 <records>/policy/reviewed/<sha256>.txt    reviewed copies of policy sources and the charter (for diffs)
@@ -120,13 +171,13 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 
 | Code | Meaning | Code | Meaning |
 |---|---|---|---|
-| 0 | success | 4 | agent CLI not found |
+| 0 | success | 4 | agent CLI not found; `render_unavailable` (Edge or Windows missing, or the broker could not start) |
 | 10 | success with limitations | 5 | timeout |
 | 11 | needs input (paused, or a current blocking requirement) | 6 | agent CLI error (non-zero exit) |
 | 12 | policy review required, or a policy file unavailable | 7 | output unreadable (not the CLI's JSON or event stream) |
-| 13 | incomplete (task partial or not completed, or an empty reply) | 8 | agent reported failure |
+| 13 | incomplete (task partial or not completed, or an empty reply) | 8 | agent reported failure; `render_failed` (`xagent render`) |
 | 1 | internal error | 2 | usage error |
-| 3 | refused by the adapter's policy (including the usage gate: `usage_review_required`, `usage_approval_required`), or invalid registry or configuration | 130 | interrupted (Ctrl+C or Ctrl+Break) |
+| 3 | refused by the adapter's policy (including the usage gate: `usage_review_required`, `usage_approval_required`, and `xagent render` paths outside the authorised folders), or invalid registry or configuration | 130 | interrupted (Ctrl+C or Ctrl+Break) |
 
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
 Handovers never affect the outcome.
@@ -156,6 +207,7 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `token_accounting.subagents` | The conversation's native subagents, read after the run from the CLI's own records (`null`: not read, for example no conversation): `reader`, `validated_cli_versions`, **`status`** (`none`: none recorded; `complete`; `partial`: some usage unknown, or activity the reader cannot account for, such as agy's `run_workflow`; `unknown`: the records could not be read), `count`, `counted`, `unknown_usage`, `children_in_provider_totals` (neon: whether agy's own totals already include them, checked against the parent's transcript: `false`, `true` or `null`), `previous_run_id`, `run` and `conversation` (sums, same fields as above), `children[]` (`id`, `parent_id`, `depth`, `kind`, `name` with `name_basis`, `type`, `model`, `model_requested`, `effort`, `usage_status`, `usage` (the CLI's own cumulative figures), `cumulative` and `run` (normalised; `run` is its growth since the previous run's reading, `run_basis` says which), `requests`, `duplicate_records`, `included_in_parent`, `notes`) and `notes`. Read-only; never prompts, replies, account identifiers or quota details |
 | `token_accounting.combined` | The agent's own figures plus its subagents': `run` and `conversation` (same fields, with `parent_threshold_tokens`, `subagent_threshold_tokens` and `complete`), `subagent_status`, **`lower_bound`** (true when a subagent's usage, or this run's own, is unknown: the true figure is higher) and `notes`. The thresholds and the chain's `threshold_tokens` use these figures |
 | `codex` | codex only: `thread_id`, `sign_in`, `model_check`, `effort {requested, effective: null}`, `usage_basis`, `turns[]`, `subagents[]`, `subagent_activity`, `todo_list`, `last_message_file`. See reference/agents/codex.md |
+| `render` | 0.10.0. `null` without `--render`; `{requested: true, enabled: null, log}` when the run failed before its result could include the broker's summary (a retry keeps rendering). Otherwise the broker's summary: `enabled`, `protocol`, `spool`, `spool_removed`, `started`, `requests`, `rendered`, `failed`, `refused`, `cancelled`, `images`, `browser`, `log` (the run's `render.jsonl`) and `warnings` (also in the run's `warnings`, prefixed "render broker:"). `invocation.json` records the plan (`python`, `browser`, `spool`); the ticket is never recorded |
 | `timing` | `started`, `wall_s`, `agent_s`, `num_turns`, `agent_s_scope` |
 | `chain` | Totals over the task's chain: `root_run_id`, `runs`, `total_tokens` (the CLIs' own figures summed), `threshold_tokens` and `threshold_unknown_runs` (runs whose own figure is unknown, including earlier runs recorded before 0.9.0), `wall_s`, `same_error_runs`, `requirement_repeats`, `no_progress_runs` |
 | `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain` (thresholds in the registry's `coordination`), and from 0.10.0 `usage_review` or `usage_limit` (`{kind, tokens, threshold, detail}`: the combined conversation figure, else the agent's own, else the chain's, at or above the review threshold, `conversation_threshold_tokens` or `--usage-alert`, or the approval threshold, `conversation_limit_tokens` or `--usage-limit`). Records before 0.10.0 carry `high_usage`, the single tier of 0.9.0 |

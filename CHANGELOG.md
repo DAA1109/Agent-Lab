@@ -34,6 +34,24 @@ rendering-specific model call. Unmerged and not reinstalled until the user's rev
   `--usage-limit` sets a task's approval threshold; `run` warns about a fresh conversation under a label
   whose earlier conversation reached a tier. Result schema `xagent.result/9` (D124).
 - `tests/live/replay_usage.py --subagents`: the per-conversation comparison of all recorded runs.
+- **H6, render broker** (D126-D132): `run`, `continue` and `retry` take `--render` (develop access;
+  continuations of a rendering run keep it). xagent then runs a run-scoped broker (`xagent_lib/render/`)
+  that renders pages with headless Microsoft Edge outside the agent's sandbox, on requests the agent
+  writes with the client `dcgg_render.py` into the spool `.dcgg-render/<run-id>/`; the agent inspects
+  the PNG images with its own tools. Requests are validated by the broker (untrusted workspace side,
+  canonical paths, bounds, the run's ticket); the browser runs with Chromium's sandbox, a throwaway
+  profile, DevTools over pipes, no network (three layers) and a job object. Results cannot be mistaken
+  for older ones. Records: the run's `render.jsonl` and the result's `render` field. The spool is
+  ignored by Git and by change attribution. Exit codes: `render_unavailable` (4), `render_failed` (8).
+- `xagent render`: Claude's own renders, with the same checks and isolation (D129); logged in
+  `<records>/render/direct.jsonl`.
+- `process`: the Windows job object takes memory and process limits.
+- Tests: `tests/unit/test_render.py` (32: validation, spool protocol, the real Edge's captures,
+  isolation and bounds, cleanup, runs, direct mode), `tests/pngdecode.py`; the fake agy's `render`
+  scenario runs the client from its sandbox-less stand-in. Checks with Edge and no model:
+  `tests/live/render_monitor_check.py` (the Monitor's deterministic studies against the reference
+  captures, direct and through the broker) and `tests/live/render_sandbox_check.py` (the client inside
+  Codex's MXC sandbox via `codex sandbox`).
 
 ## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
 

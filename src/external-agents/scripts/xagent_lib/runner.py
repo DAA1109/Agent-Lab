@@ -33,6 +33,7 @@ from .process import ProcResult, child_environment, resolve_executable, run_proc
 from .storage import (append_index, conversation_subagents, conversation_totals, new_run_id, run_dir_for,
                       xagent_home)
 from .drivers import DRIVERS
+from .render import integration as render_integration
 from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
 
 
@@ -110,6 +111,7 @@ class RunSpec:
     usage_alert: dict | None = None     # {"tokens", "source"[, "set_in_run"]} from --usage-alert; None: registry
     usage_limit: dict | None = None     # the same from --usage-limit (the approval tier); None: registry
     usage_gate: dict | None = None      # the continuation's usage check before the run (cli.usage_gate)
+    render: bool = False                # run a render broker for this run (--render, H6)
 
     @property
     def driver(self) -> Driver:
@@ -511,11 +513,18 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     driver = spec.driver
     exe = resolve_executable(spec.cfg["executable"])
     charter_text, charter_meta = load_charter() if spec.use_charter else (None, None)
-    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
-                            context=spec.context, purpose=spec.purpose)
     home = xagent_home()
     run_id = new_run_id(spec.agent_name)
     run_dir = run_dir_for(home, run_id)
+    render_plan = None
+    context = spec.context
+    if spec.render:
+        render_plan = {**render_integration.check_available(spec.access),
+                       "spool": render_integration.spool_relative(run_id)}
+        note = render_integration.agent_note(render_plan["python"], run_id)
+        context = f"{context.strip()}\n\n{note}" if context else note
+    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
+                            context=context, purpose=spec.purpose)
     argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
     shown = displayed_argv(argv, prompt_arg, transport)
     grace = float(spec.cfg.get("kill_grace_s", 30))
@@ -535,6 +544,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                     "usage_thresholds": {"review": alert_in_force(spec, "(dry run)"),
                                          "approval": limit_in_force(spec, "(dry run)")},
                     "argv": shown, "cwd": str(spec.workspace), "environment": env_record,
+                    "render": render_plan,
                     "run_dir": f"{run_dir} (not created in a dry run)"})
         return EXIT_OK
 
@@ -548,6 +558,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "model": spec.model, "effort": spec.effort, "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
+        "render": render_plan,   # the broker's ticket is never recorded
     })
     # Where to follow a run while it works (for example a background run): its records folder.
     sys.stderr.write(f"xagent: run {run_id} started ({spec.agent_name}, {spec.model}); output so far: "
@@ -577,6 +588,11 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "requirement_summary": {},
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
                   "conversation_usage": None, "token_accounting": None,
+                  # Rendering was asked for, but the run ended without the broker's summary (the
+                  # request log stays in the run folder if the broker ran); a retry keeps rendering.
+                  "render": ({"requested": True, "enabled": None,
+                              "log": str(run_dir / "render.jsonl") if (run_dir / "render.jsonl").exists() else None}
+                             if spec.render else None),
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION, "policy": spec.policy},
                   "compatibility": None, "warnings": list(spec.setup_warnings)}
     limits = coordination_limits(spec.cfg)
@@ -606,20 +622,35 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     before_run = driver.before_run(options, spec.conversation_id)
     before_run.update(driver.preflight(exe, env))   # may refuse the run (XagentError)
     git = find_git()
-    before = take_snapshot(git, spec.workspace)
-    # The additional directories the agent may use are tracked like the workspace (0.7.0).
-    adapter_dirs = [home, run_dir]
-    extra_dirs, extra_notes = dirs_to_track(spec.add_dirs, before["top"] if before else None, adapter_dirs)
-    extra_before = snapshot_dirs(git, extra_dirs, adapter_dirs)
+    # The render broker starts before the first snapshot and stops (its spool deleted) as soon as the
+    # agent CLI has ended, before the final snapshot. Git ignores the spool, and change attribution
+    # leaves it out in any case (governance.diff_snapshots).
+    broker = None
+    if spec.render:
+        broker = render_integration.start_broker(workspace=spec.workspace, run_id=base["run_id"],
+                                                 agent=spec.agent_name, add_dirs=spec.add_dirs, run_dir=run_dir)
+        env = {**(env if env is not None else os.environ), **broker.env()}
+    render_summary = None
+    try:
+        before = take_snapshot(git, spec.workspace)
+        # The additional directories the agent may use are tracked like the workspace (0.7.0).
+        adapter_dirs = [home, run_dir]
+        extra_dirs, extra_notes = dirs_to_track(spec.add_dirs, before["top"] if before else None, adapter_dirs)
+        extra_before = snapshot_dirs(git, extra_dirs, adapter_dirs)
 
-    # The output is written to the run folder as it arrives, so it can be followed during the
-    # run and is kept if the run times out, is interrupted or the adapter is stopped.
-    proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
-                       spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
-                       input_bytes=stdin_bytes, env=env,
-                       stdout_path=run_dir / "stdout.raw", stderr_path=run_dir / "stderr.txt",
-                       stdout_times_path=run_dir / "stdout.times.jsonl")
+        # The output is written to the run folder as it arrives, so it can be followed during the
+        # run and is kept if the run times out, is interrupted or the adapter is stopped.
+        proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
+                           spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
+                           input_bytes=stdin_bytes, env=env,
+                           stdout_path=run_dir / "stdout.raw", stderr_path=run_dir / "stderr.txt",
+                           stdout_times_path=run_dir / "stdout.times.jsonl")
+    finally:
+        if broker is not None:
+            render_summary = broker.stop()
     warnings += proc.warnings
+    if render_summary is not None:
+        warnings += [f"render broker: {w}" for w in render_summary["warnings"]]
 
     after = take_snapshot(git, spec.workspace)
     extra_after = snapshot_dirs(git, extra_dirs, adapter_dirs)
@@ -749,6 +780,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         # where the CLI reports usage cumulatively over a conversation (agy, with duration_seconds
         # and num_turns; codex exec, per thread), else None.
         "usage": usage, "conversation_usage": conversation_usage, "token_accounting": token_accounting,
+        "render": render_summary,
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": report.agent_s, "num_turns": report.num_turns,
                    "agent_s_scope": "conversation" if cumulative else "run"},

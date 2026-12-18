@@ -86,7 +86,10 @@ class _WinJob:
     process tree, so no agent keeps working unobserved.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, memory_limit: int | None = None, process_limit: int | None = None) -> None:
+        """memory_limit (bytes committed by all its processes together) and process_limit (processes
+        alive at once) are optional bounds, used for the render broker's browser (H6); the agent
+        CLI's job has neither."""
         import ctypes
         from ctypes import wintypes
 
@@ -150,6 +153,12 @@ class _WinJob:
         self._extended_limits = EXTENDED_LIMITS
         info = EXTENDED_LIMITS()
         info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if memory_limit:
+            info.BasicLimitInformation.LimitFlags |= 0x0200  # JOB_OBJECT_LIMIT_JOB_MEMORY
+            info.JobMemoryLimit = memory_limit
+        if process_limit:
+            info.BasicLimitInformation.LimitFlags |= 0x0008  # JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            info.BasicLimitInformation.ActiveProcessLimit = process_limit
         if not k32.SetInformationJobObject(self._handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
             err = ctypes.get_last_error()
             self.close()
