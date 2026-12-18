@@ -454,7 +454,7 @@ both agents (D89), the charter's existing rules on research data leaving the mac
 credentials already cover the new exposure, so no other change is needed. Recorded with
 `policy accept --review-note`. Going back to the 0.6.0 skill (charter v6) would need a review again.
 
-### 7.6 Review of charter v8 (2026-12-18, recorded at reinstall)
+### 7.6 Review of charter v8 (2026-12-18 01:18 UTC, with the 0.9.0 reinstall)
 
 Charter v8 (H1, D104–D106) rewrites the Requirements section: each requirement has an importance
 (blocking, quality, optional, handover) and a timing (current, future), judged against the task the
@@ -474,8 +474,17 @@ decision; continue unaffected operations; never suppress) is what current blocki
 now say; future requirements are reported, not dropped; denied, blocked or skipped actions are still
 reported under Limitations; the adapter's own agent-CLI requirement is always current. No other part
 of the charter, skill or integration instructions needs to change for the user's rules. The review note
-is recorded with `policy accept` when the reviewed version is installed, not before: the baseline is
-shared with the installed copy, which still carries charter v7.
+was recorded only once the reviewed version was installed: the baseline is shared with the installed
+copy, which until then carried charter v7.
+
+After the user's review (D112) the current-quality rule was amended before acceptance: a workaround
+only where the brief says the user has already authorised the trade-off (previously "the brief or
+Claude"), and neither the agent nor Claude accepts a material reduction in quality or methodological
+standards otherwise. This matches the user's rules on analytical integrity and anomaly handling (no
+assumption or methodological decision changed without the user's approval). After the project-level
+reinstall at 0.9.0, `policy status` with the installed adapter showed only the charter as changed (the
+global CLAUDE.md unchanged, `f62e75e35edb8d6f…`); recorded with `policy accept --review-note` on
+2026-12-18 at 01:18:25 UTC (charter `d0d3fa80acdff3e5…`); `policy status` then reported `consistent`.
 
 ## 8. Remaining inconsistencies and open questions
 

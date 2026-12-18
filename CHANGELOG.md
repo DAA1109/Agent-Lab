@@ -2,8 +2,10 @@
 
 ## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
 
-Harness maintenance, authorised separately (D104–). Offline only: no live Codex or Neon call. Branched
-from `permission-parity` (`baad3d7`, 0.8.0); unmerged, not installed.
+Harness maintenance, authorised separately (D104–D113). Offline only: no live Codex or Neon call.
+Branched from `permission-parity` (`baad3d7`, 0.8.0). Approved with amendments (D112), merged into
+`permission-parity` (`5758e8a`, `--no-ff`) and installed at project level; charter v8 accepted in the
+governance review; `main` unchanged.
 
 - **H1, requirement timing (charter v8):** a requirement's importance (`blocking`, `quality`,
   `optional`; `handover`) and its timing (`current`, `future`) are independent. Only current
