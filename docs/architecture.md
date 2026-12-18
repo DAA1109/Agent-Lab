@@ -117,6 +117,7 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `workspace` | Workspace parity: Claude's additional directories, the Environment section |
 | `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
 | `policy` | Governance consistency check (digests, baseline, review, diffs) and standing data authorisations |
+| `readers/` | Native subagents from each CLI's own records, read-only (0.10.0, H3): `codex_threads` (Codex's state database), `agy_children` (agy's child transcripts); reusable by the future Monitor (§9.1) |
 | `runner` | One run from specification to result, including the outcome decision |
 | `cli` | The commands |
 
