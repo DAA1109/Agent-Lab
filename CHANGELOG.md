@@ -4,7 +4,8 @@
 
 Harness maintenance, authorised by the user after the H6/H7/observability assessment (D115-). Branched
 from `permission-parity` (`76248f3`, 0.9.0). Three live Neon calls (H7 N1-N3), no live Codex call, no
-rendering-specific model call. Unmerged and not reinstalled until the user's review.
+rendering-specific model call. Approved after the integration review (D133-D136), merged into
+`permission-parity` (`ddcb449`, `--no-ff`) and installed at project level (D137); `main` unchanged.
 
 - **H7, directories granted on a continuation (agy):** diagnosed live on agy 1.6.0 as agy's
   continuation behaviour: the resumed terminal sandbox mounts read-write only the conversation's original

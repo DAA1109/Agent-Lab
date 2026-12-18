@@ -229,10 +229,12 @@ Additional paid test sessions are avoided; their expected cost is stated before 
   conversations; `run_workflow` workers remain unobserved;
 - stage transitions (D112): whether Claude revisits the earlier stage's future requirements when it
   briefs the next stage.
-- rendering (H6, D126–D132): in the first real visual tasks with `--render`, whether each agent uses
-  the client as the prompt describes and inspects its images, whether the ticket reaches commands under
-  `codex exec` (only `codex sandbox` was checked) and under agy in a model run, render times, refused or
-  failed requests in `render.jsonl`, and whether previews stay out of the deliverables.
+- rendering (H6, D126–D136): in the first real visual tasks with `--render`, through both `codex exec`
+  and agy, whether each agent uses the client as the prompt describes and inspects its images, whether
+  the ticket reaches commands under `codex exec` (only `codex sandbox` was checked; `codex exec` runs
+  its own embedded app-server, not Codex's daemon, D138) and under agy in a model run, whether signed
+  requests are accepted, whether any agent prints the ticket, render times, refused or failed requests
+  in `render.jsonl`, and whether previews stay out of the deliverables.
 
 ## T4: deployment (Phase 5)
 

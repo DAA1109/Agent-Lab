@@ -1,7 +1,7 @@
 # Architecture: Claude Code with external agents
 
-Status: adapter 0.10.0 in development on branch `h7-h3-h6-maintenance` (H7, H3 subagent usage, H6
-render broker; unmerged); installed at project level in Agent-Lab: 0.9.0 with charter v8 (2026-12-18).
+Status: adapter 0.10.0 (H7, H3 subagent usage, H6 render broker), merged into `permission-parity`
+(`ddcb449`) and installed at project level in Agent-Lab with charter v8 (2026-12-18); `main` unchanged.
 History: Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0,
 2026-12-17; change attribution 2 in 0.8.0; requirement timing and token accounting in 0.9.0. Governance policy: [governance.md](governance.md). Decisions and their evidence:
 [decisions.md](decisions.md). Command-line contract: the skill's
