@@ -53,3 +53,9 @@ tokens.json
 *.pfx
 id_rsa*
 id_ed25519*
+
+# --- Software projects built through DCGG ---------------------------------
+# They live in their own repositories (%USERPROFILE%\DCGG-Projects\). The DCGG LP Monitor pilot
+# and its supplied package stay here locally as a frozen reference, never in this repository.
+/pilot/
+/DCGG-LP.zip

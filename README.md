@@ -1,58 +1,346 @@
 # Agent-Lab
 
-Pilot workspace for a dual-harness setup: **Claude Code** stays the user's interface and orchestrator,
-and delegates tasks to external agents when the user explicitly asks: **Gemini 4 Neon** through the
-Antigravity CLI (`agy`) and **OpenAI Codex** through the Codex CLI.
+**DCGG** (Daniel Claude GPT Gemini Limited Partnership) is a multi-agent software development
+environment on one Windows PC. **Claude Code** is the user's interface, orchestrator and integrator. At
+the user's explicit request it delegates work to two external agents, each running in its own native
+harness:
+- **Codex** (OpenAI GPT-6.3 Astra, through the Codex CLI);
+- **Neon** (Google Gemini 4 Neon, through the Antigravity CLI, `agy`).
 
-Status: **Phase 3 and the Codex integration (0.6.0) are merged; 0.7.0 (operational permission
-parity) is on branch `permission-parity`, offline-tested, with a three-agent pilot proposed (test plan
-T5).** The `external-agents` skill is installed at project level in this folder; adapter 0.7.0,
-charter v7. User-level deployment is Phase 5 (requirements in docs/architecture.md §12).
+**Agent-Lab is where DCGG's own infrastructure is developed, tested and maintained.** That
+infrastructure is the delegation skill, the `xagent` adapter, the operating charter and the
+governance rules. Software built *through* DCGG lives in separate projects with their own
+repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor ([§11](#11-the-monitor-pilot)).
 
-- Architecture: [docs/architecture.md](docs/architecture.md)
-- Governance policy: [docs/governance.md](docs/governance.md)
-- Phase 3 report: [docs/test-reports/2026-12-16-phase-3.md](docs/test-reports/2026-12-16-phase-3.md)
+Status on 2026-12-18:
+- **Adapter and charter:** adapter 0.10.0 with charter v8, on branch `permission-parity`. It is
+  installed at project level in this folder only; user-level deployment has not been done.
+- **`main`:** at 0.6.0 (`74c3ece`). It stays there until the next real collaborative task has
+  validated `permission-parity`.
 
-## Layout
+**Status words used below:**
+- **implemented**: in the code;
+- **tested offline**: covered by the offline suite with fake CLIs;
+- **validated live**: exercised against the real CLI and model;
+- **provisionally validated**: works in tests or partial live use, with real-task validation still
+  due ([§10](#10-known-limitations-and-open-validation));
+- **planned**: not built.
 
-```
-src/external-agents/          the deployable skill folder (self-contained)
-  SKILL.md                    the delegation skill (when and how to involve external agents)
-  reference/                  patterns, brief template, adapter interface, governance, agents/neon.md
-  scripts/xagent.py           Invocation Adapter entry point (standard library only)
-  scripts/xagent_lib/         the adapter's modules (see xagent_lib/__init__.py)
-  config/agents.json          agent registry
-  config/charter.md           operating charter added to every task
-  config/policy.json          files watched by the governance consistency check
-tools/install.py              installs the skill at project or user level (manifest, update, uninstall)
-xagent.pilot.json             pilot marker: commands run from here keep their records in .runtime/
-.claude/settings.json         project permissions for the pilot (the skill and its adapter)
-.claude/skills/               the installed copy of the skill (made by tools/install.py; ignored by Git)
-tests/                        offline tests (fake agy) and helpers
-docs/                         governance, architecture, decisions, test plan, test reports
-.runtime/                     pilot run and policy records (ignored by Git)
-```
-
-## Environment
-
-- **Python:** 3.13.17, the standalone base interpreter, run as `py -3.13 -I`. Python 3.10 or later is
-  required.
-- **Dependencies:** none beyond the standard library. No virtual environment is needed. Do not use
-  `python3` in Git Bash: on this machine it is the Microsoft Store alias.
-- **Git:** 2.56.1. The repository has no remote.
-- **Agent CLI:** Antigravity CLI 1.5.32 (updated itself from 1.5.30 on 2026-12-16) at
-  `%LOCALAPPDATA%\agy\bin\agy.exe`, signed in with Google AI Pro.
-- **Claude Code:** 2.1.332.
-
-## Common commands
+## 1. How the parts fit together
 
 ```
-py -3.13 -I -m unittest discover -s tests -t .                        # offline tests
-py -3.13 -I tools/install.py --project .                               # reinstall the skill after changes
+User ── natural language ──▶ Claude Code  (interface, orchestrator, integrator, infrastructure owner)
+                                │ loads the external-agents skill (when and how to delegate)
+                                ▼
+                          xagent adapter  (Python, standard library only)
+                    brief + charter │                │ brief + charter
+                                    ▼                ▼
+                   codex.exe exec (CODEX_HOME)     agy -p (sandbox, auto/plan mode)
+                         GPT-6.3 Astra             Gemini 4 Neon
+                                    │                │
+                                    ▼                ▼
+                  ┌──────────── shared project workspace (Git) ────────────┐
+                  │ every agent edits here; Claude reviews, tests, commits │
+                  └────────────────────────────────────────────────────────┘
+xagent also keeps: run records and usage (.runtime/), the governance baseline,
+change attribution, provider readers for native subagents, and a per-run render broker.
+```
+
+| Component | Where | What it does |
+|---|---|---|
+| Delegation skill `external-agents` | [src/external-agents/SKILL.md](src/external-agents/SKILL.md) | Tells Claude when to involve an agent (only when the user asks), how to brief, invoke, resume, integrate and report |
+| `xagent` adapter | [src/external-agents/scripts/](src/external-agents/scripts/) (`xagent.py`, `xagent_lib/`) | Starts each agent's CLI directly (no shell), with a timeout and process cleanup. Parses its output into one result format, detects refusals and incomplete work, and records everything |
+| Agent registry | [config/agents.json](src/external-agents/config/agents.json) | Per agent: CLI, models and efforts, access profiles, timeouts, validated CLI versions |
+| Operating charter | [config/charter.md](src/external-agents/config/charter.md) | Added to every brief: the user's rules, the agent's role, how to report requirements and limitations |
+| Governance check | [config/policy.json](src/external-agents/config/policy.json), `xagent policy` | Refuses to delegate after the user's global `CLAUDE.md` or the charter changes, until Claude has reviewed the change |
+| Installer | [tools/install.py](tools/install.py) | Copies the skill to project or user level with a manifest (update, verify, uninstall) |
+
+Details: [docs/architecture.md](docs/architecture.md). Interface contract:
+[docs/adapter-interface.md](docs/adapter-interface.md). Every design decision with its evidence:
+[docs/decisions.md](docs/decisions.md) (D01–D139).
+
+## 2. Roles and governance
+
+The user's governance has three dimensions ([docs/governance.md](docs/governance.md)):
+
+1. **Equal operational permissions.** Every agent, its native subagents included, works under the
+   user's global `CLAUDE.md`, the project's instructions and the user's task instructions. No agent is
+   restricted merely for being external. A restriction must come from the user's rules (which bind
+   Claude equally), from the user's organisational allocation, or from a provider's technical limit.
+   Each restriction's origin is recorded in governance.md §2.4.
+2. **Infrastructure reserved for Claude.** Git administration, development environments and
+   dependencies, shared tooling, agent configuration and the orchestration system itself. Other agents
+   may inspect and review it, and only the user can reassign it. A project's *own* backend, CI or
+   infrastructure code is an ordinary deliverable, open to every agent.
+3. **Centralised coordination, flexible roles.** Claude interprets requests, briefs, resolves
+   requirements, integrates, commits and is accountable for delivery. Orchestration gives it no
+   technical superiority: any agent may lead, design, implement or review, and disagreements are
+   settled on evidence.
+
+**Claude's alignment duty.** It keeps the charter and skill faithful to the user's rules. Every
+`run`, `continue` and `retry` first compares `CLAUDE.md` and the charter with the last reviewed
+baseline; after a change it refuses with exit 12 until Claude has reviewed it and run `policy accept`
+(implemented, tested offline, used in every live phase). Other duties:
+- **Participation:** an external agent takes part only when the user asks for it in that task.
+- **Data:** data rules are provider-neutral. Research data needs the user's authorisation, for Claude
+  as for the others. Credentials are never shared.
+
+## 3. The external agents
+
+| | Codex | Neon |
+|---|---|---|
+| CLI and call | Codex CLI, `codex.exe exec --json`, started directly with its own `CODEX_HOME` (`%USERPROFILE%\.codex-cli`) | Antigravity CLI, `agy -p … --output-format json` |
+| Default model | `gpt-6.3-astra`, effort `xhigh` (others allowed by the registry with `--model`/`--effort`) | `gemini-4-neon-high` |
+| Sandbox | MXC sandbox; `develop` adds terminal network | agy terminal sandbox; `develop` = auto mode, `read-only` = plan mode |
+| Continuation | `exec … resume <thread id>`; the thread id is kept | `--conversation <id>`; the conversation id is kept |
+| CLI version | **0.178.0, validated live** (Stage 3, the pilot) | **1.6.0 in use, not yet validated** (agy updated itself; validated: 1.5.32). Exercised in the H7 live calls |
+
+Both agents have two access profiles: **`develop`** (default) and **`read-only`**. Provider limits
+that Claude compensates for are documented in [reference/agents/codex.md](src/external-agents/reference/agents/codex.md),
+[reference/agents/neon.md](src/external-agents/reference/agents/neon.md) and governance.md §2.3–2.4.
+Examples: headless sessions cannot ask for approval, `.git` is read-only, and Neon's plan mode runs
+no commands. The agent reports a *requirement*, Claude does the step, and the conversation resumes.
+
+## 4. Shared workspace and permissions
+
+- **One shared workspace.** The project's Git top level is the workspace for every agent. Work is
+  split by files or modules in the brief.
+- **Same directories for every agent.** Directories Claude is configured to use are passed to each
+  agent (`--add-dir`). A directory granted mid-task is passed to the others too, and continuations keep
+  their directories (implemented, tested offline).
+- **Directories granted on a continuation (H7, agy).** The driver adds session-only write rules for
+  exactly the workspace and the run's directories (0.10.0, validated live).
+- **Never passed:** any flag that disables a sandbox or skips approvals, whatever the registry says.
+- **Pilot permission rule.** The project's [.claude/settings.json](.claude/settings.json) allows the
+  skill and the adapter command, so a background run can be resumed in a later turn.
+
+## 5. Requirements, results and continuation
+
+- **Reporting requirements.** The charter asks every agent to report what it needs, never to work
+  around missing access, tools or packages. Each requirement has an **importance**
+  (`blocking` / `quality` / `optional`) and a **timing** (`current` / `future`): H1, 0.9.0.
+- **Exit codes.** The adapter turns the agent's report, its CLI's refusals and its tool events into
+  one result with an exit code:
+  - `0` success;
+  - `10` success with limitations;
+  - `11` needs input (a current blocking or quality requirement);
+  - `12` governance review;
+  - `13` incomplete;
+  - `4`–`8` failures.
+- **Same-conversation resumption.** Claude resolves what it can, then resumes the *same* conversation:
+  `continue RUN_ID --purpose requirement-resolved | permission-resolved | follow-up`, and `retry`
+  only for retryable failures.
+- **Coordination alerts** stop the chain for the user: repeated failures, repeated requirements, no
+  progress, a long chain, and the usage tiers of [§7](#7-token-accounting-and-thresholds).
+
+Implemented and tested offline; continuation and requirement resolution were validated live (Phase 2,
+Codex Stage 3, the Monitor pilot). Timing tags are provisionally validated.
+
+## 6. Native subagents and observability
+
+- **Every harness decides for itself.** Claude's included, each may use its own native subagents and
+  choose their models. No extra approval is needed, but this never brings in another *external* agent.
+- **What xagent records.** After each run, its read-only provider readers (`xagent_lib/readers/`,
+  0.10.0, H3) follow every descendant in the CLI's own records:
+  - Codex: its state database, opened read-only;
+  - Neon: `invoke_subagent` child transcripts.
+
+  For each descendant they record the model, effort and usage, but never prompts, replies or account
+  data. Subagents' *actions* are not attributed.
+- **Live status.** Not yet seen live: no agent used a subagent in the pilot (provisionally
+  validated).
+- **Claude Code's own subagents** (agent ID, `SubagentHandback` event) are a possible future source for
+  the Monitor; not yet investigated (D114).
+
+## 7. Token accounting and thresholds
+
+- **What is counted.** Usage is counted per conversation as **threshold tokens = uncached input +
+  output**:
+  - cached input is excluded, and reasoning tokens are not counted twice;
+  - native subagents' usage is added (the combined figure).
+
+  Providers count differently, so xagent normalises both: `xagent.tokens/2`, H3 in 0.9.0 and 0.10.0.
+- **Two tiers per conversation:**
+  - **1,000,000:** a review; Claude assesses progress and whether continuing is justified;
+  - **2,000,000:** the user's approval is needed before the conversation continues.
+- **Overrides and safeguards.** `--usage-alert` / `--usage-limit` set task-specific thresholds.
+  Continuing past a tier needs `--usage-review` or `--usage-approved`. `run` warns when a new
+  conversation starts under the label of one that reached a tier, so a task cannot be restarted to
+  dodge the thresholds.
+
+Implemented and tested offline; the combined accounting is provisionally validated
+([§10](#10-known-limitations-and-open-validation)).
+
+## 8. Change attribution during concurrent work
+
+xagent snapshots the workspace and the run's additional directories before and after each run. It
+classifies every change by its evidence (H5, 0.8.0):
+- **`agent`:** a recorded, successful file tool call names the file;
+- **`possible`:** weaker evidence, such as a command naming the file or folder, or the agent's report;
+- **`unknown`:** an incomplete record, for example when subagents worked;
+- **`unattributed`:** no evidence in a complete record.
+
+Same-named files of other authors are no longer credited (the pilot's defect). Neon's tool results
+count as evidence only when their pairing with the call is checked.
+
+**Limits** (architecture.md §5):
+- Claude's own edits are invisible to xagent.
+- Subagents' edits and script-written files are at best `possible`.
+
+Implemented and tested offline; concurrent attribution is provisionally validated.
+
+## 9. The render broker (H6, 0.10.0)
+
+**What it does.** With `--render`, xagent runs a broker for that run only. It renders local pages with
+headless Microsoft Edge *outside* the agent's sandbox. The agent writes requests with the client
+`dcgg_render.py` into `.dcgg-render/<run-id>/` and inspects the PNG results itself. `xagent render`
+gives Claude the same service.
+
+**Security boundaries:**
+- Requests are validated as untrusted and **signed** (HMAC-SHA-256) with a per-run ticket, so the
+  ticket never enters the shared folder.
+- Paths are resolved component by component, and xagent never opens network or device paths.
+- A page reads only files under its root, never a spool.
+- Edge runs with Chromium's sandbox, a throwaway profile, no network (three layers) and a job object.
+
+**Status and limits.** Implemented and tested offline. That includes a real page trying 14 ways to
+read synthetic files outside its root. **Live operation through `codex exec` and agy is not yet
+validated.** Accepted limitations for the current pilot (D136, D139):
+- the ticket sits in the agent CLI's environment while the run lasts;
+- a narrow time-of-check window for links;
+- mapped network drives written directly into a request path are not refused;
+- symbolic links are tested by simulation only.
+
+## 10. Known limitations and open validation
+
+- **To validate in the next real collaborative task** (no dedicated model calls;
+  [docs/test-plan.md](docs/test-plan.md), Phase 4):
+  - render broker through `codex exec` and agy;
+  - H1 timing tags;
+  - H3 combined accounting;
+  - H5 attribution under concurrent work;
+  - native subagents where used;
+  - agy 1.6.0.
+- **Provider limits, documented and compensated** (governance.md §2.3–2.4):
+  - Codex's read-only sandbox has no network;
+  - Neon's plan mode cannot list folders, so briefs name the files (H2);
+  - `codex exec` does not report the reasoning effort actually used (H4; the requested effort is
+    recorded).
+- **Codex's app-server daemon** (D138, D139) is used only by interactive Codex sessions, never by
+  `codex exec`. Its default is kept.
+
+## 11. The Monitor pilot
+
+**Objectives** (2026-12-17): replace a synthetic three-agent test with real work on a product. The
+pilot tested Claude, Codex and Neon working together through xagent 0.7.0, and ended with a tested,
+portable piece of the DCGG LP Monitor and four alternative office designs.
+
+**The prototype.** *DCGG LP* is a read-only desktop monitor. Three pixel-art offices (Claude, GPT,
+Gemini) share a task board. It is a single offline HTML page with a synthetic 26-second demo, and an
+optional local read-only server reads task registrations. It never launches or controls agents.
+The pilot added:
+- one shared rendering engine for all offices;
+- a **Studies** view that plays one deterministic replay in five versions of the Gemini office side by
+  side, with an inspector at 1×, 2× and 3×;
+- a layout validator and 21 unit tests.
+
+The normal monitor kept its random idle movement and stayed pixel-identical to the supplied page
+(270 of 270 frames).
+
+**The five visual studies:**
+
+| Study | Author |
+|---|---|
+| Original | supplied package |
+| A1 Sunlit Atelier | Astra (Codex) |
+| A2 City Observatory | Astra (Codex) |
+| N1 Garden Conservatory | Neon |
+| N2 Storybook Workshop | Neon |
+
+**T5 results** ([docs/test-reports/2026-12-17-t5-monitor-pilot.md](docs/test-reports/2026-12-17-t5-monitor-pilot.md)):
+
+| Test | Result |
+|---|---|
+| T5.1 Parallel development | passed (9.8 min actual overlap; terminal HTTPS in both sandboxes) |
+| T5.2 Synchronisation and resume | passed, except change attribution: **failed** (H5) |
+| T5.3 Cross-review | passed (29 findings; each author accepted, modified or declined with reasons) |
+| T5.4 Portability | passed (the app and each study built, tested and ran alone; byte-identical builds) |
+| Native subagents | not observed |
+
+Usage:
+- **Codex:** 6 calls, 47 min, about 10.1 M tokens (95% cached input).
+- **Neon:** 7 calls, 38 min, about 1.1 M tokens (10.1 M including cache reads).
+
+**Harness problems the pilot found, and their status:**
+
+| | Problem | Status |
+|---|---|---|
+| H1 | Future-stage requirements reported as blocking the current task | Fixed in 0.9.0 (timing dimension, charter v8); real-task validation due |
+| H2 | Neon's plan mode cannot list folders | Provider limit; documented, briefs name the files |
+| H3 | Usage thresholds counted tokens differently per provider | Fixed in 0.9.0/0.10.0 (normalised, combined with subagents, two tiers); validation due |
+| H4 | Codex's effective reasoning effort cannot be verified | Provider limit; open |
+| H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0 (evidence classes); validation under concurrency due |
+| H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; live validation due |
+| H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
+
+**Migration decision (2026-12-18).** The Monitor becomes an independent software project:
+`%USERPROFILE%\DCGG-Projects\DCGG-Monitor`, with its own repository, history and documentation. That
+project's README is authoritative from then on. The displayed name stays *DCGG LP*.
+- **The pilot here** (`pilot/prototype/`, local only and ignored by Git) stays as a frozen historical
+  reference, together with the supplied `DCGG-LP.zip`.
+- **Its records** (planning, reviews, captures, usage) are not part of this repository.
+
+## 12. Installation and deployment
+
+- **Project level, this folder only.** `tools/install.py --project .` copies `src/external-agents` to
+  `.claude/skills/external-agents/`, ignored by Git, with a hash manifest. Installed: 0.10.0, charter
+  v8, every file equal to the source (D137).
+- **Records stay local.** Runs keep their records, the governance baseline and data authorisations in
+  `.runtime/` (pilot marker `xagent.pilot.json`; ignored by Git).
+- **Other projects use this installation.** Claude Code started in Agent-Lab delegates with
+  `--workspace <project>`.
+- **User-level deployment** (Phase 5) is planned, not done. Its requirements are in architecture.md
+  §12: a stable trusted adapter path, exact permission rules, records in `%LOCALAPPDATA%\xagent`, and
+  the user's approval for the settings change.
+
+## 13. Versions (2026-12-18)
+
+| Component | Version |
+|---|---|
+| xagent adapter / charter | 0.10.0 / v8 |
+| Codex CLI | 0.178.0 (validated) |
+| Antigravity CLI | 1.6.0 (in use, unvalidated; validated: 1.5.32) |
+| Claude Code | 2.1.348 (VS Code extension); 2.1.332 (standalone) |
+| Python | 3.13.17, standard library only, run as `py -3.13 -I` |
+| Git / GitHub CLI | 2.56.1 / 2.106.0 |
+| Microsoft Edge (render broker) | 159.0.4402.55 |
+
+Machine-level installation records are kept outside the repository in
+`C:\Research\Main PC\machine-notes.md`.
+
+## 14. Working with the repository
+
+```
+py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (486 tests, about 4 min)
+py -3.13 -I tools/install.py --project .                               # reinstall after changing src/external-agents
 py -3.13 -I src/external-agents/scripts/xagent.py policy status        # governance consistency check
-py -3.13 -I src/external-agents/scripts/xagent.py run neon --brief-file BRIEF.md --dry-run
+py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health check, no model call
 ```
 
-After changing anything under `src/external-agents/`, reinstall the skill so the project copy matches.
-A real `run` sends the brief to Google's service and uses Gemini quota. Records stay in `.runtime/`
-(pilot marker); no `XAGENT_HOME` setting is needed.
+- **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
+  arguments. A real `run` sends the brief to the provider and uses quota.
+- **Branches.** `permission-parity` is the working branch (0.7.0–0.10.0); `main` is at 0.6.0.
+  Feature branches are merged with `--no-ff`. The private GitHub remote receives only what the user
+  authorises.
+- **Kept out of Git:** runtime records, installed skill copies, the Monitor pilot and its ZIP,
+  credentials and temporary files ([.gitignore](.gitignore)).
+
+| Document | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Components, invocation path, detection, records, render broker, deployment |
+| [docs/governance.md](docs/governance.md) | The three dimensions, origins of each limit, consistency reviews |
+| [docs/decisions.md](docs/decisions.md) | Decision log with evidence |
+| [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
+| [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
+| [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment |
+| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.10.0 |

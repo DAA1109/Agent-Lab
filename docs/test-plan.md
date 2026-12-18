@@ -6,6 +6,7 @@
 | T2 live contract and headless permissions | Adapter against the real `agy` and Neon, in a disposable workspace | about 14 | 2 | Done: 13 calls ([Phase 2](test-reports/2026-12-16-phase-2.md)) |
 | T3 skill scenarios | Natural-language activation, permissions and collaboration through the skill | about 6 | 3 | Done ([Phase 3](test-reports/2026-12-16-phase-3.md)) |
 | C3 Codex live | Codex driver against the real Codex CLI, in a disposable workspace | 9 of 11 Codex authorised | Codex Stage 3 | Done ([report](test-reports/2026-12-17-codex-stage-3.md)) |
+| T5 collaboration | Three agents on a real product (the DCGG LP Monitor pilot) | Codex 6, Neon 7 | 0.7.0 pilot | Done ([report](test-reports/2026-12-17-t5-monitor-pilot.md)); change attribution failed, fixed in 0.8.0 |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Planned |
 
 ## T1: offline tests
@@ -143,7 +144,12 @@ Plan: [Codex Stage 2 report](test-reports/2026-12-17-codex-stage-2.md#revised-st
 Results: [Codex Stage 3 report](test-reports/2026-12-17-codex-stage-3.md). 9 of the 11 authorised Codex
 calls, 0 Neon calls, 0 headless Claude sessions; four adapter defects fixed (D84–D87).
 
-## T5: three-agent pilot (proposed 2026-12-17; not authorised yet)
+## T5: three-agent pilot (proposed 2026-12-17; superseded)
+
+**Superseded on 2026-12-17.** The user replaced this disposable synthetic pilot with real work on the
+DCGG LP Monitor. The T5 checks ran there through xagent 0.7.0: results in
+[test-reports/2026-12-17-t5-monitor-pilot.md](test-reports/2026-12-17-t5-monitor-pilot.md), summary
+in the README (§11). The plan below is kept as it was proposed.
 
 Purpose: verify in practice what 0.7.0 changed (D89–D94) and how Claude, Codex and Neon work together.
 Nothing here runs until the user authorises it. Synthetic material only; no research data,
