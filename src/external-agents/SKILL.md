@@ -152,12 +152,22 @@ to verify it and continue. Do not wait for the user to tell you to resume an aut
 | Result | What you do |
 |---|---|
 | `0` success | Integrate and verify. Handle `handovers` (for example review and commit): they are not limitations |
-| `10` success with limitations | Read `limitations`, `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
-| `11` needs input | Resolve each blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
+| `10` success with limitations | Read `limitations`, current `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
+| `11` needs input | Resolve each current blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
 | `12` policy review required or unavailable | Section 6. Then rerun the same command |
 | `13` incomplete | Find out why from the reply and transcript summary; `continue` with what it needs, or report |
 | `5` timeout, `6`/`8` CLI or agent failure | If `error.retryable`, one `retry RUN_ID`. Otherwise diagnose first. Never loop |
 | `7` invalid output, `4` CLI not found | Do not retry blindly: run `doctor AGENT`, report to the user |
+
+**Requirement timing.** Each requirement has an importance (`blocking`, `quality`, `optional`) and a
+timing: `current` (needed for the task you assigned) or `future` (needed for a later stage or task).
+Only current requirements affect the exit code. Record future ones as dependencies or recommendations
+for the next stage, keeping their importance, and include them in your report; a future blocking item
+is resolved before that stage starts, not now. An item without a timing tag counts as current, and the
+adapter never reclassifies one. If a completed run lists untagged blocking items whose own text clearly
+places them in a later stage (a `warnings` hint says when this applies), you may treat them as future:
+say so in your report. Do not do that merely to avoid an interruption; when in doubt they are current.
+Judge timing against the scope you gave in the brief.
 
 **Declined actions are visible even after success.** Codex's turn goes on after its CLI declines an
 action, so a successful run can carry `denied_actions` and `permission` limitations (basis

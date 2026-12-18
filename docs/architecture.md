@@ -35,20 +35,31 @@ project, not only to Agent-Lab.
 
 **Genuine operational requirements.** An agent should not settle for a workaround just because it lacks
 a permission, dependency, tool, resource, access or piece of information. It reports what would
-materially improve correctness, functionality, performance or maintainability as a requirement:
+materially improve correctness, functionality, performance or maintainability as a requirement.
+Each requirement has two independent dimensions (charter v8, xagent 0.9.0, H1): an **importance** and a
+**timing**, judged against the scope of the task the brief assigns.
 
-| Severity | Meaning | Adapter outcome |
-|---|---|---|
-| `[blocking]` | The task cannot be done properly without it | `needs_input` (exit 11) |
-| `[quality]` | The agent could continue only with a workaround that materially compromises the result | `success_with_limitations` (exit 10) if the agent nevertheless completed; it is asked to pause instead |
-| `[optional]` | Would help; the result is sound without it | Reported; outcome unchanged |
+| Importance | Meaning | Current (needed for the assigned task) | Future (needed for a later stage or task) |
+|---|---|---|---|
+| `blocking` | The work cannot be done properly without it | The agent pauses the affected work; `needs_input` (exit 11) | Recorded as a dependency of the later stage; outcome unchanged |
+| `quality` | The agent could continue only with a workaround that materially compromises the result | The agent states the compromise, does not adopt the workaround on its own, continues unaffected work and pauses the affected part (exit 11), unless the brief or Claude accepted the workaround; `success_with_limitations` (exit 10) if it nevertheless completed | Recorded as a recommendation; outcome unchanged |
+| `optional` | Would help; the result is sound without it | Reported; outcome unchanged | Reported; outcome unchanged |
 
-For a blocking or quality-impacting requirement, the agent does the safe preparatory work, then pauses
-(status `paused`, outcome `needs_input`) *before* committing to the inferior approach. Claude resolves
-the requirement within its authority (for example `continue --add-dir`, a dependency installed under
-the user's rules, a step the agent's CLI cannot do, an answer) or escalates it to the user, then
-resumes the same conversation with `continue`. Technically equivalent alternatives remain the agent's
-own decision.
+The agent writes `[blocking, current]`, `[quality, future]` and so on. **A tag without a timing counts as
+current**, and xagent never infers a timing from the item's wording, so an ambiguous requirement is never
+moved to a later stage merely to avoid an interruption. When a completed run lists untagged blocking
+items, a warning says so; Claude may treat them as future only when the agent's own text clearly places
+them in a later stage, and says so in its report. Only current requirements affect the outcome and the
+`repeated_requirement` alert; future ones are kept in the record (`requirements[].timing`,
+`requirement_summary`, the index's `future_requirement_severities`). A pause, incomplete work, genuine
+limitations, permission refusals and the adapter's own agent-CLI requirement (always current) keep their
+effect whatever the timing of the requirements.
+
+Claude resolves a current requirement within its authority (for example `continue --add-dir`, a
+dependency installed under the user's rules, a step the agent's CLI cannot do, an answer) or escalates
+it to the user, then resumes the same conversation with `continue`. Future requirements are carried
+into the brief of the stage that needs them. Technically equivalent alternatives remain the agent's own
+decision.
 
 ## 3. Components
 
@@ -371,7 +382,7 @@ warning says to check whether the result relies on a workaround.
 |---|---|
 | 0 | Success with no findings |
 | 10 | `success_with_limitations`: findings to review |
-| 11 | `needs_input`: Neon paused or reported a blocking requirement; resolve it and `continue` |
+| 11 | `needs_input`: Neon paused or reported a current blocking requirement; resolve it and `continue` |
 | 2 | Usage error |
 | 3 | Refused by policy, or invalid registry |
 | 4 | Agent CLI not found |

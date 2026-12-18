@@ -22,8 +22,8 @@ from .common import (
 )
 from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
 from .diagnostics import (
-    REQUIRED_SECTIONS, heuristic_findings, meaningful, parse_requirements, parse_status, split_sections,
-    suspect_cause,
+    REQUIRED_SECTIONS, heuristic_findings, is_current, meaningful, parse_requirements, parse_status,
+    requirement_summary, split_sections, suspect_cause,
 )
 from . import concurrency
 from .attribution import RunEvidence
@@ -234,8 +234,17 @@ def reply_warnings(sections: dict, task_status: str | None, status_detail: str |
     if task_status == "unrecognised":
         warnings.append(f"the Status section does not say completed, paused, partial or not completed: "
                         f"{status_detail}")
-    if task_status == "paused" and not requirements:
-        warnings.append("the agent paused but listed no requirement; read its reply for what it needs")
+    current = [r for r in requirements if is_current(r)]
+    if task_status == "paused" and not current:
+        warnings.append("the agent paused but listed no requirement for the current task"
+                        + (" (only requirements for a later stage)" if requirements else "")
+                        + "; read its reply for what it needs")
+    untimed = [r for r in current if r["severity"] == "blocking" and r.get("timing_basis") == "default"]
+    if task_status == "completed" and untimed:
+        warnings.append(f"the agent reports the task completed but lists {len(untimed)} blocking requirement(s) "
+                        "without a timing; they count as current (needs input). If the agent's reply places "
+                        "them in a later stage, they are future requirements: confirm with the agent when "
+                        "unclear. xagent does not reclassify them")
     return warnings
 
 
@@ -254,16 +263,19 @@ def denial_stop_requirement(denied: list[str], limitations: list[dict]) -> dict:
             + ". Claude decides: give the access (an additional directory for the target, or an allow "
               "rule in the access profile) and continue the conversation, or continue it and tell the "
               "agent to go on without that action.")
-    return {"severity": "blocking", "text": text, "section": "agent CLI"}
+    return {"severity": "blocking", "timing": "current", "timing_basis": "xagent", "text": text,
+            "section": "agent CLI"}
 
 
 def decide_outcome(error: XagentError | None, task_status: str | None, requirements: list[dict],
                    limitations: list[dict]) -> tuple[str, int, list[str]]:
     """Return (outcome, exit code, reasons). Precedence: failed, needs_input, incomplete,
-    success_with_limitations, success. Handovers are not requirements and never count."""
+    success_with_limitations, success. Handovers are not requirements and never count. Only
+    requirements of the current task count: one for a later stage (timing "future"), whatever its
+    importance, is recorded for that stage and does not affect this run's outcome."""
     if error is not None:
         return "failed", error.exit_code, ["error: " + error.kind]
-    counts = Counter(r["severity"] for r in requirements)
+    counts = Counter(r["severity"] for r in requirements if is_current(r))
     reasons = []
     if task_status == "paused":
         reasons.append("the agent paused for Claude")
@@ -303,7 +315,7 @@ def compatibility(cli_version: str | None, cfg: dict) -> dict | None:
 
 def _open_requirements(result: dict | None) -> list[str]:
     return [" ".join(r["text"].lower().split()) for r in (result or {}).get("requirements") or []
-            if r.get("severity") in ("blocking", "quality", "unspecified")]
+            if r.get("severity") in ("blocking", "quality", "unspecified") and is_current(r)]
 
 
 def additional_dir_changes(diffs: list[tuple[dict, list[dict]]], ev: RunEvidence,
@@ -473,6 +485,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "exit_code": ERROR_EXIT.get(error["kind"], EXIT_INTERNAL),
                   "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
                   "response_truncated": False, "task_status": None, "requirements": [], "handovers": [],
+                  "requirement_summary": {},
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
                   "conversation_usage": None,
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION, "policy": spec.policy},
@@ -606,7 +619,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         # Other xagent runs that overlapped this one, and the files they also claim.
         warnings += concurrency.annotate(home, base["run_id"], started, changes)
 
-    if error is None and not requirements and any(l["kind"] == "permission" for l in limitations):
+    if error is None and not any(is_current(r) for r in requirements) \
+            and any(l["kind"] == "permission" for l in limitations):
         warnings.append("denied or blocked actions were detected but the agent reported no requirement; "
                         "check whether the result relies on a workaround")
     outcome, exit_code, reasons = decide_outcome(error, task_status, requirements, limitations)
@@ -621,6 +635,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         "conversation_id": conversation_id, "agent_status": report.agent_status,
         "response": response, "response_truncated": False,
         "task_status": task_status, "requirements": requirements, "handovers": handovers,
+        "requirement_summary": requirement_summary(requirements),
         "outcome_reasons": reasons,
         "limitations": limitations, "error": error_dict, "workspace_changes": changes,
         "transcript": report.evidence_summary,

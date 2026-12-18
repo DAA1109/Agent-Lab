@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
+
+Harness maintenance, authorised separately (D104–). Offline only: no live Codex or Neon call. Branched
+from `permission-parity` (`baad3d7`, 0.8.0); unmerged, not installed.
+
+- **H1, requirement timing (charter v8):** a requirement's importance (`blocking`, `quality`,
+  `optional`; `handover`) and its timing (`current`, `future`) are independent. Only current
+  requirements decide `needs_input` (exit 11) and `success_with_limitations` and count towards the
+  `repeated_requirement` alert; future ones are recorded (`requirements[].timing`, `timing_basis`,
+  `tag_note`; new `requirement_summary`; index `future_requirement_severities`). Timing is taken only from
+  the agent's tag; a tag without one counts as current, never inferred from wording. A completed run with
+  untagged blocking items gets a warning. Replay of all 41 recorded runs
+  (`tests/live/replay_requirements.py`): no outcome differs from the 0.8.0 rules. Policy acceptance of
+  charter v8 is deferred to the reinstall (D106).
+
 ## 0.8.0: change attribution during concurrent work, H5 (2026-12-17, branch `h5-attribution`)
 
 Harness maintenance, authorised separately from the Monitor pilot (D95–D102). Offline only: no live

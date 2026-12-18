@@ -81,7 +81,10 @@ def append_index(home: Path, result: dict) -> None:
         "outcome": result["outcome"], "exit_code": result["exit_code"],
         "error_kind": (result.get("error") or {}).get("kind"),
         "task_status": result.get("task_status"),
-        "requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []}),
+        "requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []
+                                          if r.get("timing", "current") != "future"}),
+        "future_requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []
+                                                 if r.get("timing") == "future"}),
         "limitation_kinds": sorted({l["kind"] for l in result.get("limitations", [])}),
         "handover_count": len(result.get("handovers") or []),
         "purpose": result.get("purpose"), "root_run_id": result.get("root_run_id"),

@@ -16,7 +16,9 @@ You are the <lead | implementer | reviewer | consultant | independent analyst | 
 <The user's objective, in the user's words where possible, and why it matters.>
 
 ## Task
-<What to do. For a lead: the problem and constraints, not a solution.>
+<What to do. For a lead: the problem and constraints, not a solution. If this is one stage of a larger
+piece of work (a planning round before implementation, say), name the stage and what comes after it,
+so the agent can tag what only the later stage needs as `future`.>
 
 ## Scope and ownership
 - You own: <files, modules or folders>.

@@ -105,7 +105,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 |---|---|---|---|
 | 0 | success | 4 | agent CLI not found |
 | 10 | success with limitations | 5 | timeout |
-| 11 | needs input (paused, or a blocking requirement) | 6 | agent CLI error (non-zero exit) |
+| 11 | needs input (paused, or a current blocking requirement) | 6 | agent CLI error (non-zero exit) |
 | 12 | policy review required, or a policy file unavailable | 7 | output unreadable (not the CLI's JSON or event stream) |
 | 13 | incomplete (task partial or not completed, or an empty reply) | 8 | agent reported failure |
 | 1 | internal error | 2 | usage error |
@@ -127,7 +127,8 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `agent`, `driver`, `model`, `effort`, `access`, `workspace`, `add_dirs`, `inherited_dirs[]`, `inherit_dirs`, `transport` | What was run and how (`effort`: `null` for agents without a separate setting; `inherit_dirs`: `false` when the task began with `--no-inherit-dirs`, so continuations add no directories from Claude's settings; `transport`: `argv`, `file` or `stdin`) |
 | `conversation_id`, `agent_status`, `response` | From the agent CLI. On stdout the response is cut at 20,000 characters (`response_truncated`); `show --part response` gives it all |
 | `task_status` | From the reply's Status section: `completed`, `paused`, `partial`, `not_completed`, `unrecognised`, or `null` |
-| `requirements[]` | `{severity, text, section}`: `blocking`, `quality`, `optional` or `unspecified`. Section `agent CLI`: added by the adapter when the CLI ended the turn without a reply after denying an action |
+| `requirements[]` | `{severity, timing, timing_basis, text, section[, tag_note]}`. `severity` (importance): `blocking`, `quality`, `optional` or `unspecified`. `timing`: `current` (needed for the assigned task) or `future` (a later stage or task); only current requirements affect the outcome. `timing_basis`: `tag` (the agent's tag), `default` (no timing in the tag: current) or `xagent` (added by the adapter). `tag_note`: how a conflicting or partly unrecognised tag was read. Section `agent CLI`: added by the adapter when the CLI ended the turn without a reply after denying an action (always current). Records before 0.9.0 have no timing: read them as current |
+| `requirement_summary` | Counts per timing and importance, e.g. `{"current": {"blocking": 1}, "future": {"quality": 2}}`; handovers are not counted |
 | `handovers[]` | `[handover]` items: ordinary administrative steps left to Claude (for example review and commit). Not limitations |
 | `limitations[]` | `{kind, basis, detail[, evidence][, attribution]}`. Kinds: `permission`, `possibly_incomplete`, `step_incomplete`, `change_failed` (codex), `model_mismatch`, `mode_fallback`, `self_reported`, `empty_response`, `agent_error_field`, `governance`. Basis: `transcript`, `event_stream`, `agent_json`, `stderr`, `response text`, `agent_report`, `workspace_evidence` |
 | `error` | `null`, or `{kind, message, basis, suspected_cause, retryable, stderr_tail}` |

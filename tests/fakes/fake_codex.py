@@ -367,6 +367,12 @@ def main() -> int:
         child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         Path(os.environ["FAKE_CODEX_PID_FILE"]).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
+    elif scenario == "future_requirements":  # H1: a planning round that lists the build stage's needs
+        s.message("Planning only; nothing changed.", phase="commentary")
+        response = reply(status="completed: the read-only consultation is done.",
+                         requirements="- [blocking, future] write access to app/variants/a1/ before "
+                                      "implementation.\n- [future, quality] native-resolution captures "
+                                      "during the build.")
     elif scenario == "handover":
         Path("feature.py").write_text("x = 1\n", encoding="utf-8")
         s.file_change([(str(Path.cwd() / "feature.py"), "add")])

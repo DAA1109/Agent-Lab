@@ -454,6 +454,27 @@ both agents (D89), the charter's existing rules on research data leaving the mac
 credentials already cover the new exposure, so no other change is needed. Recorded with
 `policy accept --review-note`. Going back to the 0.6.0 skill (charter v6) would need a review again.
 
+### 7.6 Review of charter v8 (2026-12-18, recorded at reinstall)
+
+Charter v8 (H1, D104–D106) rewrites the Requirements section: each requirement has an importance
+(blocking, quality, optional, handover) and a timing (current, future), judged against the task the
+brief assigns; a tag without a timing counts as current, and future is to be used only when the
+assigned task can be done properly without the item, never to avoid an interruption. Per class: current
+blocking pauses the affected work; current quality states the compromise, never adopts the workaround on
+the agent's own or silently, continues unaffected work and pauses the affected part unless the workaround
+was accepted; current optional continues; future items are recorded and do not stop the current task.
+The reply format's Requirements line names both tags.
+
+`policy status` run with the source adapter on the development branch showed only the charter as
+changed, with its diff; the global CLAUDE.md was unchanged (`f62e75e35edb8d6f…`). Checked against the
+user's rules: no rule is weakened. Anomaly handling (pause what makes processing unreliable and seek a
+decision; continue unaffected operations; never suppress) is what current blocking and current quality
+now say; future requirements are reported, not dropped; denied, blocked or skipped actions are still
+reported under Limitations; the adapter's own agent-CLI requirement is always current. No other part
+of the charter, skill or integration instructions needs to change for the user's rules. The review note
+is recorded with `policy accept` when the reviewed version is installed, not before: the baseline is
+shared with the installed copy, which still carries charter v7.
+
 ## 8. Remaining inconsistencies and open questions
 
 1. **"Additional external services" in the global CLAUDE.md.** The rule "Do not transmit research data

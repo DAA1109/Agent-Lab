@@ -94,7 +94,7 @@ class CommonRulesAndInstructionFilesTests(unittest.TestCase):
 
     def test_charter_states_the_three_principles(self):
         charter, meta = config.load_charter()
-        self.assertEqual(meta["version"], "7")
+        self.assertEqual(meta["version"], "8")
         self.assertIn("bind every agent equally, Claude included", charter)
         # v6 (P3 end-to-end run 20261216-215953-neon-743c): leaving another agent's files to it,
         # as the brief divided the work, was reported as a limitation of Neon's own work.
