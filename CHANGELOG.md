@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
+
+Harness maintenance, authorised separately (D104–). Offline only: no live Codex or Neon call. Branched
+from `permission-parity` (`baad3d7`, 0.8.0); unmerged, not installed.
+
+- **H1, requirement timing (charter v8):** a requirement's importance (`blocking`, `quality`,
+  `optional`; `handover`) and its timing (`current`, `future`) are independent. Only current
+  requirements decide `needs_input` (exit 11) and `success_with_limitations` and count towards the
+  `repeated_requirement` alert; future ones are recorded (`requirements[].timing`, `timing_basis`,
+  `tag_note`; new `requirement_summary`; index `future_requirement_severities`). Timing is taken only from
+  the agent's tag; a tag without one counts as current, never inferred from wording. A completed run with
+  untagged blocking items gets a warning. Replay of all 41 recorded runs
+  (`tests/live/replay_requirements.py`): no outcome differs from the 0.8.0 rules. Policy acceptance of
+  charter v8 is deferred to the reinstall (D106).
+- **H3, provider-neutral token accounting** (`tokens`): threshold tokens = uncached input + output for
+  every provider (cached input excluded, reasoning counted once), from each driver's declared usage
+  semantics (Codex: input includes cached, from the 0.178.0 source; agy: input excludes cache reads,
+  observed). New result field `token_accounting` (`xagent.tokens/1`) per run and per conversation, with
+  the original statistics; the CLI's `usage` object is unchanged. `high_usage` now compares the
+  conversation's threshold tokens with `coordination.conversation_threshold_tokens` (default 1,000,000,
+  replacing `chain_tokens`, which is refused); `--usage-alert TOKENS` on `run`, `continue` and `retry`
+  for one task's conversation; chain `threshold_tokens`, `threshold_unknown_runs`; index
+  `threshold_tokens`, `conversation_threshold_tokens`. Replay of the recorded runs
+  (`tests/live/replay_usage.py`): no conversation reaches the new default (largest 697,423, Neon);
+  the old rule alerted in 5 conversations.
+- **Review amendments (D112):** 1,000,000 approved; the temporary pilot thresholds retired. Charter v8's
+  current-quality rule now allows a workaround only where the user has already authorised the
+  trade-off (previously also "or Claude"). The skill: exit 11 is coordination with Claude; quality
+  requirements are resolved within existing authorisations, technically equivalent alternatives on
+  evidence, no unauthorised quality reduction; future requirements are revisited at the next stage.
+
 ## 0.8.0: change attribution during concurrent work, H5 (2026-12-17, branch `h5-attribution`)
 
 Harness maintenance, authorised separately from the Monitor pilot (D95–D102). Offline only: no live

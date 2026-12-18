@@ -22,10 +22,10 @@ from .common import (
 )
 from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
 from .diagnostics import (
-    REQUIRED_SECTIONS, heuristic_findings, meaningful, parse_requirements, parse_status, split_sections,
-    suspect_cause,
+    REQUIRED_SECTIONS, heuristic_findings, is_current, meaningful, parse_requirements, parse_status,
+    requirement_summary, split_sections, suspect_cause,
 )
-from . import concurrency
+from . import concurrency, tokens
 from .attribution import RunEvidence
 from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
                          take_snapshot)
@@ -106,6 +106,7 @@ class RunSpec:
     parent_result: dict | None = None   # the parent run's result, for chain diagnostics
     policy: dict | None = None          # summary of the governance consistency check
     effort: str | None = None           # reasoning effort, for CLIs that set it apart from the model
+    usage_alert: dict | None = None     # {"tokens", "source"[, "set_in_run"]} from --usage-alert; None: registry
 
     @property
     def driver(self) -> Driver:
@@ -234,8 +235,17 @@ def reply_warnings(sections: dict, task_status: str | None, status_detail: str |
     if task_status == "unrecognised":
         warnings.append(f"the Status section does not say completed, paused, partial or not completed: "
                         f"{status_detail}")
-    if task_status == "paused" and not requirements:
-        warnings.append("the agent paused but listed no requirement; read its reply for what it needs")
+    current = [r for r in requirements if is_current(r)]
+    if task_status == "paused" and not current:
+        warnings.append("the agent paused but listed no requirement for the current task"
+                        + (" (only requirements for a later stage)" if requirements else "")
+                        + "; read its reply for what it needs")
+    untimed = [r for r in current if r["severity"] == "blocking" and r.get("timing_basis") == "default"]
+    if task_status == "completed" and untimed:
+        warnings.append(f"the agent reports the task completed but lists {len(untimed)} blocking requirement(s) "
+                        "without a timing; they count as current (needs input). If the agent's reply places "
+                        "them in a later stage, they are future requirements: confirm with the agent when "
+                        "unclear. xagent does not reclassify them")
     return warnings
 
 
@@ -254,16 +264,19 @@ def denial_stop_requirement(denied: list[str], limitations: list[dict]) -> dict:
             + ". Claude decides: give the access (an additional directory for the target, or an allow "
               "rule in the access profile) and continue the conversation, or continue it and tell the "
               "agent to go on without that action.")
-    return {"severity": "blocking", "text": text, "section": "agent CLI"}
+    return {"severity": "blocking", "timing": "current", "timing_basis": "xagent", "text": text,
+            "section": "agent CLI"}
 
 
 def decide_outcome(error: XagentError | None, task_status: str | None, requirements: list[dict],
                    limitations: list[dict]) -> tuple[str, int, list[str]]:
     """Return (outcome, exit code, reasons). Precedence: failed, needs_input, incomplete,
-    success_with_limitations, success. Handovers are not requirements and never count."""
+    success_with_limitations, success. Handovers are not requirements and never count. Only
+    requirements of the current task count: one for a later stage (timing "future"), whatever its
+    importance, is recorded for that stage and does not affect this run's outcome."""
     if error is not None:
         return "failed", error.exit_code, ["error: " + error.kind]
-    counts = Counter(r["severity"] for r in requirements)
+    counts = Counter(r["severity"] for r in requirements if is_current(r))
     reasons = []
     if task_status == "paused":
         reasons.append("the agent paused for Claude")
@@ -303,7 +316,7 @@ def compatibility(cli_version: str | None, cfg: dict) -> dict | None:
 
 def _open_requirements(result: dict | None) -> list[str]:
     return [" ".join(r["text"].lower().split()) for r in (result or {}).get("requirements") or []
-            if r.get("severity") in ("blocking", "quality", "unspecified")]
+            if r.get("severity") in ("blocking", "quality", "unspecified") and is_current(r)]
 
 
 def additional_dir_changes(diffs: list[tuple[dict, list[dict]]], ev: RunEvidence,
@@ -352,10 +365,21 @@ def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dic
     repeated = any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.85 for a in now_reqs for b in before_reqs)
     requirement_repeats = pc.get("requirement_repeats", 0) + 1 if repeated else (1 if now_reqs else 0)
     no_progress = 0 if _progressed(current) or error_kind else pc.get("no_progress_runs", 0) + 1
+    ta = current.get("token_accounting") or {}
+    run_threshold = (ta.get("run") or {}).get("threshold_tokens")
+    if pc and "threshold_tokens" not in pc:   # earlier runs recorded before 0.9.0: their figures are unknown
+        base_threshold, base_unknown = 0, pc.get("runs", 0)
+    else:
+        base_threshold, base_unknown = pc.get("threshold_tokens") or 0, pc.get("threshold_unknown_runs", 0)
     chain = {
         "root_run_id": current["root_run_id"],
         "runs": pc.get("runs", 0) + 1,
         "total_tokens": (pc.get("total_tokens") or 0) + ((current.get("usage") or {}).get("total_tokens") or 0),
+        # threshold tokens (tokens.py) of the chain's runs whose own figure is known; a run without
+        # one (a timeout, say) is counted in threshold_unknown_runs, and its tokens may be in a later
+        # run's difference
+        "threshold_tokens": base_threshold + (run_threshold or 0),
+        "threshold_unknown_runs": base_unknown + (0 if run_threshold is not None else 1),
         "wall_s": round((pc.get("wall_s") or 0) + ((current.get("timing") or {}).get("wall_s") or 0), 1),
         "same_error_runs": same_error, "requirement_repeats": requirement_repeats,
         "no_progress_runs": no_progress,
@@ -373,10 +397,29 @@ def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dic
     if chain["runs"] >= limits["chain_runs"]:
         alerts.append({"kind": "long_chain", "detail": f"{chain['runs']} runs in this task: check that the "
                        "collaboration is still productive"})
-    if chain["total_tokens"] >= limits["chain_tokens"]:
-        alerts.append({"kind": "high_usage", "detail": f"{chain['total_tokens']} tokens used in this task: "
-                       "abnormal resource consumption; check before continuing"})
+    conversation = ta.get("conversation") or {}
+    if conversation.get("threshold_tokens") is not None:
+        figure, scope = conversation["threshold_tokens"], "conversation"
+    else:
+        figure, scope = chain["threshold_tokens"], "task"
+    limit = limits["conversation_threshold_tokens"]
+    if figure >= limit:
+        source = (ta.get("alert") or {}).get("source", "registry")
+        alerts.append({"kind": "high_usage", "detail": (
+            f"{figure:,} threshold tokens (uncached input + output) in this {scope}, at or above the alert "
+            f"threshold of {limit:,} ({source}): an operational alert for runaway or unexpectedly heavy work, "
+            "not a cost or quota measure; check that the work is still productive before continuing"
+            + ("; the figure leaves out runs that reported no usage" if conversation.get("complete") is False
+               else ""))})
     return chain, alerts
+
+
+def alert_in_force(spec: RunSpec, run_id: str) -> dict:
+    """The usage alert threshold for this run: --usage-alert (given now or earlier in the chain), else
+    the registry's conversation_threshold_tokens."""
+    if spec.usage_alert:
+        return {"set_in_run": run_id, **spec.usage_alert}
+    return {"tokens": coordination_limits(spec.cfg)["conversation_threshold_tokens"], "source": "registry"}
 
 
 def usage_delta(totals: dict, previous: dict | None) -> tuple[dict | None, str | None]:
@@ -473,12 +516,14 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "exit_code": ERROR_EXIT.get(error["kind"], EXIT_INTERNAL),
                   "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
                   "response_truncated": False, "task_status": None, "requirements": [], "handovers": [],
+                  "requirement_summary": {},
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
-                  "conversation_usage": None,
+                  "conversation_usage": None, "token_accounting": None,
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION, "policy": spec.policy},
                   "compatibility": None, "warnings": list(spec.setup_warnings)}
-    result["chain"], result["coordination_alerts"] = chain_summary(spec.parent_result, result,
-                                                                   coordination_limits(spec.cfg))
+    limits = coordination_limits(spec.cfg)
+    limits["conversation_threshold_tokens"] = alert_in_force(spec, base["run_id"])["tokens"]
+    result["chain"], result["coordination_alerts"] = chain_summary(spec.parent_result, result, limits)
     write_json(run_dir / "result.json", result)
     append_index(home, result)
     print_json(truncate_for_echo(result))
@@ -545,11 +590,13 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
 
     usage = report.usage
     conversation_usage = None
+    previous = None
     if report.usage_scope == "conversation":
         conversation_usage = report.usage
-        if spec.conversation_id and report.usage is not None:
+        if spec.conversation_id:
             previous, lookup_warnings = conversation_totals(home, spec.conversation_id)
             warnings += lookup_warnings
+        if spec.conversation_id and report.usage is not None:
             usage, usage_warning = usage_delta(report.usage, previous)
             if usage_warning:
                 warnings.append(usage_warning)
@@ -606,7 +653,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         # Other xagent runs that overlapped this one, and the files they also claim.
         warnings += concurrency.annotate(home, base["run_id"], started, changes)
 
-    if error is None and not requirements and any(l["kind"] == "permission" for l in limitations):
+    if error is None and not any(is_current(r) for r in requirements) \
+            and any(l["kind"] == "permission" for l in limitations):
         warnings.append("denied or blocked actions were detected but the agent reported no requirement; "
                         "check whether the result relies on a workaround")
     outcome, exit_code, reasons = decide_outcome(error, task_status, requirements, limitations)
@@ -615,19 +663,24 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         error_dict = error.to_dict()
         error_dict["stderr_tail"] = stderr_text[-2000:]
     cumulative = report.usage_scope == "conversation" and bool(spec.conversation_id)
+    token_accounting = tokens.accounting(
+        driver.usage_semantics, run_id=base["run_id"], usage=usage, conversation_usage=conversation_usage,
+        usage_scope=report.usage_scope, continued=bool(spec.conversation_id), previous=previous,
+        alert=alert_in_force(spec, base["run_id"]))
     return {
         **base,
         "outcome": outcome, "exit_code": exit_code,
         "conversation_id": conversation_id, "agent_status": report.agent_status,
         "response": response, "response_truncated": False,
         "task_status": task_status, "requirements": requirements, "handovers": handovers,
+        "requirement_summary": requirement_summary(requirements),
         "outcome_reasons": reasons,
         "limitations": limitations, "error": error_dict, "workspace_changes": changes,
         "transcript": report.evidence_summary,
         # usage: this run's own; conversation_usage: the agent CLI's totals for the conversation,
         # where the CLI reports usage cumulatively over a conversation (agy, with duration_seconds
         # and num_turns; codex exec, per thread), else None.
-        "usage": usage, "conversation_usage": conversation_usage,
+        "usage": usage, "conversation_usage": conversation_usage, "token_accounting": token_accounting,
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": report.agent_s, "num_turns": report.num_turns,
                    "agent_s_scope": "conversation" if cumulative else "run"},

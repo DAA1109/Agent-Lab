@@ -52,7 +52,7 @@
         "repeated_requirement": 2,
         "no_progress_runs": 2,
         "chain_runs": 12,
-        "chain_tokens": 600000
+        "conversation_threshold_tokens": 1000000
       },
       "driver_options": {
         "transcript_path": "~/.gemini/antigravity-cli/brain/{conversation_id}/.system_generated/logs/transcript.jsonl"
@@ -217,7 +217,7 @@
         "repeated_requirement": 2,
         "no_progress_runs": 2,
         "chain_runs": 12,
-        "chain_tokens": 600000
+        "conversation_threshold_tokens": 1000000
       },
       "notes": "Driver built offline in Stage 2 (2026-12-17) from the help and source of Codex CLI 0.178.0 and validated live in Stage 3 (2026-12-17, docs/test-reports/2026-12-17-codex-stage-3.md). xagent starts the trusted native executable directly (not codex-lab), with CODEX_HOME=%USERPROFILE%\\.codex-cli (sign-in in Windows Credential Manager, explicit MXC sandbox, no self-updates) and without API-key variables, and checks before each run that Codex is signed in with ChatGPT. Model and effort are set per run; xagent refuses an effort the model does not support instead of letting Codex replace it. gpt-6.3-astra's 'persistent' effort (a 24-hour budget) is left out: it exceeds xagent's 4-hour run limit. Network parity (0.7.0, D89): develop sets sandbox_workspace_write.network_access=true per run (the Stage 2-3 pilot had false); a local codex sandbox probe without a model reached HTTPS with it under MXC, and writes outside the workspace and .git stayed refused. The read-only sandbox has no network setting. Codex's own web search is left at its default. See docs/assessments/2026-12-17-codex-feasibility.md."
     }

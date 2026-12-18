@@ -99,6 +99,10 @@ def validate_agent(name: str, cfg: Any) -> None:
         if not (isinstance(value, list) and all(isinstance(v, str) and v for v in value)):
             raise bad(f"{key} must be a list of strings")
     coordination = cfg.get("coordination", {})
+    if isinstance(coordination, dict) and "chain_tokens" in coordination:
+        raise bad("coordination.chain_tokens was replaced in xagent 0.9.0 by conversation_threshold_tokens: "
+                  "uncached input + output tokens per conversation (cached input excluded), a different "
+                  "measure, so the old value is not carried over")
     if not (isinstance(coordination, dict)
             and all(k in COORDINATION_DEFAULTS and isinstance(v, int) and not isinstance(v, bool) and v > 0
                     for k, v in coordination.items())):
@@ -161,7 +165,9 @@ COORDINATION_DEFAULTS = {
     "repeated_requirement": 2,    # the same requirement in this many consecutive runs
     "no_progress_runs": 2,        # consecutive runs with no file change and no completed task
     "chain_runs": 12,             # runs in one chain
-    "chain_tokens": 600_000,      # tokens used by one chain
+    # threshold tokens (uncached input + output, tokens.py) in one conversation: an operational
+    # alert, not a cost or quota. 1,000,000 from the replay of all recorded runs (H3, D108).
+    "conversation_threshold_tokens": 1_000_000,
 }
 
 

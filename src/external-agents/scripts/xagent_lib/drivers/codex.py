@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 from ..common import XagentError, allowed_efforts, first_line
+from ..tokens import UsageSemantics
 from .base import FAILED, INTERRUPTED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
 from .codex_events import MAX_SAMPLES, read_stream
 
@@ -67,6 +68,16 @@ class CodexDriver(Driver):
     ends_turn_on_denial = False
     output_description = "a readable JSONL event stream (codex exec --json)"
     supports_effort = True
+    # Codex CLI 0.178.0 source, protocol.rs TokenUsage: non_cached_input() = input_tokens -
+    # cached_input_tokens; blended_total() = non_cached_input + output_tokens is its "primary count for
+    # display", shown with "(+ N cached)" after the input and "(reasoning N)" after the output. Cache
+    # writes are not subtracted from input. total_tokens in xagent's record is input + output (D84).
+    usage_semantics = UsageSemantics(
+        input="input_tokens", output="output_tokens", input_includes_cached=True, cached="cached_input_tokens",
+        cache_write="cache_write_input_tokens", reasoning="reasoning_output_tokens", reasoning_in_output=True,
+        total="total_tokens",
+        basis="Codex CLI 0.178.0 source (protocol.rs TokenUsage): input_tokens includes cached_input_tokens; "
+              "non-cached input + output is Codex's own displayed total; reasoning is shown as part of output")
     SANDBOX_MODES = {"read-only", "workspace-write"}   # never danger-full-access
     CONFIG_KEYS = {NETWORK_KEY: {"true", "false"}}
 

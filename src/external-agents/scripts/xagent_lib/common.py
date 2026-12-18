@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.8.0"
-RESULT_SCHEMA = "xagent.result/7"
+XAGENT_VERSION = "0.9.0"
+RESULT_SCHEMA = "xagent.result/8"
 
 IS_WINDOWS = os.name == "nt"
 
 MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 4 * 3600
+MAX_USAGE_ALERT = 10_000_000_000   # --usage-alert upper bound (a sanity limit, not a budget)
 
 EXIT_OK, EXIT_INTERNAL, EXIT_USAGE, EXIT_POLICY = 0, 1, 2, 3
 EXIT_NOT_FOUND, EXIT_TIMEOUT, EXIT_CLI_ERROR, EXIT_BAD_OUTPUT = 4, 5, 6, 7

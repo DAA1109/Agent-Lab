@@ -35,20 +35,35 @@ project, not only to Agent-Lab.
 
 **Genuine operational requirements.** An agent should not settle for a workaround just because it lacks
 a permission, dependency, tool, resource, access or piece of information. It reports what would
-materially improve correctness, functionality, performance or maintainability as a requirement:
+materially improve correctness, functionality, performance or maintainability as a requirement.
+Each requirement has two independent dimensions (charter v8, xagent 0.9.0, H1): an **importance** and a
+**timing**, judged against the scope of the task the brief assigns.
 
-| Severity | Meaning | Adapter outcome |
-|---|---|---|
-| `[blocking]` | The task cannot be done properly without it | `needs_input` (exit 11) |
-| `[quality]` | The agent could continue only with a workaround that materially compromises the result | `success_with_limitations` (exit 10) if the agent nevertheless completed; it is asked to pause instead |
-| `[optional]` | Would help; the result is sound without it | Reported; outcome unchanged |
+| Importance | Meaning | Current (needed for the assigned task) | Future (needed for a later stage or task) |
+|---|---|---|---|
+| `blocking` | The work cannot be done properly without it | The agent pauses the affected work; `needs_input` (exit 11) | Recorded as a dependency of the later stage; outcome unchanged |
+| `quality` | The agent could continue only with a workaround that materially compromises the result | The agent states the compromise, does not adopt the workaround on its own, continues unaffected work and pauses the affected part (exit 11), unless the user has already authorised that trade-off; `success_with_limitations` (exit 10) if it nevertheless completed | Recorded as a recommendation; outcome unchanged |
+| `optional` | Would help; the result is sound without it | Reported; outcome unchanged | Reported; outcome unchanged |
 
-For a blocking or quality-impacting requirement, the agent does the safe preparatory work, then pauses
-(status `paused`, outcome `needs_input`) *before* committing to the inferior approach. Claude resolves
-the requirement within its authority (for example `continue --add-dir`, a dependency installed under
-the user's rules, a step the agent's CLI cannot do, an answer) or escalates it to the user, then
-resumes the same conversation with `continue`. Technically equivalent alternatives remain the agent's
-own decision.
+The agent writes `[blocking, current]`, `[quality, future]` and so on. **A tag without a timing counts as
+current**, and xagent never infers a timing from the item's wording, so an ambiguous requirement is never
+moved to a later stage merely to avoid an interruption. When a completed run lists untagged blocking
+items, a warning says so; Claude may treat them as future only when the agent's own text clearly places
+them in a later stage, and says so in its report. Only current requirements affect the outcome and the
+`repeated_requirement` alert; future ones are kept in the record (`requirements[].timing`,
+`requirement_summary`, the index's `future_requirement_severities`). A pause, incomplete work, genuine
+limitations, permission refusals and the adapter's own agent-CLI requirement (always current) keep their
+effect whatever the timing of the requirements.
+
+Claude resolves a current requirement within its authority (for example `continue --add-dir`, a
+dependency installed under the user's rules, a step the agent's CLI cannot do, an answer) or escalates
+it to the user, then resumes the same conversation with `continue`. Exit 11 starts coordination with
+Claude, not automatically with the user: Claude resolves within the existing authorisations, adopts a
+technically equivalent alternative only on evidence, and accepts no material reduction in the agreed
+quality or methodological standards unless the user has already authorised that trade-off. At the
+start of the next stage of the same task, Claude revisits the earlier stage's future requirements;
+those the new stage needs are now current. Technically equivalent alternatives remain the agent's own
+decision.
 
 ## 3. Components
 
@@ -371,7 +386,7 @@ warning says to check whether the result relies on a workaround.
 |---|---|
 | 0 | Success with no findings |
 | 10 | `success_with_limitations`: findings to review |
-| 11 | `needs_input`: Neon paused or reported a blocking requirement; resolve it and `continue` |
+| 11 | `needs_input`: Neon paused or reported a current blocking requirement; resolve it and `continue` |
 | 2 | Usage error |
 | 3 | Refused by policy, or invalid registry |
 | 4 | Agent CLI not found |
@@ -424,6 +439,41 @@ warning says to check whether the result relies on a workaround.
 - **Index:** `runs.jsonl` gets one line per run and also serves as the error and anomaly log.
 - **Retention:** nothing is deleted automatically. The agent CLIs' own conversation stores are never
   touched.
+
+### 9.1 Token accounting (0.9.0, H3)
+
+Each agent CLI reports usage in its own terms, and the result keeps that object unchanged (`usage`,
+`conversation_usage`). For coordination, xagent derives one provider-neutral figure:
+
+**threshold tokens = uncached input + output** (cached input excluded; reasoning counted once).
+
+Cached input is the conversation's history read again from the provider's cache. It grows with every
+turn of a long conversation, so counting it (as the old `total_tokens` did for Codex, whose input
+includes it, but not for agy, whose input excludes it) made the figure neither comparable between
+providers nor a measure of new work: the pilot's Codex conversations were 93–98% cached input, and
+their old totals 11–33 times their threshold tokens. Each driver declares how its CLI's usage is to be
+read (`UsageSemantics` in `tokens.py`):
+
+| CLI | Input | Cached input | Reasoning | Threshold tokens | Basis |
+|---|---|---|---|---|---|
+| codex exec | `input_tokens` includes `cached_input_tokens` | subtracted | `reasoning_output_tokens` is inside `output_tokens` | (input − cached) + output = Codex's displayed total | Codex 0.178.0 source (`TokenUsage::blended_total`) |
+| agy | `input_tokens` excludes `cache_read_tokens` | not subtracted again | `thinking_tokens` taken to be inside `output_tokens` | input + output = agy's `total_tokens` | Observed in 47 records (1.5.30–1.5.32); reasoning inference unconfirmed by documentation |
+
+Where a reading contradicts the declared semantics (reasoning above output, cached above input), or a
+provider's reasoning semantics are unknown, the figure errs on the high side and a note says so. A usage
+object without input and output counts gives no figure (`available: false`), never an invented one.
+
+Both CLIs report cumulative totals per conversation. A run's own figure is the difference to the totals
+recorded after the conversation's previous run (`run_basis: difference`), and the conversation's figure
+is the CLI's latest totals, which also cover earlier runs that reported nothing (a timeout). A run
+without usage keeps the last known conversation figure, marked incomplete and naming the runs it leaves
+out; totals that go down are taken to restart from zero and are added (which may overcount).
+
+The `high_usage` alert compares the **conversation's** threshold tokens (the chain's when the
+conversation's are unknown) with `conversation_threshold_tokens` (registry; default 1,000,000, D108) or
+`--usage-alert TOKENS` for one task's conversation, which its continuations and retries keep. It is an
+operational alert for runaway, looping or unexpectedly heavy work. It is not a financial cost and not
+subscription quota consumption: providers meter those in ways xagent cannot see.
 
 ## 10. Extending to other agents
 

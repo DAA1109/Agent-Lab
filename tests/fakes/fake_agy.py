@@ -300,6 +300,25 @@ def main() -> int:
                                       "used a slower pure-Python loop.")
     elif scenario == "optional_requirement":
         response = reply(requirements="- [optional] a linter configuration: style checks would help.")
+    elif scenario == "future_requirements":  # H1: a planning round that lists the build stage's needs
+        response = reply(status="completed: the plan and both visual directions are done.",
+                         requirements="- [blocking, future] write access to app/variants/n1/ for the build "
+                                      "stage: none needed for this planning round.\n"
+                                      "- [quality, future] rendered captures during the build: visual "
+                                      "polish would otherwise be blind.\n"
+                                      "- [optional, current] the GIF file names: I reviewed the stills.")
+    elif scenario == "completed_untimed_blocking":  # H1: the pilot's planning replies (no timing)
+        response = reply(status="completed: the read-only planning round is done.",
+                         requirements="- [blocking] write access to app/variants/n1/ for the post-approval "
+                                      "build phase; none needed during this planning round.")
+    elif scenario == "paused_future_only":
+        response = reply(status="paused: waiting for the build stage.",
+                         requirements="- [blocking, future] write access for the build stage.")
+    elif scenario == "current_and_future":
+        response = reply(status="paused: the golden files are missing.",
+                         requirements="- [blocking, current] read access to the golden files: the expected "
+                                      "outputs are there.\n"
+                                      "- [blocking, future] a staging database for the next stage.")
     elif scenario == "partial":
         response = reply(status="partial: two of the three functions are done.")
     elif scenario == "paused_no_requirement":

@@ -76,7 +76,11 @@ From the `codex exec --json` event stream (live):
   (`conversation_usage`); xagent subtracts the totals after the conversation's previous run (live).
   Subagents' tokens are extra and not shown (warned). A run stopped by its timeout has no usage, and
   the next run's difference may include its tokens (warned). `total_tokens = input + output` is
-  computed by the adapter.
+  computed by the adapter and includes cached input.
+- Threshold tokens (`token_accounting`, 0.9.0): `input_tokens` includes `cached_input_tokens`, which is
+  subtracted; `cache_write_input_tokens` stays in the uncached input; `reasoning_output_tokens` is part
+  of `output_tokens` and not added again (source: 0.178.0 `TokenUsage`). The result equals Codex's own
+  displayed total ("non-cached input + output"). In the DCGG LP pilot, cached input was 93–98% of Codex's input.
 - `subagents[]`: each subagent the main agent spawned or waited for, with thread id and parent (live).
   Spawn prompt, states and last message are read if the stream carries them; in 0.178.0 it carried
   none (`prompt: null`, empty `agents_states`, live). Its model, effort, usage and own actions are

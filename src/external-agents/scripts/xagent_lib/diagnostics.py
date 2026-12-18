@@ -131,6 +131,15 @@ _MARKUP_RE = re.compile(r"[*_`]+")
 _ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$")
 _SEVERITY_RE = re.compile(r"^(?:\*\*|__)?[\[(]?[ \t]*(blocking|quality(?:[- ]impacting)?|optional|handover)[ \t]*[\])]?"
                           r"(?:\*\*|__)?[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$", re.I | re.S)
+# A bracketed tag with an importance and a timing, in either order, e.g. "[blocking, future]",
+# "[future blocking]", "[quality: current]", "[blocking:next-stage]" (charter v8).
+_TAG_RE = re.compile(r"^(?:\*\*|__)?[\[(][ \t]*([A-Za-z][A-Za-z \t,/:;+-]*?)[ \t]*[\])](?:\*\*|__)?"
+                     r"[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$", re.S)
+_TAG_PHRASES = [(re.compile(r"quality[- ]impacting"), "quality"),
+                (re.compile(r"(?:next|later|subsequent)[- ]?(?:stage|phase|task)s?"), "future")]
+IMPORTANCE_WORDS = {"blocking": "blocking", "quality": "quality", "optional": "optional", "handover": "handover"}
+TIMING_WORDS = {"current": "current", "now": "current", "future": "future", "later": "future"}
+IMPORTANCE_ORDER = ("blocking", "quality", "optional", "handover")
 MAX_REQUIREMENTS = 20
 
 
@@ -151,12 +160,61 @@ def parse_status(body: str | None) -> tuple[str | None, str | None]:
     return "unrecognised", text[:300] or None
 
 
+def parse_tag(item: str) -> dict | None:
+    """The importance and timing of a requirement item's tag, or None if it has no tag.
+
+    Returns {severity, timing, timing_basis, text[, tag_note]}. The timing is "future" only when
+    the tag says so; a tag without a timing is "current" (timing_basis "default"), so that no
+    requirement is moved to a later stage unless the agent tagged it that way. A tag that names
+    two importances keeps the more severe one, and one that names both timings is "current".
+    """
+    m = _TAG_RE.match(item)
+    if m:
+        words_text = m.group(1).lower()
+        for rx, word in _TAG_PHRASES:
+            words_text = rx.sub(word, words_text)
+        words = [w for w in re.split(r"[^a-z]+", words_text) if w]
+        if words and all(w in IMPORTANCE_WORDS or w in TIMING_WORDS for w in words):
+            importances = sorted({IMPORTANCE_WORDS[w] for w in words if w in IMPORTANCE_WORDS},
+                                 key=IMPORTANCE_ORDER.index)
+            timings = {TIMING_WORDS[w] for w in words if w in TIMING_WORDS}
+            out = {"severity": importances[0] if importances else "unspecified",
+                   "timing": "current" if "current" in timings or not timings else "future",
+                   "timing_basis": "tag" if timings else "default", "text": m.group(2)}
+            notes = []
+            if len(importances) > 1:
+                notes.append(f"the tag names {' and '.join(importances)}: counted as {importances[0]}")
+            if len(timings) > 1:
+                notes.append("the tag names both current and future: counted as current")
+            if notes:
+                out["tag_note"] = "; ".join(notes)
+            return out
+        if words and words[0] in IMPORTANCE_WORDS:
+            # "[blocking, soon]": an importance followed by words xagent does not know. Keep the
+            # importance (the most severe named) and count the item as current.
+            importances = sorted({IMPORTANCE_WORDS[w] for w in words if w in IMPORTANCE_WORDS},
+                                 key=IMPORTANCE_ORDER.index)
+            unknown = sorted({w for w in words if w not in IMPORTANCE_WORDS and w not in TIMING_WORDS})
+            return {"severity": importances[0], "timing": "current", "timing_basis": "default",
+                    "text": m.group(2),
+                    "tag_note": f"unrecognised word(s) in the tag ({', '.join(unknown)}): counted as "
+                                f"{importances[0]}, current"}
+    m = _SEVERITY_RE.match(item)
+    if m:
+        tag = m.group(1).lower()
+        return {"severity": "quality" if tag.startswith("quality") else tag, "timing": "current",
+                "timing_basis": "default", "text": m.group(2)}
+    return None
+
+
 def parse_requirements(body: str | None, section: str) -> list[dict]:
     """Return the requirements listed in a reply section, one per list item.
 
-    Severity is blocking, quality, optional, handover (an ordinary administrative handover to
-    Claude, such as reviewing and committing finished work), or "unspecified" if the item has
-    no tag.
+    Severity (importance) is blocking, quality, optional, handover (an ordinary administrative
+    handover to Claude, such as reviewing and committing finished work), or "unspecified" if the
+    item has no tag. Timing is "current" (needed for the task the agent was given) or "future"
+    (needed for a later stage or task); an item without a timing in its tag is current
+    (timing_basis "default"), never inferred from its wording.
     """
     if meaningful(body) is None:
         return []
@@ -174,17 +232,35 @@ def parse_requirements(body: str | None, section: str) -> list[dict]:
     for item in items:
         if _NONE_RE.match(item):
             continue
-        m = _SEVERITY_RE.match(item)
-        if m:
-            tag, text = m.group(1).lower(), m.group(2)
-            severity = "quality" if tag.startswith("quality") else tag
-        else:
-            severity, text = "unspecified", item
-        out.append({"severity": severity, "text": text.strip()[:1000], "section": section})
+        tag = parse_tag(item)
+        if tag is None:
+            tag = {"severity": "unspecified", "timing": "current", "timing_basis": "default", "text": item}
+        entry = {"severity": tag["severity"], "timing": tag["timing"], "timing_basis": tag["timing_basis"],
+                 "text": tag["text"].strip()[:1000], "section": section}
+        if tag.get("tag_note"):
+            entry["tag_note"] = tag["tag_note"]
+        out.append(entry)
     if len(out) > MAX_REQUIREMENTS:
         extra = len(out) - MAX_REQUIREMENTS
-        out = out[:MAX_REQUIREMENTS] + [{"severity": "unspecified", "section": section,
+        out = out[:MAX_REQUIREMENTS] + [{"severity": "unspecified", "timing": "current", "timing_basis": "default",
+                                         "section": section,
                                          "text": f"... and {extra} more (see the full response)"}]
+    return out
+
+
+def is_current(requirement: dict) -> bool:
+    """Whether a requirement concerns the task the agent was given (records from before xagent
+    0.9.0 have no timing: all current)."""
+    return requirement.get("timing", "current") != "future"
+
+
+def requirement_summary(requirements: list[dict]) -> dict:
+    """Counts per timing and importance, e.g. {"current": {"blocking": 1}, "future": {"quality": 2}}."""
+    out: dict[str, dict[str, int]] = {}
+    for r in requirements:
+        timing = "current" if is_current(r) else "future"
+        out.setdefault(timing, {})
+        out[timing][r["severity"]] = out[timing].get(r["severity"], 0) + 1
     return out
 
 

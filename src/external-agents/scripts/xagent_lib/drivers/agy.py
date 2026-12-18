@@ -12,6 +12,7 @@ from typing import Any
 from ..common import first_line
 from ..diagnostics import json_denial_findings
 from .agy_transcript import count_lines, read_transcript, transcript_findings
+from ..tokens import UsageSemantics
 from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
 
 
@@ -89,6 +90,17 @@ class AgyDriver(Driver):
     prompt_transport = "argv"
     ends_turn_on_denial = True   # observed in Phase 2 (P2): a soft denial ends the turn without a reply
     output_description = "the expected JSON object"
+    # agy documents no usage semantics. Observed in all 47 usage objects of agy 1.5.30-1.5.32
+    # (Phases 1-3 and the DCGG LP pilot): total_tokens = input_tokens + output_tokens; cache_read_tokens
+    # is often larger than input_tokens (2,227,368 against 49,464), so input excludes cache reads;
+    # thinking_tokens never exceeds output_tokens, and a reply of a few words had output 486 with
+    # thinking 436, so thinking is taken to be part of output (inferred).
+    usage_semantics = UsageSemantics(
+        input="input_tokens", output="output_tokens", input_includes_cached=False, cached="cache_read_tokens",
+        reasoning="thinking_tokens", reasoning_in_output=True, total="total_tokens",
+        basis="observed in agy 1.5.30-1.5.32 records (undocumented): input_tokens excludes cache_read_tokens; "
+              "total_tokens = input + output; thinking_tokens taken as part of output_tokens (inferred: never "
+              "larger in 47 records)")
     VALUE_FLAGS: dict[str, set[str] | None] = {
         "--mode": {"plan", "accept-edits", "auto"},
         "--effort": {"none", "low", "medium", "high", "xhigh", "max"},

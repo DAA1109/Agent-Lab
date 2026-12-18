@@ -97,8 +97,8 @@ command line.
 
 | Command | Use |
 |---|---|
-| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
-| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
+| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
+| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-alert TOKENS]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
 | `retry RUN_ID [--force] [--add-dir D]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
@@ -152,12 +152,37 @@ to verify it and continue. Do not wait for the user to tell you to resume an aut
 | Result | What you do |
 |---|---|
 | `0` success | Integrate and verify. Handle `handovers` (for example review and commit): they are not limitations |
-| `10` success with limitations | Read `limitations`, `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
-| `11` needs input | Resolve each blocking requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
+| `10` success with limitations | Read `limitations`, current `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
+| `11` needs input | Coordination with you, not automatically with the user. Resolve each current blocking or quality requirement: grant a directory (`continue --add-dir D --purpose requirement-resolved`), do a step for it (fetch something, install a dependency, commit), or answer its question. Refusal that ended its turn (Neon: `denied_actions`, requirement from "agent CLI"): fix the cause, then `--purpose permission-resolved` |
 | `12` policy review required or unavailable | Section 6. Then rerun the same command |
 | `13` incomplete | Find out why from the reply and transcript summary; `continue` with what it needs, or report |
 | `5` timeout, `6`/`8` CLI or agent failure | If `error.retryable`, one `retry RUN_ID`. Otherwise diagnose first. Never loop |
 | `7` invalid output, `4` CLI not found | Do not retry blindly: run `doctor AGENT`, report to the user |
+
+**Requirement timing.** Each requirement has an importance (`blocking`, `quality`, `optional`) and a
+timing: `current` (needed for the task you assigned) or `future` (needed for a later stage or task).
+Only current requirements affect the exit code. Record future ones as dependencies or recommendations
+for the next stage, keeping their importance, and include them in your report; a future blocking item
+is resolved before that stage starts, not now. An item without a timing tag counts as current, and the
+adapter never reclassifies one. If a completed run lists untagged blocking items whose own text clearly
+places them in a later stage (a `warnings` hint says when this applies), you may treat them as future:
+say so in your report. Do not do that merely to avoid an interruption; when in doubt they are current.
+Judge timing against the scope you gave in the brief.
+
+**Moving to the next stage.** Before you brief the next stage of the same task (for example
+implementation after planning), go back to the earlier runs' outstanding future requirements
+(`requirements[]` with `timing: future`; `xagent show RUN_ID`). Those the new stage needs are now
+current: resolve them before or with the brief, and tell the agent which were resolved and which remain
+open. The run records hold them; nothing else needs tracking.
+
+**Quality requirements.** A current quality requirement means the agent could go on only with a
+workaround that would materially compromise the result: it did the unaffected work and paused the
+affected part (exit 11). Resolve it within the existing authorisations (grant access, provide a tool or
+data, do the step) and resume the same conversation. A technically equivalent alternative may be adopted
+where evidence shows it does not compromise the result: say so to the agent and in your report. Neither
+you nor the agent may accept a material reduction in the agreed quality or methodological standards
+unless the user has already authorised that trade-off; otherwise put the trade-off to the user. The
+user's global approval requirements are unchanged.
 
 **Declined actions are visible even after success.** Codex's turn goes on after its CLI declines an
 action, so a successful run can carry `denied_actions` and `permission` limitations (basis
@@ -174,6 +199,15 @@ organisational rule (for example, doing for the agent a step the user's rules re
 `repeated_requirement`, `no_progress`, `long_chain` or `high_usage`, when the user cancels, or when a
 technical disagreement is significant and unresolved. Rounds are otherwise flexible: one reply round in
 peer review is a default, not a limit; continue while exchanges are productive.
+
+**Token usage.** `token_accounting` gives each run's and the conversation's **threshold tokens**:
+uncached input + output (cached input excluded, reasoning counted once), the same measure for every
+provider, with the CLI's original figures alongside (`processed_total`, `input_cached`, `reasoning`).
+`high_usage` fires when a conversation reaches the alert threshold (the registry's
+`conversation_threshold_tokens`, 1,000,000 by default). It is an operational alert for runaway, looping
+or unexpectedly heavy work, not a financial cost or subscription quota: never present it as either. When
+the user sets another threshold for a task or conversation, pass it with `--usage-alert TOKENS` on the
+task's `run`; continuations and retries keep it, and `continue --usage-alert` changes it.
 
 Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
 permission interruption, execution failure and retry.
@@ -226,6 +260,7 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
 **Final report to the user** (accountability and explainability): what was done and by whom; how it
 works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
 was verified, how and by whom; limitations, assumptions and open issues; effect on their environment;
-decisions needed from them. Include the run ids, model, time and tokens used (`usage`, `timing`).
+decisions needed from them. Include the run ids, model, time and tokens used (`token_accounting`: threshold tokens per run and
+conversation, and the processed total where it helps; `timing`).
 Explain in accessible terms without losing accuracy. Present the agent's conclusions faithfully, mark
 where you disagree and why.

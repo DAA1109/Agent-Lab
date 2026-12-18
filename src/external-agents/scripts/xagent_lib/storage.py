@@ -81,7 +81,10 @@ def append_index(home: Path, result: dict) -> None:
         "outcome": result["outcome"], "exit_code": result["exit_code"],
         "error_kind": (result.get("error") or {}).get("kind"),
         "task_status": result.get("task_status"),
-        "requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []}),
+        "requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []
+                                          if r.get("timing", "current") != "future"}),
+        "future_requirement_severities": sorted({r["severity"] for r in result.get("requirements") or []
+                                                 if r.get("timing") == "future"}),
         "limitation_kinds": sorted({l["kind"] for l in result.get("limitations", [])}),
         "handover_count": len(result.get("handovers") or []),
         "purpose": result.get("purpose"), "root_run_id": result.get("root_run_id"),
@@ -89,6 +92,9 @@ def append_index(home: Path, result: dict) -> None:
         "coordination_alerts": [a["kind"] for a in result.get("coordination_alerts") or []],
         "conversation_id": result.get("conversation_id"),
         "total_tokens": (result.get("usage") or {}).get("total_tokens"),
+        "threshold_tokens": ((result.get("token_accounting") or {}).get("run") or {}).get("threshold_tokens"),
+        "conversation_threshold_tokens": (((result.get("token_accounting") or {}).get("conversation") or {})
+                                          .get("threshold_tokens")),
         "wall_s": result["timing"].get("wall_s"), "run_dir": result["run_dir"],
     }
     with (home / "runs.jsonl").open("a", encoding="utf-8", newline="\n") as fh:

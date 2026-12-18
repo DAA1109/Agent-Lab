@@ -40,6 +40,9 @@ RESULT_FIELDS_0_7 = RESULT_FIELDS_0_6 | {"inherit_dirs"}
 # xagent 0.8.0 (result/7) adds no top-level field: only workspace_changes.attribution changes (attribution 2,
 # the fix of H5: structured evidence, canonical paths, possible changes, concurrent runs and overlaps).
 RESULT_FIELDS_0_8 = RESULT_FIELDS_0_7
+# xagent 0.9.0 (result/8) adds the requirement summary per timing (H1: current and future requirements)
+# and the provider-neutral token accounting (H3).
+RESULT_FIELDS_0_9 = RESULT_FIELDS_0_8 | {"requirement_summary", "token_accounting"}
 
 
 def spec_for(sb: Sandbox, cfg: dict, **kw) -> "runner.RunSpec":
@@ -147,7 +150,7 @@ class ResultFieldTests(unittest.TestCase):
         sb = Sandbox(self)
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
-        self.assertEqual(set(r.data), RESULT_FIELDS_0_8)
+        self.assertEqual(set(r.data), RESULT_FIELDS_0_9)
         self.assertIsNone(r.data["effort"])
         self.assertEqual(r.data["transport"], "argv")
         self.assertEqual(r.data["timing"]["agent_s_scope"], "run")
