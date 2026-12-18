@@ -2,8 +2,11 @@
 
 ## 0.8.0: change attribution during concurrent work, H5 (2026-12-17, branch `h5-attribution`)
 
-Harness maintenance, authorised separately from the Monitor pilot (D95–D99). Offline only: no live
-Codex or Neon call. Branched from `permission-parity` (0.7.0), unmerged.
+Harness maintenance, authorised separately from the Monitor pilot (D95–D102). Offline only: no live
+Codex or Neon call. Branched from `permission-parity` (0.7.0); approved and merged into
+`permission-parity` (`7da7185`), installed at project level in Agent-Lab; `main` unchanged. H5 is
+complete, subject to validation in the next suitable real collaborative task (D102). agy 1.6.0, an
+automatic update since the pilot, is not yet validated (validated: 1.5.32).
 
 - **Root cause of H5:** 0.7.0 counted a changed path as the agent's when any of its forms, including
   the bare file name, appeared in the agent's evidence text; tool outcomes were ignored (a declined

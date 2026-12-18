@@ -5,6 +5,15 @@ from `permission-parity` (0.7.0, `842fa47`); unmerged. xagent 0.8.0. Offline onl
 Neon call, no extra Claude Code session. Neither the pilot's skill copy nor a user-level copy was
 reinstalled. The pilot's run records and agy transcripts were read, never modified.
 
+**Status (2026-12-18):**
+- **Approval:** approved by the user, together with the tool-result pairing review below. H5 is
+  complete, subject to validation in the next suitable real collaborative development task (D102).
+- **Merge and installation:** merged into `permission-parity` (`7da7185`, `--no-ff`) and installed at
+  project level (0.8.0); `main` unchanged.
+- **Validation scope:** the agy measurements in this report come from transcripts written by agy
+  1.5.32. agy 1.6.0, which installed itself automatically during the pilot's last Neon run, is not
+  yet validated.
+
 Evidence labels: **[records]** the pilot's xagent run records (`.runtime/runs/2026-12-17/`);
 **[stream]** a Codex run's recorded event stream (`stdout.raw`); **[transcript]** agy's transcript of a
 Neon conversation; **[offline]** the offline tests.

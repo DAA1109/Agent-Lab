@@ -451,6 +451,31 @@ warning says to check whether the result relies on a workaround.
   stream read for status, usage, declined actions, file changes, model reroutes and subagents (main
   agent's view only; a subagent's model, effort, usage and actions are recorded as unavailable). Facts
   and limits: `src/external-agents/reference/agents/codex.md`.
+- **CLI versions across providers** (a future harness maintenance consideration, D103; nothing is
+  implemented now).
+  - **Today:** each run records its agent CLI's version and compares it with the registry's
+    `validated_cli_versions`. A version not in that list gives a warning with the registry's targeted
+    `compatibility_checks` (D57); `xagent doctor AGENT` shows the same status without a model call.
+    Automatic version changes are documented in the machine notes (D103).
+  - **Observed:** the CLIs change differently.
+    - agy updates itself, with no documented switch: 1.5.30 → 1.5.32 (2026-12-16), then
+      1.5.32 → 1.6.0 (2026-12-17, 13 s after the start of a pilot run, which recorded 1.5.32).
+    - The Codex CLI is installed at a fixed version with its update check off, and upgraded only by
+      the documented procedure, with the user's approval.
+    - The drivers rely on formats the providers do not document: agy's JSON envelope and transcript
+      files; Codex's JSONL events and `resume`. A new version can change prompt transport, denial
+      detection, usage, or the evidence behind change attribution.
+  - **Already fail-safe:** an inconsistent agy tool-result pairing leaves outcomes unknown (D100); an
+    unreadable or incomplete record makes unexplained changes `unknown`; unknown agy step types are
+    kept as weak evidence (`possible`); unknown Codex event or item types are counted with a warning
+    that the output format may have changed.
+  - **Open questions, for later:**
+    - when and how to validate a new version: during real tasks or by targeted checks, and at what
+      cost;
+    - whether and how a version can be held (an agy setting, if one is found, is the user's decision);
+    - a per-version compatibility record for each CLI (validated or not, when, on what evidence);
+    - how to treat a version that changes during a run;
+    - how the DCGG LP Monitor should show each agent's compatibility status.
 
 ## 11. Delegation skill (implemented in Phase 3)
 

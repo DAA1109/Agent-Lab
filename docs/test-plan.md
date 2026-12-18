@@ -209,7 +209,10 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 - delivery accountability and explainability;
 - token consumption, execution time and operational efficiency;
 - change attribution 2 during genuine concurrent work (the H5 fix, D100): checked on the next
-  suitable real collaborative task, without dedicated live calls.
+  suitable real collaborative task, without dedicated live calls;
+- agy 1.6.0 (automatic update, unvalidated; D102): the registry's `compatibility_checks`, observed
+  during the next suitable real Neon task, including the transcript format and tool-result pairing
+  (`unpaired_steps`, `pairing` in the transcript summary).
 
 ## T4: deployment (Phase 5)
 
