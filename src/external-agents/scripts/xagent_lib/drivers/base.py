@@ -9,6 +9,7 @@ from typing import Any
 
 from ..common import first_line
 from ..diagnostics import stderr_findings
+from ..tokens import UsageSemantics
 
 
 # Normalised outcome of the agent's turn, as the CLI reported it.
@@ -107,6 +108,9 @@ class Driver:
     # Whether build_command() passes Invocation.effort to the CLI. Only then may the registry
     # give the agent reasoning efforts.
     supports_effort: bool = False
+    # How the CLI's usage object is to be read for provider-neutral token accounting (tokens.py);
+    # None: usage is recorded as reported, without threshold tokens.
+    usage_semantics: UsageSemantics | None = None
 
     @classmethod
     def check_profile_args(cls, args: list[str]) -> str | None:

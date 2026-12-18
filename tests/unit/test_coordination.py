@@ -211,15 +211,26 @@ class ChainAlertTests(unittest.TestCase):
         self.assertEqual(second.data["chain"]["no_progress_runs"], 0)
 
     def test_limits_for_long_and_costly_chains(self):
-        limits = {**config.COORDINATION_DEFAULTS, "chain_runs": 3, "chain_tokens": 100}
+        # 0.9.0 (H3): high_usage compares the conversation's threshold tokens (uncached input +
+        # output), no longer the chain's total_tokens, with conversation_threshold_tokens.
+        limits = {**config.COORDINATION_DEFAULTS, "chain_runs": 3, "conversation_threshold_tokens": 100}
         parent = {"run_id": "r2", "root_run_id": "r1", "task_status": "completed",
                   "chain": {"root_run_id": "r1", "runs": 2, "total_tokens": 90, "wall_s": 5,
-                            "same_error_runs": 0, "requirement_repeats": 0, "no_progress_runs": 0}}
+                            "same_error_runs": 0, "requirement_repeats": 0, "no_progress_runs": 0,
+                            "threshold_tokens": 70, "threshold_unknown_runs": 0}}
         current = {"root_run_id": "r1", "task_status": "completed", "usage": {"total_tokens": 20},
-                   "timing": {"wall_s": 1.25}}
+                   "timing": {"wall_s": 1.25},
+                   "token_accounting": {"run": {"threshold_tokens": 15},
+                                        "conversation": {"threshold_tokens": 105, "complete": True}}}
         chain, alerts = runner.chain_summary(parent, current, limits)
         self.assertEqual((chain["runs"], chain["total_tokens"], chain["wall_s"]), (3, 110, 6.2))
+        self.assertEqual((chain["threshold_tokens"], chain["threshold_unknown_runs"]), (85, 0))
         self.assertEqual([a["kind"] for a in alerts], ["long_chain", "high_usage"])
+        # Cached input no longer counts: a large total with a small threshold figure raises no alert.
+        current["token_accounting"]["conversation"]["threshold_tokens"] = 99
+        current["usage"]["total_tokens"] = 10_000
+        _, alerts = runner.chain_summary(parent, current, limits)
+        self.assertEqual([a["kind"] for a in alerts], ["long_chain"])
 
     def test_a_parent_from_before_chains_counts_as_one_run(self):
         parent = {"run_id": "old", "usage": {"total_tokens": 40}, "timing": {"wall_s": 2},
@@ -227,6 +238,7 @@ class ChainAlertTests(unittest.TestCase):
         chain, alerts = runner.chain_summary(parent, {"root_run_id": "old", "usage": {"total_tokens": 10},
                                                       "task_status": "completed"}, config.COORDINATION_DEFAULTS)
         self.assertEqual((chain["runs"], chain["total_tokens"], alerts), (2, 50, []))
+        self.assertEqual((chain["threshold_tokens"], chain["threshold_unknown_runs"]), (0, 2))
 
     def test_registry_thresholds_are_validated(self):
         with self.assertRaises(Exception):
@@ -234,6 +246,8 @@ class ChainAlertTests(unittest.TestCase):
         with self.assertRaises(Exception):
             config.validate_agent("neon", {**self._agent(), "coordination": {"unknown": 1}})
         config.validate_agent("neon", {**self._agent(), "coordination": {"chain_runs": 4}})
+        with self.assertRaisesRegex(Exception, "replaced in xagent 0.9.0 by conversation_threshold_tokens"):
+            config.validate_agent("neon", {**self._agent(), "coordination": {"chain_tokens": 600000}})
 
     @staticmethod
     def _agent() -> dict:

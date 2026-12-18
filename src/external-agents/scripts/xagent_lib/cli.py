@@ -15,7 +15,7 @@ from typing import Any
 
 from . import concurrency, policy
 from .common import (
-    EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MIN_TIMEOUT_S, RESULT_SCHEMA,
+    EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MAX_USAGE_ALERT, MIN_TIMEOUT_S, RESULT_SCHEMA,
     XAGENT_VERSION, XagentError, force_utf8_stdio, print_json,
 )
 from .config import ACCESS_LEVELS, checked_effort, load_charter, load_registry
@@ -63,7 +63,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                    use_charter=not args.no_charter, brief_text=brief_text,
                    inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
                    setup_warnings=setup_warnings, policy=policy_state, effort=effort,
-                   inherit_dirs=not args.no_inherit_dirs)
+                   inherit_dirs=not args.no_inherit_dirs, usage_alert=usage_alert(args.usage_alert, None))
     return execute(spec, args.dry_run)
 
 
@@ -115,6 +115,21 @@ def parent_context(registry: dict, parent: dict, run_id: str) -> tuple[str, dict
     return agent, cfg, workspace, effort
 
 
+def usage_alert(tokens: int | None, parent: dict | None) -> dict | None:
+    """The usage alert threshold set for this task or conversation, if any: --usage-alert given
+    now, else one set with --usage-alert earlier in the chain (kept by continuations and retries).
+    None: the registry's conversation_threshold_tokens applies."""
+    if tokens is not None:
+        if not 1 <= tokens <= MAX_USAGE_ALERT:
+            raise XagentError("usage_error", f"--usage-alert must be from 1 to {MAX_USAGE_ALERT:,} tokens")
+        return {"tokens": tokens, "source": "--usage-alert"}
+    earlier = ((parent or {}).get("token_accounting") or {}).get("alert") or {}
+    if earlier.get("source") == "--usage-alert" and isinstance(earlier.get("tokens"), int):
+        return {"tokens": earlier["tokens"], "source": "--usage-alert",
+                "set_in_run": earlier.get("set_in_run") or parent["run_id"]}
+    return None
+
+
 def checked_timeout(value: int | None, cfg: dict) -> int:
     timeout_s = value if value is not None else cfg["default_timeout_s"]
     if not MIN_TIMEOUT_S <= timeout_s <= MAX_TIMEOUT_S:
@@ -143,7 +158,8 @@ def directories_now(parent: dict, workspace: Path, extra_dirs: list[str] | None
 
 
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
-                      timeout: int | None, label: str | None, purpose: str, dry_run: bool) -> RunSpec:
+                      timeout: int | None, label: str | None, purpose: str, dry_run: bool,
+                      alert_tokens: int | None = None) -> RunSpec:
     agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
     add_dirs, new_dirs, inherited, setup_warnings = directories_now(parent, workspace, extra_dirs)
     return RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
@@ -153,7 +169,8 @@ def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_di
                    conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"],
                    inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
                    context=added_dirs_note(new_dirs) if new_dirs else None, setup_warnings=setup_warnings,
-                   purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort)
+                   purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort,
+                   usage_alert=usage_alert(alert_tokens, parent))
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
@@ -163,7 +180,8 @@ def cmd_continue(args: argparse.Namespace) -> int:
         raise XagentError("policy_refused", f"run {args.run_id} has no conversation id to continue")
     brief_text = read_brief(Path(args.brief_file))
     spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
-                             label=args.label, purpose=args.purpose, dry_run=args.dry_run)
+                             label=args.label, purpose=args.purpose, dry_run=args.dry_run,
+                             alert_tokens=args.usage_alert)
     return execute(spec, args.dry_run)
 
 
@@ -185,7 +203,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
     brief_text = read_brief(run_dir_for(home, args.run_id) / "brief.md")
     if parent.get("conversation_id"):
         spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
-                                 label=None, purpose="retry", dry_run=args.dry_run)
+                                 label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert)
     else:
         agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
         add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
@@ -196,7 +214,8 @@ def cmd_retry(args: argparse.Namespace) -> int:
                        inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
                        context=first_context(cfg, parent["access"], workspace, add_dirs),
                        setup_warnings=setup_warnings,
-                       purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort)
+                       purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort,
+                       usage_alert=usage_alert(args.usage_alert, parent))
     return execute(spec, args.dry_run)
 
 
@@ -411,6 +430,10 @@ class _Parser(argparse.ArgumentParser):
         raise XagentError("usage_error", message)
 
 
+USAGE_ALERT_HELP = ("alert threshold in threshold tokens (uncached input + output) for this task's conversation, "
+                    "instead of the registry's conversation_threshold_tokens; kept by its continuations and retries")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="xagent", description="Invocation Adapter for external agent CLIs.")
     parser.add_argument("--version", action="version", version=f"xagent {XAGENT_VERSION}")
@@ -429,6 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label", help="short label stored with the run")
     p.add_argument("--no-inherit-dirs", action="store_true",
                    help="do not give the agent the additional directories from Claude's settings")
+    p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
     p.add_argument("--no-charter", action="store_true", help="send the brief without the operating charter (diagnostics only)")
     p.add_argument("--dry-run", action="store_true", help="show the planned command without running it")
     p.set_defaults(func=cmd_run)
@@ -440,6 +464,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="give the agent another directory from now on, e.g. to resolve a requirement (repeatable)")
     p.add_argument("--timeout", type=int)
     p.add_argument("--label")
+    p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
     p.add_argument("--purpose", choices=CONTINUE_PURPOSES, default="follow-up",
                    help="why the conversation continues; the agent is told (default: follow-up)")
     p.add_argument("--dry-run", action="store_true")
@@ -448,6 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("retry", help="run a failed invocation again (refused for non-retryable or repeated failures)")
     p.add_argument("run_id")
     p.add_argument("--timeout", type=int)
+    p.add_argument("--usage-alert", type=int, metavar="TOKENS", help=USAGE_ALERT_HELP)
     p.add_argument("--force", action="store_true", help="retry although the failure is not marked retryable")
     p.add_argument("--add-dir", action="append",
                    help="give the agent another directory as well, e.g. one granted to another agent in the "

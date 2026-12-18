@@ -97,8 +97,8 @@ command line.
 
 | Command | Use |
 |---|---|
-| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
-| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
+| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
+| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-alert TOKENS]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved` |
 | `retry RUN_ID [--force] [--add-dir D]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
@@ -185,6 +185,15 @@ organisational rule (for example, doing for the agent a step the user's rules re
 technical disagreement is significant and unresolved. Rounds are otherwise flexible: one reply round in
 peer review is a default, not a limit; continue while exchanges are productive.
 
+**Token usage.** `token_accounting` gives each run's and the conversation's **threshold tokens**:
+uncached input + output (cached input excluded, reasoning counted once), the same measure for every
+provider, with the CLI's original figures alongside (`processed_total`, `input_cached`, `reasoning`).
+`high_usage` fires when a conversation reaches the alert threshold (the registry's
+`conversation_threshold_tokens`, 1,000,000 by default). It is an operational alert for runaway, looping
+or unexpectedly heavy work, not a financial cost or subscription quota: never present it as either. When
+the user sets another threshold for a task or conversation, pass it with `--usage-alert TOKENS` on the
+task's `run`; continuations and retries keep it, and `continue --usage-alert` changes it.
+
 Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
 permission interruption, execution failure and retry.
 
@@ -236,6 +245,7 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
 **Final report to the user** (accountability and explainability): what was done and by whom; how it
 works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
 was verified, how and by whom; limitations, assumptions and open issues; effect on their environment;
-decisions needed from them. Include the run ids, model, time and tokens used (`usage`, `timing`).
+decisions needed from them. Include the run ids, model, time and tokens used (`token_accounting`: threshold tokens per run and
+conversation, and the processed total where it helps; `timing`).
 Explain in accessible terms without losing accuracy. Present the agent's conclusions faithfully, mark
 where you disagree and why.

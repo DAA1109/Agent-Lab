@@ -23,6 +23,11 @@ live tests, **documented** by agy, **assumed** (not verified).
   tools; if a command really is needed, run it yourself and pass on the result.
 - Each run is one turn; conversations continue with `continue` (observed). Usage is reported for the
   whole conversation; the adapter computes each run's own share (observed).
+- Threshold tokens (`token_accounting`, 0.9.0): `input_tokens` already excludes `cache_read_tokens`, so
+  nothing is subtracted; `thinking_tokens` is taken to be part of `output_tokens` (agy documents
+  neither; observed in 47 usage objects of 1.5.30–1.5.32: `total_tokens = input + output`, cache reads
+  up to 45 times the input, thinking never above output). The result equals agy's `total_tokens`.
+  Unvalidated for agy 1.6.0.
 - Cost: every first prompt carries about 11,000 tokens of agy's own instructions, plus the charter
   (about 2,500 tokens). Even trivial runs take 7–30 s (observed).
 

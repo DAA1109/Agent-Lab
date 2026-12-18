@@ -216,7 +216,10 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 - requirement timing (charter v8, H1; D104–D106): whether the agents tag importance and timing as
   the charter asks, in particular `future` for what only a later stage needs and `current` when
   unsure; whether untagged blocking items still appear (the timing hint), and whether a staged task's
-  brief names the stage clearly enough.
+  brief names the stage clearly enough;
+- provider-neutral token accounting (H3; D107–D110): threshold tokens per run and conversation in real
+  tasks, whether the 1,000,000 default flags only genuinely abnormal conversations, and agy 1.6.0's usage
+  object (the same keys; `thinking_tokens` never above `output_tokens`).
 
 ## T4: deployment (Phase 5)
 

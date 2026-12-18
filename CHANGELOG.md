@@ -14,6 +14,17 @@ from `permission-parity` (`baad3d7`, 0.8.0); unmerged, not installed.
   untagged blocking items gets a warning. Replay of all 41 recorded runs
   (`tests/live/replay_requirements.py`): no outcome differs from the 0.8.0 rules. Policy acceptance of
   charter v8 is deferred to the reinstall (D106).
+- **H3, provider-neutral token accounting** (`tokens`): threshold tokens = uncached input + output for
+  every provider (cached input excluded, reasoning counted once), from each driver's declared usage
+  semantics (Codex: input includes cached, from the 0.178.0 source; agy: input excludes cache reads,
+  observed). New result field `token_accounting` (`xagent.tokens/1`) per run and per conversation, with
+  the original statistics; the CLI's `usage` object is unchanged. `high_usage` now compares the
+  conversation's threshold tokens with `coordination.conversation_threshold_tokens` (default 1,000,000,
+  replacing `chain_tokens`, which is refused); `--usage-alert TOKENS` on `run`, `continue` and `retry`
+  for one task's conversation; chain `threshold_tokens`, `threshold_unknown_runs`; index
+  `threshold_tokens`, `conversation_threshold_tokens`. Replay of the recorded runs
+  (`tests/live/replay_usage.py`): no conversation reaches the new default (largest 697,423, Neon);
+  the old rule alerted in 5 conversations.
 
 ## 0.8.0: change attribution during concurrent work, H5 (2026-12-17, branch `h5-attribution`)
 

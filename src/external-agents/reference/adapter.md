@@ -19,10 +19,14 @@ run <agent> --brief-file PATH   Start a task in a new agent conversation.
                                 (permissions.additionalDirectories); they are added by default.
     [--timeout SECONDS]         1–14400; default from the registry (1200 for neon, 1800 for codex).
     [--label TEXT]              Stored with the run.
+    [--usage-alert TOKENS]      Alert threshold in threshold tokens (uncached input + output) for this
+                                task's conversation, 1–10,000,000,000, instead of the registry's
+                                conversation_threshold_tokens. Kept by its continuations and retries.
     [--no-charter]              Send the brief without the operating charter (diagnostics only).
     [--dry-run]                 Print the planned command; start nothing, write nothing, refuse nothing.
 
-continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT] [--dry-run]
+continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT]
+         [--usage-alert TOKENS] [--dry-run]
     Follow-up in the same agent conversation. Model, effort, access, workspace and extra directories
     are inherited (and checked again against the registry). --add-dir grants further directories from now on; the follow-up announces them.
     Directories that Claude's settings (permissions.additionalDirectories) authorise now but did not
@@ -34,7 +38,7 @@ continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout 
       permission-resolved   its turn ended when an action was refused; the cause was fixed:
                             check work already done, verify, continue
 
-retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--dry-run]
+retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--usage-alert TOKENS] [--dry-run]
     Run a failed invocation again with its original brief: in the same conversation if it has one
     (purpose "retry"), else as a fresh run. Directories as for continue: the run's own, --add-dir
     (for example one granted to another agent of the task meanwhile) and new ones from Claude's settings. Refused when the run did not fail, when the failure is
@@ -134,11 +138,12 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `error` | `null`, or `{kind, message, basis, suspected_cause, retryable, stderr_tail}` |
 | `workspace_changes` | Git snapshot comparison: `changed_paths[]`, heads and branches, and `attribution` (below). With additional directories, also `additional_dirs[]`: per directory `{directory, tracked, method: git|metadata, base, changed_count, changed_paths[], attribution}` (paths relative to `base`), or `{directory, covered_by}` when another snapshot covers it, or `{directory, tracked: false, reason}`. `git`: a directory inside a Git repository, limited to that directory. `metadata`: outside Git, compared by path, size and modification time only (no file contents read; at most 20,000 files). Findings and warnings name the directory. Files of the orchestration system itself count as reserved infrastructure wherever they are |
 | `transcript` | The agent CLI's record of the run. neon: `{available, steps, by_type, by_status, models[, tool_errors], pairing[, unpaired_steps, pairing_problems]}` (`pairing`: tool calls per basis; `unpaired_steps`: call steps whose results could not be tied to their calls, with sample reasons); codex: `{available, source, scope, events, events_by_type, items_by_type, commands, file_changes, web_searches, ...}`; or `{available: false, reason}` |
-| `usage`, `conversation_usage` | This run's own tokens, and the agent CLI's totals for the conversation (neon; `null` for codex, which reports per turn) |
+| `usage`, `conversation_usage` | As the agent CLI reports them: this run's own tokens, and the CLI's totals for the conversation. agy and codex exec both report cumulative totals per conversation, so a continuation's `usage` is the totals minus those after the conversation's previous run (`null` when that is unknown, with a warning). `total_tokens` is input + output in the CLI's own terms (cached input inside Codex's input, outside agy's): kept for compatibility, not comparable between providers |
+| `token_accounting` | Provider-neutral reading (`xagent.tokens/1`): `metric`; `semantics` (how this CLI's usage is read, with its `basis`); `run` and `conversation` with `input_total`, `input_uncached`, `input_cached`, `cache_write`, `output`, `reasoning`, `reasoning_in_output`, `processed_total`, **`threshold_tokens`** (uncached input + output) and `notes`; `run_basis` (`reported`, `difference`, `unavailable`); the conversation's `basis`, `complete` (false when this run reported no usage: last known figure) and `unreported_runs`; `alert {tokens, source: registry or --usage-alert, set_in_run}`; `notes`. An operational alert metric, not a cost or quota. `null` when the run failed before its CLI started |
 | `codex` | codex only: `thread_id`, `sign_in`, `model_check`, `effort {requested, effective: null}`, `usage_basis`, `turns[]`, `subagents[]`, `subagent_activity`, `todo_list`, `last_message_file`. See reference/agents/codex.md |
 | `timing` | `started`, `wall_s`, `agent_s`, `num_turns`, `agent_s_scope` |
-| `chain` | Totals over the task's chain: `root_run_id`, `runs`, `total_tokens`, `wall_s`, `same_error_runs`, `requirement_repeats`, `no_progress_runs` |
-| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain`, `high_usage` (thresholds in the registry's `coordination`) |
+| `chain` | Totals over the task's chain: `root_run_id`, `runs`, `total_tokens` (the CLIs' own figures summed), `threshold_tokens` and `threshold_unknown_runs` (runs whose own figure is unknown, including earlier runs recorded before 0.9.0), `wall_s`, `same_error_runs`, `requirement_repeats`, `no_progress_runs` |
+| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain`, `high_usage` (thresholds in the registry's `coordination`; `high_usage`: the conversation's threshold tokens, or the chain's when the conversation's are unknown, at or above `conversation_threshold_tokens` or `--usage-alert`) |
 | `compatibility` | `{observed, validated[], status: validated|unvalidated|unknown, recommended_checks[]}` against the registry's validated CLI versions |
 | `versions` | `xagent`, `agent_cli`, `charter {version, sha256}`, `policy {status, baseline_reviewed_at, sources}` |
 | `leftover_processes[]` | Processes the agent CLI left running, and what was done with them |
@@ -186,6 +191,7 @@ refused), `environment` (variables set for the agent CLI), `environment_remove` 
 `default_model`, `models`, `efforts` and `default_effort` (only for drivers that pass an effort),
 `default_access`, `access_profiles {develop, read-only}`, `default_timeout_s`, `kill_grace_s`,
 `spare_background_processes`, `validated_cli_versions`, `compatibility_checks`, `coordination`
-(`identical_failures`, `repeated_requirement`, `no_progress_runs`, `chain_runs`, `chain_tokens`),
+(`identical_failures`, `repeated_requirement`, `no_progress_runs`, `chain_runs`, `conversation_threshold_tokens`;
+the former `chain_tokens` is refused with a message, since 0.9.0 measures differently),
 `driver_options`, `notes`. A new agent CLI needs a driver in `scripts/xagent_lib/drivers/` and an entry
 here.

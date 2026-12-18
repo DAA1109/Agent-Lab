@@ -436,6 +436,41 @@ warning says to check whether the result relies on a workaround.
 - **Retention:** nothing is deleted automatically. The agent CLIs' own conversation stores are never
   touched.
 
+### 9.1 Token accounting (0.9.0, H3)
+
+Each agent CLI reports usage in its own terms, and the result keeps that object unchanged (`usage`,
+`conversation_usage`). For coordination, xagent derives one provider-neutral figure:
+
+**threshold tokens = uncached input + output** (cached input excluded; reasoning counted once).
+
+Cached input is the conversation's history read again from the provider's cache. It grows with every
+turn of a long conversation, so counting it (as the old `total_tokens` did for Codex, whose input
+includes it, but not for agy, whose input excludes it) made the figure neither comparable between
+providers nor a measure of new work: the pilot's Codex conversations were 93–98% cached input, and
+their old totals 11–33 times their threshold tokens. Each driver declares how its CLI's usage is to be
+read (`UsageSemantics` in `tokens.py`):
+
+| CLI | Input | Cached input | Reasoning | Threshold tokens | Basis |
+|---|---|---|---|---|---|
+| codex exec | `input_tokens` includes `cached_input_tokens` | subtracted | `reasoning_output_tokens` is inside `output_tokens` | (input − cached) + output = Codex's displayed total | Codex 0.178.0 source (`TokenUsage::blended_total`) |
+| agy | `input_tokens` excludes `cache_read_tokens` | not subtracted again | `thinking_tokens` taken to be inside `output_tokens` | input + output = agy's `total_tokens` | Observed in 47 records (1.5.30–1.5.32); reasoning inference unconfirmed by documentation |
+
+Where a reading contradicts the declared semantics (reasoning above output, cached above input), or a
+provider's reasoning semantics are unknown, the figure errs on the high side and a note says so. A usage
+object without input and output counts gives no figure (`available: false`), never an invented one.
+
+Both CLIs report cumulative totals per conversation. A run's own figure is the difference to the totals
+recorded after the conversation's previous run (`run_basis: difference`), and the conversation's figure
+is the CLI's latest totals, which also cover earlier runs that reported nothing (a timeout). A run
+without usage keeps the last known conversation figure, marked incomplete and naming the runs it leaves
+out; totals that go down are taken to restart from zero and are added (which may overcount).
+
+The `high_usage` alert compares the **conversation's** threshold tokens (the chain's when the
+conversation's are unknown) with `conversation_threshold_tokens` (registry; default 1,000,000, D108) or
+`--usage-alert TOKENS` for one task's conversation, which its continuations and retries keep. It is an
+operational alert for runaway, looping or unexpectedly heavy work. It is not a financial cost and not
+subscription quota consumption: providers meter those in ways xagent cannot see.
+
 ## 10. Extending to other agents
 
 - **New agent on an existing CLI:** a registry entry.
