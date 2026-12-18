@@ -46,7 +46,13 @@ rendering-specific model call. Unmerged and not reinstalled until the user's rev
 - `xagent render`: Claude's own renders, with the same checks and isolation (D129); logged in
   `<records>/render/direct.jsonl`.
 - `process`: the Windows job object takes memory and process limits.
-- Tests: `tests/unit/test_render.py` (32: validation, spool protocol, the real Edge's captures,
+- **Review before integration** (D133-D136): xagent never opens a network or device path while it
+  resolves a path, and checks each link's target before following it (a page could have made it open
+  `\\host\share`); requests are signed with the ticket (HMAC-SHA-256) instead of carrying it, so the
+  ticket never enters the shared spool; render spools are never served to a page; the agent note asks
+  the agent not to print the ticket. `test_render.py` gains tests for each, including a real page
+  trying 14 ways to read synthetic files outside its root.
+- Tests: `tests/unit/test_render.py` (36: validation, spool protocol, the real Edge's captures,
   isolation and bounds, cleanup, runs, direct mode), `tests/pngdecode.py`; the fake agy's `render`
   scenario runs the client from its sandbox-less stand-in. Checks with Edge and no model:
   `tests/live/render_monitor_check.py` (the Monitor's deterministic studies against the reference

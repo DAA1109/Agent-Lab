@@ -476,7 +476,12 @@ agent CLI (sandbox)                       xagent process (outside the sandbox)
   page type, canonical paths after links and junctions inside the workspace or an authorised directory,
   no device or UNC paths) and executes only xagent's own code: no shell, browser flags or URLs come
   from the request. The run's random ticket, passed only in the agent CLI's environment, identifies
-  the requester; the folder name proves nothing.
+  the requester: the client signs each request with it (HMAC-SHA-256), and the ticket itself never
+  enters the shared spool (D134). The folder name proves nothing.
+- **Host-side file access.** Paths from requests and from the page's own requests are resolved by
+  trusted code that walks them one component at a time: network and device paths are refused before
+  anything is opened, each link's target is checked before it is followed, and a page's file path is
+  checked as text inside the root first. Render spools are never served (D133, D135).
 - **Isolation of the browser** (measured, test report §3). Chromium's sandbox stays on (renderers run
   at untrusted integrity). DevTools runs over anonymous pipes. Three network layers: the page origin
   `https://dcgg-render.invalid/` is served by the core from the root only, and its Content Security

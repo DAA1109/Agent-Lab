@@ -8,7 +8,7 @@ exactly as Codex's terminal would run it:
   2. the DCGG LP Monitor through --root, an authorised directory outside the workspace (pilot,
      read only), compared with the reference captures;
   3. the same client without the run's ticket in its environment: refused by the client;
-  4. a request written straight into the spool with a forged ticket: refused by the broker.
+  4. a request written straight into the spool, signed with a guessed ticket: refused by the broker.
 
     py -3.13 -I tests/live/render_sandbox_check.py --fixture .runtime/h6-fixture
 Prints a JSON report. Removes nothing outside the fixture; the broker removes its spool.
@@ -33,6 +33,7 @@ sys.path.insert(0, str(REPO / "src" / "external-agents" / "scripts"))
 from tests.pngdecode import decode, pixel  # noqa: E402
 from xagent_lib.render import CLIENT_NAME, PROTOCOL, TICKET_ENV  # noqa: E402
 from xagent_lib.render.broker import Broker  # noqa: E402
+from xagent_lib.render.request import request_mac  # noqa: E402
 
 CODEX = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
 CODEX_HOME = Path(os.environ["USERPROFILE"]) / ".codex-cli"
@@ -103,7 +104,8 @@ def main() -> int:
                                                             "--out", "previews/x.png"], no_ticket)
 
         rid = secrets.token_hex(16)
-        forged = {"protocol": PROTOCOL, "request_id": rid, "ticket": "forged", "page": "site/page.html"}
+        forged = {"protocol": PROTOCOL, "request_id": rid, "page": "site/page.html"}
+        forged["mac"] = request_mac("a guessed ticket", forged)
         (broker.requests_dir / f"{rid}.json").write_text(json.dumps(forged), encoding="utf-8")
         deadline = time.monotonic() + 10
         result_path = broker.results_dir / f"{rid}.json"

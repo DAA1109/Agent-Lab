@@ -4,23 +4,29 @@ The broker treats a request as untrusted input: it was written by a process in t
 may have changed the client it was given. Every field is checked here, on the host side, with
 trusted code: known keys only, bounded numbers, a page and a root folder that resolve (through
 junctions and symbolic links) inside the run's workspace or its authorised directories, and, for
-the broker, the run's ticket, which reaches only the agent of that run (through its environment).
+the broker, a signature made with the run's ticket (an HMAC over the request). The ticket reaches
+only the agent of that run, through its environment; it is never written into the shared spool.
+
+Resolving a path never makes the host open a network or device path: such paths are refused before
+anything is opened, and links are followed one at a time, each target checked first (real()).
 """
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import hmac
 import json
 import os
 import re
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import quote, unquote
 
 from . import (
     CAPTURES, DEFAULT_TIMEOUT_S, DEFAULT_VIEWPORT, DEFAULT_WAIT_MS, MAX_IMAGES, MAX_PATH_CHARS, MAX_QUERY_CHARS,
     MAX_REQUEST_BYTES, MAX_SELECTOR_CHARS, MAX_TIMEOUT_S, MAX_WAIT_MS, MIN_TIMEOUT_S, PAGE_ORIGIN, PAGE_SUFFIXES,
-    PROTOCOL, SCALES, VIEWPORT_MAX, VIEWPORT_MIN,
+    PROTOCOL, SCALES, SPOOL_DIRNAME, VIEWPORT_MAX, VIEWPORT_MIN,
 )
 
 REQUEST_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -29,8 +35,26 @@ QUERY_RE = re.compile(r"^[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 DEVICE_NAMES = {"con", "prn", "aux", "nul", "conin$", "conout$", *(f"com{i}" for i in range(10)),
                 *(f"lpt{i}" for i in range(10))}
-KEYS = {"protocol", "request_id", "ticket", "page", "root", "query", "viewport", "scale", "wait_ms", "capture",
+KEYS = {"protocol", "request_id", "mac", "page", "root", "query", "viewport", "scale", "wait_ms", "capture",
         "selector", "max_images", "timeout_s"}
+MAC_RE = re.compile(r"^[0-9a-f]{64}$")
+# Reparse tags of the links that are followed (anything else is an ordinary file or folder here).
+IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003      # junction
+IO_REPARSE_TAG_SYMLINK = 0xA000000C
+MAX_LINK_HOPS = 40
+
+
+def canonical(request: dict) -> bytes:
+    """The bytes a request's signature covers: the request without its signature, in one fixed form.
+    (The client has its own copy of this function and of request_mac: it imports nothing from xagent.)"""
+    body = {k: v for k, v in request.items() if k != "mac"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def request_mac(ticket: str, request: dict) -> str:
+    """HMAC-SHA-256 of the canonical request, keyed with the run's ticket."""
+    return hmac.new(ticket.encode("utf-8"), PROTOCOL.encode("ascii") + b"\n" + canonical(request),
+                    hashlib.sha256).hexdigest()
 
 
 class RequestError(Exception):
@@ -89,12 +113,78 @@ def within(child: str | Path, parent: str | Path) -> bool:
         return False
 
 
+def _network_or_device(text: str) -> bool:
+    """A UNC path (\\\\server\\share), a device path (\\\\.\\, \\\\?\\ other than a local drive) or \\??\\ form."""
+    t = text.replace("/", "\\").lower()
+    if t.startswith(("\\\\?\\", "\\??\\")):
+        return not re.match(r"^[a-z]:(\\|$)", t[4:])
+    return t.startswith("\\\\")
+
+
+def _remote_drive(letter: str) -> bool:
+    """Whether a drive letter is mapped to a network share (Windows' own record; nothing is opened)."""
+    import ctypes
+    try:
+        return ctypes.WinDLL("kernel32").GetDriveTypeW(f"{letter}:\\") == 4     # DRIVE_REMOTE
+    except (AttributeError, OSError):
+        return True
+
+
+def _link_target(target: str) -> str | None:
+    """A link's target as a local path, or None when following it could reach another machine or a
+    device: a network or device path, a mapped network drive, or a drive-relative path."""
+    t = target.replace("/", "\\")
+    if _network_or_device(t):
+        return None
+    if t[:4] in ("\\\\?\\", "\\??\\"):
+        t = t[4:]
+    if re.match(r"^[A-Za-z]:(?!\\)", t):
+        return None
+    if re.match(r"^[A-Za-z]:\\", t) and _remote_drive(t[0]):
+        return None
+    return t
+
+
 def real(path: str | Path) -> Path:
-    """The final path, with junctions and symbolic links resolved; it must exist."""
-    return Path(os.path.realpath(path, strict=True))
+    """The final path, with junctions and symbolic links resolved; it must exist (OSError otherwise).
+
+    On Windows the path is walked one component at a time: a network or device path is refused before
+    anything is opened, and each link's target is read and checked before it is followed, so that
+    resolving a path (given by a request, or by a page's request for a file) can never make this
+    process connect to another machine. The last step, with every link already followed, only
+    normalises the name (case, short names)."""
+    if os.name != "nt":
+        return Path(os.path.realpath(path, strict=True))
+    text = os.path.abspath(os.fspath(path))
+    if _network_or_device(text) or not re.match(r"^[A-Za-z]:\\", text):
+        raise OSError(errno.EACCES, "network and device paths are not resolved", text)
+    current, rest = Path(text[:3]), list(Path(text).parts[1:])
+    hops = 0
+    while rest:
+        candidate = current / rest.pop(0)
+        st = os.lstat(candidate)          # everything above it is free of links: nothing is followed here
+        if getattr(st, "st_reparse_tag", 0) in (IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT):
+            hops += 1
+            if hops > MAX_LINK_HOPS:
+                raise OSError(errno.ELOOP, "too many links", str(candidate))
+            target = _link_target(os.readlink(candidate))
+            if target is None:
+                raise OSError(errno.EACCES, "a link to a network path, a device or a drive-relative path is "
+                                            "not followed", str(candidate))
+            joined = os.path.abspath(os.path.join(str(current), target))   # a relative target: from the link's folder
+            if not re.match(r"^[A-Za-z]:\\", joined):
+                raise OSError(errno.EACCES, "a link resolves to an unsupported path", str(candidate))
+            current, rest = Path(joined[:3]), [*Path(joined).parts[1:], *rest]
+            continue
+        current = candidate
+    return Path(os.path.realpath(current, strict=True))
 
 
 def _reserved(component: str) -> bool:
+    # A colon is refused in every name: os.path.isreserved strips a drive ("a:x" passes it), and joining
+    # such a name to a folder would start a path on another drive.
+    if ":" in component or "/" in component or "\\" in component:
+        return True
     check = getattr(os.path, "isreserved", None)   # Python 3.13+ on Windows
     if check is not None and os.name == "nt":
         return check(component)
@@ -201,20 +291,28 @@ def resolve_page(value: object, root: Path) -> tuple[Path, str]:
 
 def served_file(root: Path, url_path: str) -> tuple[Path | None, str | None]:
     """The file a request under the fake origin names, or (None, reason): 'not_found' or 'refused'.
-    The same rules as the page: resolved inside root, no '..', streams or device names."""
+    The same rules as the page: resolved inside root, no '..', streams, drives or device names. The
+    path is checked as text, inside root, before anything is opened (a page's request must never make
+    this process open a network path), and render spools are never served."""
     decoded = unquote(url_path)
     if CONTROL_RE.search(decoded) or "\\" in decoded:
         return None, "refused"
-    parts = [p for p in PurePosixPath(decoded).parts if p not in ("/", ".")]
+    parts = [p for p in decoded.split("/") if p not in ("", ".")]   # "//host/x" gives "host", "x": never a UNC path
     if not parts:
         return None, "not_found"
-    if any(p == ".." or _reserved(p) for p in parts):
+    if any(p == ".." or _reserved(p) or os.path.normcase(p) == os.path.normcase(SPOOL_DIRNAME) for p in parts):
+        return None, "refused"
+    candidate = root.joinpath(*parts)
+    if not within(os.path.abspath(candidate), root):
         return None, "refused"
     try:
-        resolved = real(root.joinpath(*parts))
+        resolved = real(candidate)
     except (OSError, ValueError):
         return None, "not_found"
     if not within(resolved, root):
+        return None, "refused"
+    if any(os.path.normcase(p) == os.path.normcase(SPOOL_DIRNAME)
+           for p in Path(os.path.relpath(resolved, root)).parts):          # a link into a spool
         return None, "refused"
     if not resolved.is_file():
         return None, "not_found"
@@ -245,10 +343,10 @@ def validate(raw: object, *, workspace: Path, allowed_roots: list[Path], expecte
     if expected_id is not None and request_id != expected_id:
         raise RequestError("invalid_request", "request_id does not match the request file's name")
     if expected_ticket is not None:
-        ticket = raw.get("ticket")
-        if not isinstance(ticket, str) or not hmac.compare_digest(ticket.encode("utf-8", "replace"),
-                                                                  expected_ticket.encode("utf-8")):
-            raise RequestError("ticket_refused", "the request does not carry this run's ticket "
+        mac = raw.get("mac")
+        if not isinstance(mac, str) or not MAC_RE.match(mac) or not hmac.compare_digest(
+                mac, request_mac(expected_ticket, raw)):
+            raise RequestError("ticket_refused", "the request is not signed with this run's ticket "
                                                  "(DCGG_RENDER_TICKET): only the run's own agent may use its broker")
     root = resolve_root(raw.get("root"), workspace, allowed_roots)
     page, url_path = resolve_page(raw.get("page"), root)

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..common import XagentError
-from . import CLIENT_NAME, PAGE_ORIGIN, SPOOL_DIRNAME
+from . import CLIENT_NAME, PAGE_ORIGIN, SPOOL_DIRNAME, TICKET_ENV
 from .broker import Broker
 from .browser import BrowserError, find_edge
 
@@ -64,7 +64,9 @@ ordinary terminal command, one render at a time:
   image you find there is this render's. Keep previews out of the deliverables unless the task asks.
 - It prints a JSON summary (images, console errors, blocked requests); exit 0 means rendered.
 - The broker and the folder {spool_relative(run_id)}/ exist only during this run. They are
-  infrastructure: use them, do not change them."""
+  infrastructure: use them, do not change them.
+- {TICKET_ENV} in your environment identifies this run to the broker (the client signs each
+  request with it). Do not print it or write it into files, logs or output."""
 
 
 def start_broker(*, workspace: Path, run_id: str, agent: str, add_dirs: list[str], run_dir: Path) -> Broker:

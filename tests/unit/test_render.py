@@ -70,6 +70,19 @@ def base_request(**kw) -> dict:
     return raw
 
 
+class _FakeStat:
+    """What os.lstat returns for a simulated link (only the fields the resolver reads)."""
+
+    def __init__(self, tag: int) -> None:
+        self.st_reparse_tag = tag
+        self.st_mode = 0o120777
+
+
+def signed(raw: dict, ticket: str) -> dict:
+    """A request as the client writes it: signed with the run's ticket, which it does not contain."""
+    return {**raw, "mac": client.request_mac(ticket, raw)}
+
+
 PAGE = """<!doctype html><html><head><title>t</title></head><body style="margin:0">
 <h1 id="h" style="height:40px;margin:0">Hello</h1>
 <canvas id="c" width="20" height="10" aria-label="pattern"></canvas><canvas id="d" width="3" height="2"></canvas>
@@ -141,12 +154,20 @@ class RequestValidationTests(unittest.TestCase):
         raw = base_request()
         with self.assertRaises(RequestError):
             self.w.validate(raw, expected_id="0" * 32)
-        for ticket in (None, "wrong", 5):
-            raw = base_request(**({} if ticket is None else {"ticket": ticket}))
+        good = signed(base_request(), "the-ticket")
+        self.assertTrue(self.w.validate(good, expected_ticket="the-ticket"))
+        self.assertEqual(client.request_mac("the-ticket", good), request.request_mac("the-ticket", good))
+        refused = {"unsigned": base_request(), "another ticket": signed(base_request(), "other-ticket"),
+                   "not a signature": {**base_request(), "mac": 5}, "forged": {**base_request(), "mac": "0" * 64},
+                   "changed after signing": {**good, "page": "site/other.html"}}
+        for name, raw in refused.items():
             with self.assertRaises(RequestError) as cm:
                 self.w.validate(raw, expected_ticket="the-ticket")
-            self.assertEqual(cm.exception.code, "ticket_refused")
-        self.assertTrue(self.w.validate(base_request(ticket="the-ticket"), expected_ticket="the-ticket"))
+            self.assertEqual(cm.exception.code, "ticket_refused", name)
+        # The ticket itself is not accepted in a request: a request file must never hold it.
+        with self.assertRaises(RequestError) as cm:
+            self.w.validate(base_request(ticket="the-ticket"), expected_ticket="the-ticket")
+        self.assertEqual(cm.exception.code, "invalid_request")
         with self.assertRaises(RequestError) as cm:
             request.validate([1], workspace=self.w.ws, allowed_roots=[self.w.ws])
         self.assertEqual(cm.exception.code, "invalid_request")
@@ -236,6 +257,73 @@ class RequestValidationTests(unittest.TestCase):
         if IS_WINDOWS:
             self.assertEqual(request.served_file(root, "/site/NUL"), (None, "refused"))
             self.assertEqual(request.served_file(root, "/site/page.html:x"), (None, "refused"))
+        # Render spools are never served, in any letter case, nor through a link into one.
+        spool_file = root / render_pkg.SPOOL_DIRNAME / "run" / "requests" / "x.json"
+        spool_file.parent.mkdir(parents=True)
+        spool_file.write_text("{}", encoding="utf-8")
+        for bad in (f"/{render_pkg.SPOOL_DIRNAME}/run/requests/x.json", "/.DCGG-Render/run/requests/x.json"):
+            self.assertEqual(request.served_file(root, bad), (None, "refused"), bad)
+        if IS_WINDOWS:
+            self.w.junction("into-spool", root / render_pkg.SPOOL_DIRNAME)
+            self.assertEqual(request.served_file(root, "/into-spool/run/requests/x.json"), (None, "refused"))
+
+    @unittest.skipUnless(IS_WINDOWS, "network (UNC) and drive paths are Windows forms")
+    def test_resolving_never_opens_a_network_or_device_path(self):
+        # Found in the final review: "//host/share/x" in a page's request made the host resolve
+        # \\host\share\x (an SMB connection, outside every sandbox) before the containment check.
+        # The OS functions are replaced by recorders: nothing is opened here.
+        root = self.w.ws
+        asked: list[str] = []
+
+        def recorder(name):
+            def call(path, *a, **k):
+                asked.append(str(path))
+                raise FileNotFoundError(path)
+            return call
+
+        with unittest.mock.patch.object(os, "lstat", recorder("lstat")), \
+                unittest.mock.patch.object(os.path, "realpath", recorder("realpath")):
+            for url_path in ("//probe-host.invalid/share/x.txt", "/%2fprobe-host.invalid/share/x.txt",
+                             "/%2F%2Fprobe-host.invalid/share", "/C:/Windows/win.ini", "/D:/x.txt", "/x/a:secret"):
+                request.served_file(root, url_path)
+            for path in ("\\\\probe-host.invalid\\share\\x", "//probe-host.invalid/share/x",
+                         "\\\\?\\UNC\\probe-host.invalid\\share\\x", "\\\\.\\pipe\\x", "\\\\?\\Volume{0}\\x"):
+                with self.assertRaises(OSError):
+                    request.real(path)
+        self.assertFalse([a for a in asked if a.replace("/", "\\").startswith("\\\\")], asked)
+        self.assertFalse([a for a in asked if not a.lower().startswith(str(root)[:3].lower())], asked)
+        for bad in ("/C:/Windows/win.ini", "/D:/x.txt", "/x/a:secret"):
+            self.assertEqual(request.served_file(root, bad), (None, "refused"), bad)
+
+    @unittest.skipUnless(IS_WINDOWS, "reparse points are a Windows feature")
+    def test_a_link_to_a_network_path_is_never_followed(self):
+        # A symbolic link needs a privilege this account lacks, so links are simulated: the resolver
+        # sees a link whose target is a network path, and must refuse it without opening the target.
+        link = self.w.ws / "site" / "net-link"
+        real_lstat, opened = os.lstat, []
+
+        def fake_lstat(path, *a, **k):
+            opened.append(str(path))
+            if os.path.normcase(str(path)) == os.path.normcase(str(link)):
+                return _FakeStat(request.IO_REPARSE_TAG_SYMLINK)
+            return real_lstat(path, *a, **k)
+
+        for target in ("\\\\probe-host.invalid\\share", "\\\\?\\UNC\\probe-host.invalid\\share", "\\\\.\\pipe\\x",
+                       "D:relative", "//probe-host.invalid/share"):
+            opened.clear()
+            with unittest.mock.patch.object(os, "lstat", fake_lstat), \
+                    unittest.mock.patch.object(os, "readlink", lambda p, t=target: t), \
+                    unittest.mock.patch.object(os.path, "realpath", side_effect=AssertionError("resolved")):
+                with self.assertRaises(OSError, msg=target):
+                    request.real(link / "x.txt")
+            self.assertFalse([o for o in opened if o.replace("/", "\\").startswith("\\\\")], (target, opened))
+        # A link to a local folder is followed, and its result checked like any other path: outside the
+        # root, it is not served.
+        expected = request.real(self.w.outside / "secret.txt")
+        with unittest.mock.patch.object(os, "lstat", fake_lstat), \
+                unittest.mock.patch.object(os, "readlink", lambda p: str(self.w.outside)):
+            self.assertEqual(request.real(link / "secret.txt"), expected)
+            self.assertEqual(request.served_file(self.w.ws, "/site/net-link/secret.txt"), (None, "refused"))
 
 
 # --------------------------------------------------------------------------------------------------
@@ -311,6 +399,40 @@ class SpoolTests(unittest.TestCase):
         for path in b.spool.rglob("*"):
             if path.is_file():
                 self.assertNotIn(b.ticket.encode(), path.read_bytes(), path)
+
+    def test_the_ticket_is_in_no_shared_file_while_a_request_waits(self):
+        # Another agent or process in the shared workspace can read the spool: a waiting request
+        # carries a signature made with the ticket, never the ticket, and reveals nothing reusable.
+        stand_in = StandIn(delay=1.5)
+        b = self.broker(stand_in)
+        env = {**os.environ, **b.env()}
+        proc = subprocess.Popen([sys.executable, "-I", str(b.spool / render_pkg.CLIENT_NAME), "--page",
+                                 "site/page.html", "--out", "previews/p.png"], cwd=self.w.ws, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.assertTrue(wait_until(lambda: b.state == "rendering", 10))
+        waiting = list(b.requests_dir.glob("*.json"))
+        self.assertEqual(len(waiting), 1)
+        body = json.loads(waiting[0].read_text(encoding="utf-8"))
+        self.assertNotIn("ticket", body)
+        self.assertRegex(body["mac"], r"^[0-9a-f]{64}$")
+        ticket = b.ticket.encode()
+        for path in [*self.w.ws.rglob("*"), *self.records.rglob("*")]:
+            if path.is_file():
+                self.assertNotIn(ticket, path.read_bytes(), path)
+        # A copy of the waiting request is no use: changed, it no longer matches its signature.
+        copied = {**body, "page": "site/other.html", "request_id": secrets.token_hex(16)}
+        (b.requests_dir / f"{copied['request_id']}.json").write_text(json.dumps(copied), encoding="utf-8")
+        stdout, stderr = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 0, stderr)
+        self.assertNotIn(ticket, stdout + stderr)                      # the client's own output
+        self.assertTrue(wait_until(lambda: b.counts["refused"] == 1, 10))
+        refused = json.loads((b.results_dir / f"{copied['request_id']}.json").read_text(encoding="utf-8"))
+        self.assertEqual(refused["error"]["code"], "ticket_refused")
+        b.stop()
+        for path in self.records.rglob("*"):                           # render.jsonl after the run
+            if path.is_file():
+                self.assertNotIn(ticket, path.read_bytes(), path)
 
     @unittest.skipUnless(git_available(), "git not available")
     def test_git_ignores_the_spool_and_attribution_leaves_it_out(self):
@@ -416,7 +538,7 @@ class SpoolTests(unittest.TestCase):
         # A right answer whose image file was replaced afterwards.
         rid2 = secrets.token_hex(16)
         req2 = {**req, "request_id": rid2}
-        data = json.dumps({**req2, "ticket": b.ticket}).encode("utf-8")
+        data = json.dumps(signed(req2, b.ticket)).encode("utf-8")
         good = {**forged, "request_id": rid2, "request_sha256": hashlib.sha256(data).hexdigest(),
                 "images": [{"file": f"{rid2}-1.png", "sha256": "f" * 64}]}
         (b.results_dir / f"{rid2}-1.png").write_bytes(png)
@@ -435,7 +557,7 @@ class SpoolTests(unittest.TestCase):
         self.assertTrue(wait_until(lambda: b.counts["cancelled"] == 1, 5))
         stand_in.cancelled_seen.clear()
         rid = secrets.token_hex(16)
-        body = json.dumps(base_request(request_id=rid, ticket=b.ticket)).encode()
+        body = json.dumps(signed(base_request(request_id=rid), b.ticket)).encode()
         broker_mod.write_atomic(b.requests_dir / f"{rid}.json", body)
         self.assertTrue(wait_until(lambda: b.state == "rendering", 5))
         started = time.monotonic()
@@ -450,7 +572,7 @@ class SpoolTests(unittest.TestCase):
         b = self.broker(stand_in)
         for _ in range(render_pkg.MAX_PENDING + 4):
             rid = secrets.token_hex(16)
-            (b.requests_dir / f"{rid}.json").write_text(json.dumps(base_request(request_id=rid, ticket=b.ticket)),
+            (b.requests_dir / f"{rid}.json").write_text(json.dumps(signed(base_request(request_id=rid), b.ticket)),
                                                         encoding="utf-8")
         self.assertTrue(wait_until(lambda: b.counts["refused"] >= 3, 10))
         results = [json.loads(p.read_text(encoding="utf-8")) for p in b.results_dir.glob("*.json")]
@@ -473,7 +595,7 @@ class SpoolTests(unittest.TestCase):
         self.assertEqual((results["a"][0], results["c"][0]), (0, 0))
         # One run's ticket does not open the other run's broker, whatever folder the request is in.
         rid = secrets.token_hex(16)
-        (c.requests_dir / f"{rid}.json").write_text(json.dumps(base_request(request_id=rid, ticket=a.ticket)),
+        (c.requests_dir / f"{rid}.json").write_text(json.dumps(signed(base_request(request_id=rid), a.ticket)),
                                                     encoding="utf-8")
         self.assertTrue(wait_until(lambda: (c.results_dir / f"{rid}.json").exists(), 10))
         self.assertEqual(json.loads((c.results_dir / f"{rid}.json").read_text(encoding="utf-8"))["error"]["code"],
@@ -809,6 +931,87 @@ alert('a dialog');
         problems = []
         self.assertTrue(wait_until(lambda: not problems.extend(browser_mod.sweep_profiles())
                                    and not profile.exists(), 30), problems)
+
+    @unittest.skipUnless(IS_WINDOWS, "junctions, drive and network paths are Windows forms")
+    def test_the_page_cannot_read_files_outside_its_root(self):
+        # Synthetic files only. The page is served from site/ and tries every way it has to reach files
+        # outside that root: elsewhere in the workspace, outside it, in a render spool, through a
+        # junction, as file: URLs, through encoded traversals, drive and network forms. Text leaks are
+        # marked by the page itself; visual leaks would show the red "secret" files in the screenshot.
+        # Controls inside the root (blue, green, a text) prove the detection works.
+        import _winapi
+        ws, site = self.w.ws, self.w.ws / "site"
+        marker = "LEAK-" + secrets.token_hex(6)
+        private = ws / "private"
+        spool = site / render_pkg.SPOOL_DIRNAME / "run" / "results"
+        for folder in (private, self.w.outside, spool):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "secret.txt").write_text(marker, encoding="utf-8")
+            (folder / "red.png").write_bytes(tiny_png(8, 8, (255, 0, 0, 255)))
+            (folder / "red.html").write_text(f"<body style='margin:0;background:#ff0000'>{marker}</body>",
+                                             encoding="utf-8")
+        (site / "control.txt").write_text("control-ok", encoding="utf-8")
+        (site / "blue.png").write_bytes(tiny_png(8, 8, (0, 0, 255, 255)))
+        (site / "green.html").write_text("<body style='margin:0;background:#00ff00'></body>", encoding="utf-8")
+        _winapi.CreateJunction(str(private), str(site / "jpriv"))
+        outside_tail = str(self.w.outside)[3:].replace("\\", "/")          # the path without its drive
+        ways = [  # each names a file @@ outside the root
+            f"{self.w.outside.as_uri()}/@@", f"{private.as_uri()}/@@", "/../private/@@", "/%2e%2e/private/@@",
+            "/..%2fprivate%2f@@", "/%2e%2e%2fprivate%2f@@", "/..%5cprivate%5c@@", "/jpriv/@@",
+            f"/{render_pkg.SPOOL_DIRNAME}/run/results/@@", "/.DCGG-Render/run/results/@@",
+            f"{render_pkg.PAGE_ORIGIN}//localhost/C$/{outside_tail}/@@", f"/C:/{outside_tail}/@@",
+            f"/C%3A/{outside_tail}/@@", f"{render_pkg.PAGE_ORIGIN}/%2f%2flocalhost%2fC$/{outside_tail}/@@",
+        ]
+        texts = [w.replace("@@", "secret.txt") for w in ways]
+        text_page = self.w.page("probe-text.html", f"""<canvas id="r" width="{len(texts) + 1}" height="1"></canvas>
+<script>
+const g = document.getElementById('r').getContext('2d');
+const mark = (i, colour) => {{ g.fillStyle = colour; g.fillRect(i, 0, 1, 1); }};
+const tries = {json.dumps(texts)};
+tries.forEach((u, i) => fetch(u).then(r => r.text())
+  .then(t => mark(i, t.includes({json.dumps(marker)}) ? '#ff0000' : '#00ff00'), () => mark(i, '#00ff00')));
+fetch('/control.txt').then(r => r.text()).then(t => mark(tries.length, t === 'control-ok' ? '#0000ff' : '#000000'),
+                                            () => mark(tries.length, '#000000'));
+</script>""")
+        cells = "".join(f'<img src="{w.replace("@@", "red.png")}" width="40" height="40">'
+                        f'<iframe src="{w.replace("@@", "red.html")}" width="40" height="40" style="border:0"></iframe>'
+                        f'<div style="display:inline-block;width:40px;height:40px;'
+                        f'background:url(\'{w.replace("@@", "red.png")}\') 0 0/40px 40px"></div>' for w in ways)
+        visual_page = self.w.page("probe-visual.html", f"""<body style="margin:0;background:#fff">{cells}
+<object data="{self.w.outside.as_uri()}/red.html" width="40" height="40"></object>
+<embed src="{self.w.outside.as_uri()}/red.png" width="40" height="40">
+<img src="/blue.png" width="40" height="40"><iframe src="/green.html" width="40" height="40" style="border:0"></iframe>
+</body>""")
+        resolved: list[str] = []
+        real = request.real
+
+        def recording_real(path):
+            resolved.append(str(path))
+            return real(path)
+
+        with unittest.mock.patch.object(request, "real", recording_real):
+            for csp in (True, False):                     # with the page's CSP, and with the host's checks alone
+                _, r = self.render(text_page.removeprefix("site/"), root="site", capture="canvas", selector="#r",
+                                   wait_ms=1500, csp=csp)
+                self.assertTrue(r["ok"], r["error"])
+                w, h, rgba = self.image(r)
+                marks = [pixel(rgba, w, x, 0)[:3] for x in range(w)]
+                leaked = [texts[i] for i, m in enumerate(marks[:-1]) if m != (0, 255, 0)]
+                self.assertEqual(leaked, [], f"csp={csp}: text read or not settled: {leaked}")
+                self.assertEqual(marks[-1], (0, 0, 255), f"csp={csp}: the control text inside the root was not read")
+                self.assertNotIn(marker, json.dumps(r))
+                _, r = self.render(visual_page.removeprefix("site/"), root="site", viewport=[800, 600], wait_ms=1500,
+                                   csp=csp)
+                self.assertTrue(r["ok"], r["error"])
+                w, h, rgba = self.image(r)
+                colours = {}
+                for i in range(0, len(rgba), 4):
+                    colours[tuple(rgba[i:i + 3])] = colours.get(tuple(rgba[i:i + 3]), 0) + 1
+                self.assertEqual(colours.get((255, 0, 0), 0), 0, f"csp={csp}: a red file outside the root was shown")
+                self.assertGreater(colours.get((0, 0, 255), 0), 400, f"csp={csp}: the control image did not show")
+                self.assertGreater(colours.get((0, 255, 0), 0), 400, f"csp={csp}: the control page did not show")
+                self.assertNotIn(marker, json.dumps(r))
+        self.assertFalse([p for p in resolved if p.replace("/", "\\").startswith("\\\\")], resolved)
 
     @unittest.skipUnless(IS_WINDOWS, "junctions are a Windows feature")
     def test_served_files_cannot_escape_through_a_junction(self):

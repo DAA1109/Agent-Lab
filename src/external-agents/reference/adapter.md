@@ -117,12 +117,19 @@ own tools. It exists only for that run: no service, listener or autostart.
   `.gitignore` that ignores everything in it, change attribution leaves it out, and it is deleted when
   the run ends.
 - **Identity:** the run's ticket, a random value given only to the agent CLI's environment
-  (`DCGG_RENDER_TICKET`; `DCGG_RENDER_SPOOL` names the spool). A request without it is refused
-  (`ticket_refused`); the folder name proves nothing.
+  (`DCGG_RENDER_TICKET`; `DCGG_RENDER_SPOOL` names the spool). The client signs each request with it
+  (`mac`: HMAC-SHA-256 over the canonical request); the ticket itself is never written into the
+  spool, which other agents in the shared workspace can read. An unsigned, wrongly signed or altered
+  request is refused (`ticket_refused`); a request that carries a `ticket` field is invalid. The
+  folder name proves nothing.
 - **Checks (the broker's own; the client is untrusted):** known fields only, request id, page type
   (`.html .htm .xhtml .svg`), page and root inside the workspace or an authorised directory after
   resolving links and junctions, no device or UNC paths, bounds (viewport 64-2048, scale 1 or 2, wait
   up to 20 s, timeout 5-120 s, at most 16 images, 16 KiB per request, 16 pending, 1,000 per run).
+- **Files a page may load:** only files inside the root, checked as text before anything is opened
+  and again after resolving links; never a name with `:`, `..`, a device name or a render spool
+  (`.dcgg-render`, in any letter case). Resolving any path walks it one component at a time and never
+  opens a network or device path, nor follows a link to one (or to a mapped network drive).
 - **Isolation of the browser:** a new temporary profile per render, Chromium's sandbox on, DevTools over
   pipes (no port), no network (a proxy address that refuses connections, names that never resolve,
   page requests served only from the root; others refused by the page's Content Security Policy,

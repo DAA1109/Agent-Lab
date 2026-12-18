@@ -15,6 +15,8 @@ other request is blocked and listed. Project settings travel only in --query. Ca
 viewport, elements (--capture element) or canvas pixels (--capture canvas), by CSS selector.
 
 The output file(s) are deleted first, so an image you find afterwards is always this render's.
+Requests are signed with the run's ticket (DCGG_RENDER_TICKET, from the environment); the ticket
+itself is never written anywhere. Keep it out of files and output.
 Prints a JSON summary; exit 0 when rendered, 1 when not, 2 for a usage error.
 Standard library only; it must keep working when copied on its own.
 """
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -36,6 +39,18 @@ TICKET_ENV = "DCGG_RENDER_TICKET"
 STALE_HEARTBEAT_S = 6.0
 CAPTURES = ("viewport", "element", "canvas")
 IMAGE_NAME = re.compile(r"^[0-9a-f]{32}-[0-9]{1,2}\.png$")
+
+
+def canonical(request: dict) -> bytes:
+    """The bytes a request's signature covers (the same function as xagent's request.canonical)."""
+    body = {k: v for k, v in request.items() if k != "mac"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def request_mac(ticket: str, request: dict) -> str:
+    """HMAC-SHA-256 of the canonical request, keyed with the run's ticket (as request.request_mac)."""
+    return hmac.new(ticket.encode("utf-8"), PROTOCOL.encode("ascii") + b"\n" + canonical(request),
+                    hashlib.sha256).hexdigest()
 
 
 class ClientError(Exception):
@@ -118,7 +133,9 @@ def _heartbeat(spool: Path) -> dict:
 def submit(spool: Path, req: dict, ticket: str, out: Path, wait_limit_s: float) -> dict:
     beat = _heartbeat(spool)
     removed = remove_outputs(out, req["max_images"])
-    data = json.dumps({**req, "ticket": ticket}).encode("utf-8")
+    # The request file sits in the shared workspace: it carries a signature made with the ticket,
+    # never the ticket.
+    data = json.dumps({**req, "mac": request_mac(ticket, req)}).encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()
     rid = req["request_id"]
     requests_dir, results_dir = spool / "requests", spool / "results"

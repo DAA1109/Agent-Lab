@@ -95,8 +95,8 @@ From the `codex exec --json` event stream (live):
   conversation's thread, followed to every descendant, and each thread's rollout path, model, effort
   and nickname; never the account columns. Each rollout's last cumulative `thread_token_usage` (else its
   last `token_count` total) is the thread's usage, each request record counted once by `response_id`.
-  Checked on the pilot's run `6860`: Dirac 15,250 and Confucius 4,517 threshold tokens, 59% of the
-  combined 33,360. A compressed rollout (`.jsonl.zst`), a missing rollout or a missing thread makes the
+  Checked on the pilot's run `6860`: Dirac 15,250 and Confucius 4,517 threshold tokens, 59.3% of the
+  combined 33,360 (145.4% more than the agent's own 13,593). A compressed rollout (`.jsonl.zst`), a missing rollout or a missing thread makes the
   reading `partial` or `unknown`, never a guess. Format validated on 0.178.0 only (source and records).
 - `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
 - The final message is cross-checked against the `-o` last-message file.

@@ -77,7 +77,7 @@ against the child's first message (`sender=` the parent's conversation id), then
 children. A child's usage is the sum of its requests' `input_tokens`, `cache_read_tokens` and
 `output_tokens`, once per step. agy's own totals leave the children out: in the pilot's conversation
 `cc299da5`, the parent's transcript equalled agy's reported totals exactly, and its two children added
-53,083 threshold tokens (48% of the combined 109,972). xagent checks this for every conversation
+53,083 threshold tokens (48.3% of the combined 109,972; 93.3% more than the parent's own 56,889). xagent checks this for every conversation
 (`children_in_provider_totals`) and does not add children that agy's totals already hold. Results do not
 name the subagent's role, so with several children in one step the roles are tied by order
 (`name_basis`); the accounting does not depend on it. `run_workflow` workers, which agy documents as
