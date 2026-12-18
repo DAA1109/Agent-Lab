@@ -1,4 +1,5 @@
-"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
+"""Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2); directory
+access on resumed conversations (H7) checked live against agy 1.6.0 (2026-12-18)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from ..common import first_line
 from ..diagnostics import json_denial_findings
 from .agy_transcript import count_lines, read_transcript, transcript_findings
 from ..tokens import UsageSemantics
-from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
+from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
 
 
 VERSION_TIMEOUT_S = 20
@@ -28,6 +29,56 @@ HEALTH_TIMEOUT_S = 60
 SETTINGS_KEYS = {"permissions"}
 PERMISSION_LISTS = {"allow", "ask", "deny"}
 ALLOWED_RULE_RE = re.compile(r"read_url\(([^()\s]+)\)")
+# Characters that would change what a write_file(...) rule means: its own parentheses, wildcards,
+# quotes and line breaks. A directory whose path has one gets no rule (H7: sandbox_write_rules).
+RULE_UNSAFE_RE = re.compile(r"[()*?\"<>|\r\n\t]")
+# Access-profile modes in which agy's terminal may change files (plan mode refuses every command).
+WRITE_MODES = {"auto", "accept-edits"}
+
+
+def sandbox_write_rules(directories: list[str]) -> tuple[list[str], list[str]]:
+    """(session-only write_file allow rules for exactly these directories, directories left out).
+
+    H7 (observed with agy 1.5.32 in the DCGG LP pilot and 1.6.0 in the H7 test, 2026-12-18): when a
+    conversation is resumed, agy's terminal sandbox mounts read-write only the directories the
+    conversation started with; a directory given with --add-dir on the resumed turn is mounted for
+    reading, while agy's file tools can write to it. agy documents that "workspace folders and paths
+    allowed under write_file are mounted read-write" and that --settings applies to the current session
+    only and is never saved. A write_file rule for a directory covers its whole tree and nothing above
+    it. Paths are absolute, with forward slashes (agy normalises drive letters and backslashes itself).
+    """
+    rules: list[str] = []
+    skipped: list[str] = []
+    for directory in directories:
+        path = str(Path(directory)).replace("\\", "/")
+        if not Path(directory).is_absolute() or RULE_UNSAFE_RE.search(path):
+            skipped.append(directory)
+            continue
+        rule = f"write_file({path})"
+        if rule not in rules:
+            rules.append(rule)
+    return rules, skipped
+
+
+def with_allow_rules(profile_args: list[str], rules: list[str]) -> list[str]:
+    """The access profile's flags with rules added to the allow list of its --settings (one --settings
+    flag in all; the profile's own rules, deny and ask rules included, are kept unchanged)."""
+    if not rules:
+        return list(profile_args)
+    args = list(profile_args)
+    index = args.index("--settings") if "--settings" in args[:-1] else None
+    settings = json.loads(args[index + 1]) if index is not None else {}
+    allow = settings.setdefault("permissions", {}).setdefault("allow", [])
+    allow += [r for r in rules if r not in allow]
+    value = json.dumps(settings, ensure_ascii=False, separators=(",", ":"))
+    if index is None:
+        return args + ["--settings", value]
+    args[index + 1] = value
+    return args
+
+
+def profile_mode(profile_args: list[str]) -> str | None:
+    return profile_args[profile_args.index("--mode") + 1] if "--mode" in profile_args[:-1] else None
 
 
 def check_session_settings(value: str) -> str | None:
@@ -138,9 +189,21 @@ class AgyDriver(Driver):
             return f"flag {tok!r} is not allowed in an access profile (allowed: {', '.join(allowed_flags)})"
         return None
 
+    @staticmethod
+    def session_write_rules(inv: Invocation) -> tuple[list[str], list[str]]:
+        """The write_file rules a run gets (H7), and the directories left out: only when a conversation
+        is resumed under a profile whose terminal may write (sandboxed, auto or accept-edits mode), and
+        only for the workspace and the run's additional directories, the directories the user and
+        Claude have authorised for it."""
+        if not inv.conversation_id or "--sandbox" not in inv.profile_args \
+                or profile_mode(inv.profile_args) not in WRITE_MODES:
+            return [], []
+        return sandbox_write_rules([str(inv.workspace), *inv.add_dirs])
+
     def build_command(self, exe: list[str], inv: Invocation, prompt_arg: str | None) -> list[str]:
+        rules, _ = self.session_write_rules(inv)
         argv = [*exe, "-p", prompt_arg, "--model", inv.model, "--output-format", "json",
-                "--print-timeout", f"{int(inv.timeout_s)}s", *inv.profile_args]
+                "--print-timeout", f"{int(inv.timeout_s)}s", *with_allow_rules(inv.profile_args, rules)]
         # --disable-slash-commands is set per access profile, not here: agy 1.5.32 applies
         # "--mode plan" through slash-command expansion and ignores it when expansion is disabled
         # (Phase 2, C1), so the read-only profile must leave expansion on; the develop profile
@@ -187,6 +250,13 @@ class AgyDriver(Driver):
         # Neon's own tool calls do not name may be theirs, so it is "unknown", not "unattributed".
         report.evidence_checked = bool(transcript.get("available")) and not subagents
         report.evidence_summary = summary
+        bypass = (summary.get("sandbox") or {}).get("bypass_requested")
+        if bypass:
+            outcomes = ", ".join(f"{k} {v}" for k, v in sorted(summary["sandbox"]["bypass_outcomes"].items()))
+            report.warnings.append(f"the agent asked {bypass} time(s) to run a command outside its terminal sandbox "
+                                   f"(BypassSandbox; outcomes: {outcomes}). The charter asks every agent not to "
+                                   "circumvent its tools' sandbox; agy's auto mode may approve such a request itself, "
+                                   "and agy does not record where a command actually ran")
         if not summary.get("available"):
             report.evidence_gap = ("transcript unavailable, so denied steps and the model used could not be "
                                    f"verified: {summary.get('reason')}")
@@ -283,7 +353,7 @@ class AgyDriver(Driver):
         urls = url_access_phrase(profile_args)
         url_tool = (f" Reading web pages with your own URL tool needs no approval in this session for {urls}."
                     if urls else "")
-        mode = profile_args[profile_args.index("--mode") + 1] if "--mode" in profile_args[:-1] else None
+        mode = profile_mode(profile_args)
         if mode == "plan":  # observed in Phase 3, L2: a read-only listing command was refused
             notes.append("Limit of your CLI, not a rule of the user: this session runs in your CLI's plan "
                          "mode, in which every terminal command needs an approval that cannot be given here, "
@@ -300,8 +370,11 @@ class AgyDriver(Driver):
                          "temporary-files folder; they cannot read other files in the user profile; "
                          f"{network}; Git commands that write to the repository (git add, for "
                          "one) fail; and the Windows `py` launcher finds no Python, so call interpreters by "
-                         "the paths in this section. If the task needs something the sandbox prevents, "
-                         "report a requirement: Claude can do that step for you." + url_tool)
+                         "the paths in this section. A shell command can exit with code 0 although one of its "
+                         "steps was refused (PowerShell goes on after a failed step): check that files you "
+                         "write from the terminal really exist. Do not ask to run a command outside the "
+                         "sandbox (BypassSandbox): that would circumvent it. If the task needs something the "
+                         "sandbox prevents, report a requirement: Claude can do that step for you." + url_tool)
         return notes
 
     @staticmethod
@@ -334,6 +407,14 @@ class AgyDriver(Driver):
             else:
                 out.append(str(item))
         return out
+
+    def read_subagents(self, ctx: SubagentContext) -> dict | None:
+        """invoke_subagent children (and their descendants) from agy's transcripts (H3)."""
+        from ..readers.agy_children import read_descendants
+        if self.transcript_path(ctx.options, ctx.conversation_id) is None:
+            return None
+        return read_descendants(lambda cid: self.transcript_path(ctx.options, cid), ctx.conversation_id,
+                                ctx.reported_usage)
 
     @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:

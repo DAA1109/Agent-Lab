@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.10.0: H7 directory access, H3 native subagent usage, H6 render broker (2026-12-18, branch `h7-h3-h6-maintenance`)
+
+Harness maintenance, authorised by the user after the H6/H7/observability assessment (D115-). Branched
+from `permission-parity` (`76248f3`, 0.9.0). Three live Neon calls (H7 N1-N3), no live Codex call, no
+rendering-specific model call. Unmerged and not reinstalled until the user's review.
+
+- **H7, directories granted on a continuation (agy):** diagnosed live on agy 1.6.0 as agy's
+  continuation behaviour: the resumed terminal sandbox mounts read-write only the conversation's original
+  directories (D116). Fix: on continuations of write-capable sandboxed profiles the agy driver adds
+  session-only `write_file(<dir>)` allow rules for exactly the workspace and the run's additional
+  directories to the profile's `--settings` (D117); validated live (N3). New conversations and the
+  read-only profile are unchanged.
+- **Refused writes behind exit code 0** (both drivers): structural error signatures in a normally
+  ending command's output become a `permission` limitation with basis `command_output` (D118).
+- **Sandbox bypass visibility (agy):** `transcript.sandbox` records every `run_command`, every
+  `BypassSandbox` request and its outcome; a request that was not denied gives a warning and a
+  `sandbox_bypass` limitation (D119). The Environment section tells Neon to check terminal-written files
+  and not to request execution outside the sandbox (the charter's common rule).
+- `tests/live/h7_fixture.py` and `tests/live/h7_probe.py`: the disposable fixture, host-side responder
+  and verification, and the sandbox probe used for H7 and the H6 file-exchange check.
+- **H3, native subagent usage** (D121-D122): read-only provider readers (`xagent_lib/readers/`:
+  `codex_threads`, `agy_children`) read every descendant's model, effort and cumulative usage from the
+  CLI's own records after each run; `token_accounting.subagents` and `.combined` (`xagent.tokens/2`)
+  keep the agent's own, the subagents' and the combined figures apart, with an explicit status and
+  lower bounds; agy's `invoke_subagent` children are checked per conversation to be outside agy's
+  totals; the chain sums combined figures. Drivers gain `read_subagents`. Both fake CLIs record
+  subagents (`subagents` scenarios; the fake Codex keeps a state database in its test `CODEX_HOME`).
+- **Two-tier usage thresholds** (D123): `usage_review` at `conversation_threshold_tokens` (1,000,000)
+  and `usage_limit` at the new `conversation_limit_tokens` (2,000,000), on the combined conversation
+  figure, replace `high_usage`. `continue`/`retry` past a tier need `--usage-review` or
+  `--usage-approved` (recorded; exit 3 `usage_review_required`/`usage_approval_required` otherwise);
+  `--usage-limit` sets a task's approval threshold; `run` warns about a fresh conversation under a label
+  whose earlier conversation reached a tier. Result schema `xagent.result/9` (D124).
+- `tests/live/replay_usage.py --subagents`: the per-conversation comparison of all recorded runs.
+- **H6, render broker** (D126-D132): `run`, `continue` and `retry` take `--render` (develop access;
+  continuations of a rendering run keep it). xagent then runs a run-scoped broker (`xagent_lib/render/`)
+  that renders pages with headless Microsoft Edge outside the agent's sandbox, on requests the agent
+  writes with the client `dcgg_render.py` into the spool `.dcgg-render/<run-id>/`; the agent inspects
+  the PNG images with its own tools. Requests are validated by the broker (untrusted workspace side,
+  canonical paths, bounds, the run's ticket); the browser runs with Chromium's sandbox, a throwaway
+  profile, DevTools over pipes, no network (three layers) and a job object. Results cannot be mistaken
+  for older ones. Records: the run's `render.jsonl` and the result's `render` field. The spool is
+  ignored by Git and by change attribution. Exit codes: `render_unavailable` (4), `render_failed` (8).
+- `xagent render`: Claude's own renders, with the same checks and isolation (D129); logged in
+  `<records>/render/direct.jsonl`.
+- `process`: the Windows job object takes memory and process limits.
+- **Review before integration** (D133-D136): xagent never opens a network or device path while it
+  resolves a path, and checks each link's target before following it (a page could have made it open
+  `\\host\share`); requests are signed with the ticket (HMAC-SHA-256) instead of carrying it, so the
+  ticket never enters the shared spool; render spools are never served to a page; the agent note asks
+  the agent not to print the ticket. `test_render.py` gains tests for each, including a real page
+  trying 14 ways to read synthetic files outside its root.
+- Tests: `tests/unit/test_render.py` (36: validation, spool protocol, the real Edge's captures,
+  isolation and bounds, cleanup, runs, direct mode), `tests/pngdecode.py`; the fake agy's `render`
+  scenario runs the client from its sandbox-less stand-in. Checks with Edge and no model:
+  `tests/live/render_monitor_check.py` (the Monitor's deterministic studies against the reference
+  captures, direct and through the broker) and `tests/live/render_sandbox_check.py` (the client inside
+  Codex's MXC sandbox via `codex sandbox`).
+
 ## 0.9.0: requirement timing (H1) and provider-neutral token accounting (H3) (2026-12-18, branch `h1-h3-maintenance`)
 
 Harness maintenance, authorised separately (D104–D113). Offline only: no live Codex or Neon call.

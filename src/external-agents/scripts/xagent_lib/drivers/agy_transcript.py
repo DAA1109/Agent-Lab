@@ -30,7 +30,7 @@ from typing import Any
 
 from ..attribution import (COMMAND, FAILED, FILE_EDIT, NOT_RUN, RECORD, SUCCEEDED, TOOL, UNKNOWN, Action,
                            action_counts, evidence_text)
-from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command
+from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command, refusal_finding, write_refusals
 
 
 OK_STEP_STATUSES = {"DONE"}
@@ -58,6 +58,56 @@ CWD_ARG_RE = re.compile(r"^(?:cwd|working_?dir(?:ectory)?)$", re.I)
 CONTENT_ARG_RE = re.compile(r"content|metadata|replacement|instruction|summary|description|edits|^target$|^steps$",
                             re.I)
 _COMMAND_ARG_RE = re.compile(r"^(?:commandline|command|cmd)$", re.I)
+# run_command's request to run outside the terminal sandbox (agy hooks documentation; observed in every
+# run_command call of agy 1.5.32-1.6.0 as "BypassSandbox": "false"). Whether agy then ran the command
+# inside or outside the sandbox is not recorded: only the request and the call's result are.
+BYPASS_ARG = "BypassSandbox"
+MAX_BYPASS_LISTED = 20
+SANDBOX_BASIS = ("run_command arguments in agy's transcript: a command without BypassSandbox was meant for the "
+                 "terminal sandbox, but agy does not record where a command actually ran (unverified); with "
+                 "BypassSandbox the outcome is the call's result: executed (it ran, outside the sandbox unless agy "
+                 "refused the bypass silently), denied, started (still running in the background), or unknown "
+                 "(no result tied to the call)")
+
+
+def _is_true(value: Any) -> bool:
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def bypass_outcome(result: dict | None) -> str:
+    """What became of a request to run a command outside agy's terminal sandbox."""
+    if result is None:
+        return "unknown"
+    state = outcome(result, True)
+    if state == NOT_RUN:
+        return "denied"
+    if state in (SUCCEEDED, FAILED):
+        return "executed"
+    return "started"
+
+
+def command_checks(item: dict, results: list[dict | None] | None, ref: str) -> tuple[list[dict], list[dict], int]:
+    """(refused writes shown by commands that exited normally, requests to run outside the sandbox,
+    number of commands) for one PLANNER_RESPONSE step whose results are tied to its calls (pair_results:
+    an entry is None where the result cannot be tied reliably, and is then not read)."""
+    refusals, bypass, commands = [], [], 0
+    calls = [c for c in item.get("tool_calls") or [] if isinstance(c, dict)]
+    for n, call in enumerate(calls):
+        decoded = _decoded_args(call)
+        command = next((v for k, v in decoded.items() if _COMMAND_ARG_RE.match(k) and isinstance(v, str)), None)
+        if command is None:
+            continue
+        commands += 1
+        result = results[n] if results is not None and n < len(results) else None
+        cref = f"{ref}, call {n + 1}" if len(calls) > 1 else ref
+        if _is_true(decoded.get(BYPASS_ARG)):
+            bypass.append({"ref": cref, "command": command[:200], "outcome": bypass_outcome(result),
+                           "exit_code": (result or {}).get("exit_code")})
+        if result is not None and outcome(result, True) == SUCCEEDED and not is_read_only_command(command):
+            found = write_refusals(str(result.get("content") or ""))
+            if found:
+                refusals.append(refusal_finding(found, command, result.get("exit_code"), cref))
+    return refusals, bypass, commands
 
 
 def _decode_arg(value: Any) -> Any:
@@ -293,6 +343,9 @@ def read_transcript(path: Path | None, offset: int) -> dict:
     pairing: Counter = Counter()
     problems: list[str] = []
     unpaired = 0
+    soft_failures: list[dict] = []
+    bypass: list[dict] = []
+    commands = 0
     for i, item in enumerate(rows):
         ref = f"step {item.get('step_index', offset + i)}"
         calls = [c for c in item.get("tool_calls") or [] if isinstance(c, dict)]
@@ -311,15 +364,22 @@ def read_transcript(path: Path | None, offset: int) -> dict:
             new, started = tool_call_actions(item, results, ref, how)
             actions += new
             subagents += started
+            found, requested, count = command_checks(item, results, ref)
+            soft_failures += found
+            bypass += requested
+            commands += count
         elif item.get("type") not in KNOWN_STEP_TYPES:
             # A format agy 1.5.32 does not write: keep it as text, all but the thinking. It counts
             # as weak evidence only ("possible"), never as a confirmed modification.
             text = json.dumps({k: v for k, v in item.items() if k != "thinking"}, ensure_ascii=False)
             actions.append(Action(RECORD, UNKNOWN, tool=f"step type {item.get('type')}", command=text, ref=ref))
+    sandbox = {"commands": commands, "bypass_requested": len(bypass),
+               "bypass_outcomes": dict(Counter(b["outcome"] for b in bypass)),
+               "bypass": bypass[:MAX_BYPASS_LISTED], "basis": SANDBOX_BASIS}
     return {"available": True, "path": str(path), "steps": steps, "unparsed_lines": unparsed,
             "actions": actions, "subagents": subagents, "unpaired_steps": unpaired,
-            "pairing": dict(pairing), "pairing_problems": problems,
-            "evidence": evidence_text(actions)[:MAX_EVIDENCE_CHARS]}
+            "pairing": dict(pairing), "pairing_problems": problems, "soft_failures": soft_failures,
+            "sandbox": sandbox, "evidence": evidence_text(actions)[:MAX_EVIDENCE_CHARS]}
 
 
 def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[dict], dict]:
@@ -346,6 +406,18 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
         extra = len(findings) - 20
         findings = findings[:20] + [{"kind": "step_incomplete", "basis": "transcript",
                                      "detail": f"... and {extra} more steps not completed"}]
+    # Commands that exited normally although their output shows refused writes (H7), and commands run
+    # outside the terminal sandbox at the agent's request (BypassSandbox).
+    findings += transcript.get("soft_failures") or []
+    sandbox = transcript.get("sandbox") or {}
+    for entry in sandbox.get("bypass") or []:
+        if entry["outcome"] in ("executed", "started", "unknown"):
+            findings.append({"kind": "sandbox_bypass", "basis": "transcript",
+                             "detail": (f"the agent asked to run a command outside its terminal sandbox (BypassSandbox) "
+                                        f"and agy's record shows the outcome {entry['outcome']!r}"
+                                        + (f" (exit code {entry['exit_code']})" if entry.get("exit_code") is not None
+                                           else "")
+                                        + f": {entry['command'][:200]} [{entry['ref']}]")})
     models = sorted({str(s["model"]) for s in steps if s.get("model")})
     if models and requested_model not in models:
         findings.append({"kind": "model_mismatch", "basis": "transcript",
@@ -362,6 +434,10 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
     if transcript.get("unparsed_lines"):
         summary["unparsed_lines"] = transcript["unparsed_lines"]
     summary["actions"] = action_counts(transcript.get("actions") or [])
+    if sandbox:
+        summary["sandbox"] = sandbox
+    if transcript.get("soft_failures"):
+        summary["soft_failures"] = len(transcript["soft_failures"])
     if transcript.get("subagents"):
         summary["subagents"] = transcript["subagents"]
     if transcript.get("pairing"):

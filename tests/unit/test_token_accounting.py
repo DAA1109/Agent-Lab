@@ -127,10 +127,21 @@ class AlertTests(unittest.TestCase):
         _, alerts = self.chain(999_999)
         self.assertEqual(alerts, [])
         _, alerts = self.chain(1_000_000)
-        self.assertEqual([a["kind"] for a in alerts], ["high_usage"])
+        self.assertEqual([a["kind"] for a in alerts], ["usage_review"])
         detail = alerts[0]["detail"]
         self.assertIn("1,000,000 threshold tokens", detail)
         self.assertIn("not a cost or quota", detail)
+        self.assertIn("--usage-review", detail)
+        self.assertIn("no user approval needed", detail)
+
+    def test_second_tier_at_two_million_needs_the_user(self):
+        self.assertEqual(config.COORDINATION_DEFAULTS["conversation_limit_tokens"], 2_000_000)
+        _, alerts = self.chain(1_999_999)
+        self.assertEqual([a["kind"] for a in alerts], ["usage_review"])
+        _, alerts = self.chain(2_000_000)
+        self.assertEqual([a["kind"] for a in alerts], ["usage_limit"])
+        self.assertIn("Ask the user", alerts[0]["detail"])
+        self.assertIn("--usage-approved", alerts[0]["detail"])
 
     def test_chain_keeps_both_figures(self):
         chain, _ = self.chain(5000)
@@ -142,6 +153,7 @@ class AlertTests(unittest.TestCase):
         registry = json.loads((config.DEFAULT_REGISTRY).read_text(encoding="utf-8"))
         for name, cfg in registry["agents"].items():
             self.assertEqual(cfg["coordination"]["conversation_threshold_tokens"], 1_000_000, name)
+            self.assertEqual(cfg["coordination"]["conversation_limit_tokens"], 2_000_000, name)
             self.assertNotIn("chain_tokens", cfg["coordination"], name)
 
 
@@ -150,7 +162,7 @@ class EndToEndTests(unittest.TestCase):
         sb = Sandbox(self)
         first = sb.run()
         ta = first.data["token_accounting"]
-        self.assertEqual(ta["schema"], "xagent.tokens/1")
+        self.assertEqual(ta["schema"], "xagent.tokens/2")
         self.assertIn("not a financial cost", ta["metric"])
         self.assertEqual(ta["semantics"]["input_includes_cached"], False)
         self.assertEqual((ta["run"]["threshold_tokens"], ta["run_basis"]), (15, "reported"))
@@ -175,12 +187,18 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(first.data["coordination_alerts"], [])
         second = sb.xagent("continue", first.data["run_id"], "--brief-file", str(sb.brief("More.", "f.md")))
         self.assertEqual(second.data["token_accounting"]["alert"]["set_in_run"], first.data["run_id"])
-        self.assertEqual([a["kind"] for a in second.data["coordination_alerts"]], ["high_usage"])
+        self.assertEqual([a["kind"] for a in second.data["coordination_alerts"]], ["usage_review"])
         self.assertIn("30 threshold tokens", second.data["coordination_alerts"][0]["detail"])
+        # Raising the threshold does not stand in for the review of the continuation that raises it.
+        refused = sb.xagent("continue", second.data["run_id"], "--brief-file", str(sb.brief("Go.", "g.md")),
+                            "--usage-alert", "100")
+        self.assertEqual((refused.code, refused.data["error"]["kind"]), (3, "usage_review_required"))
         third = sb.xagent("continue", second.data["run_id"], "--brief-file", str(sb.brief("Go.", "g.md")),
-                          "--usage-alert", "100")
+                          "--usage-alert", "100", "--usage-review", "Progress is steady; one step left.")
         self.assertEqual(third.data["token_accounting"]["alert"]["tokens"], 100)
         self.assertEqual(third.data["coordination_alerts"], [])
+        fourth = sb.xagent("continue", third.data["run_id"], "--brief-file", str(sb.brief("Go.", "h.md")))
+        self.assertEqual(fourth.code, 0, fourth.stdout)   # 45 < 100: no review needed now
         bad = sb.run("x", "--usage-alert", "0")
         self.assertEqual(bad.code, 2, bad.stdout)
 

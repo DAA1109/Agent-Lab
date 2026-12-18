@@ -13,13 +13,14 @@ options from the root option set and resume does not accept -C, --sandbox or --a
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
 
 from ..common import XagentError, allowed_efforts, first_line
 from ..tokens import UsageSemantics
-from .base import FAILED, INTERRUPTED, SUCCESS, AgentReport, Driver, Invocation, ReadContext
+from .base import FAILED, INTERRUPTED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
 from .codex_events import MAX_SAMPLES, read_stream
 
 
@@ -165,6 +166,16 @@ class CodexDriver(Driver):
         mode = classify_sign_in(text)
         return mode, (None if mode != "unknown" else f"unexpected 'login status' output (exit code {r.returncode})")
 
+    # -- native subagents (H3) ------------------------------------------------------------
+
+    def read_subagents(self, ctx: SubagentContext) -> dict | None:
+        """Spawned threads (and their descendants) from CODEX_HOME's state database and rollouts:
+        the exec stream reports the main thread's usage only."""
+        from ..readers.codex_threads import read_descendants
+        environ = ctx.env if ctx.env is not None else os.environ
+        home = environ.get("CODEX_HOME") or str(Path.home() / ".codex")
+        return read_descendants(Path(os.path.expandvars(home)).expanduser(), ctx.conversation_id)
+
     # -- reading the stream --------------------------------------------------------------
 
     def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
@@ -242,10 +253,10 @@ class CodexDriver(Driver):
         # does not name may be theirs, so it is "unknown", not "unattributed".
         report.evidence_checked = not subagents
         if subagents:
-            report.evidence_gap = (f"{len(subagents)} Codex subagent(s) worked in this run; their own actions and "
-                                   "token usage are not in the codex exec stream, so a change the main agent's "
-                                   "actions do not name is reported as of unknown origin, and usage counts the main "
-                                   "agent only (subagents' tokens are extra)")
+            report.evidence_gap = (f"{len(subagents)} Codex subagent(s) worked in this run; their own actions are "
+                                   "not in the codex exec stream, so a change the main agent's actions do not name "
+                                   "is reported as of unknown origin. usage is the main agent's; the subagents' "
+                                   "usage is read from CODEX_HOME (token_accounting.subagents, combined)")
         report.evidence_summary = {
             "available": True, "source": STREAM_SOURCE, "scope": "main agent only",
             "events": reading.events, "events_by_type": dict(reading.by_type),

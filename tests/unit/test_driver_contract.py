@@ -43,6 +43,9 @@ RESULT_FIELDS_0_8 = RESULT_FIELDS_0_7
 # xagent 0.9.0 (result/8) adds the requirement summary per timing (H1: current and future requirements)
 # and the provider-neutral token accounting (H3).
 RESULT_FIELDS_0_9 = RESULT_FIELDS_0_8 | {"requirement_summary", "token_accounting"}
+# xagent 0.10.0 (result/9) adds the render broker's summary (H6; null without --render). H3's subagent
+# usage is inside token_accounting (xagent.tokens/2), not a top-level field.
+RESULT_FIELDS_0_10 = RESULT_FIELDS_0_9 | {"render"}
 
 
 def spec_for(sb: Sandbox, cfg: dict, **kw) -> "runner.RunSpec":
@@ -69,16 +72,25 @@ class RegisteredDriverTests(unittest.TestCase):
 
 class AgyCommandLineTests(unittest.TestCase):
     def test_argv_is_unchanged(self):
-        """The command line of xagent 0.5.0, element for element."""
+        """The command line of xagent 0.5.0, element for element, for a new conversation; a resumed one
+        has, since 0.10.0 (H7), a --settings flag with write_file rules for its authorised directories."""
         sb = Sandbox(self, git=False)
         cfg = json.loads(sb.registry.read_text(encoding="utf-8"))["agents"]["neon"]
-        spec = spec_for(sb, cfg, add_dirs=["D:\\extra"], conversation_id="conv-1")
         exe = ["agy.exe"]
+        spec = spec_for(sb, cfg, add_dirs=["D:\\extra"])
         argv, transport, prompt_arg = runner.plan_command(spec, exe, "the prompt", sb.dir / "run")
         self.assertEqual((transport, prompt_arg), ("argv", "the prompt"))
         self.assertEqual(argv, ["agy.exe", "-p", "the prompt", "--model", "gemini-4-neon-high",
                                 "--output-format", "json", "--print-timeout", "60s",
-                                "--mode", "auto", "--sandbox", "--add-dir", "D:\\extra",
+                                "--mode", "auto", "--sandbox", "--add-dir", "D:\\extra"])
+        spec = spec_for(sb, cfg, add_dirs=["D:\\extra"], conversation_id="conv-1")
+        argv, _, _ = runner.plan_command(spec, exe, "the prompt", sb.dir / "run")
+        workspace = str(spec.workspace).replace("\\", "/")
+        rules = {"permissions": {"allow": [f"write_file({workspace})", "write_file(D:/extra)"]}}
+        self.assertEqual(argv, ["agy.exe", "-p", "the prompt", "--model", "gemini-4-neon-high",
+                                "--output-format", "json", "--print-timeout", "60s",
+                                "--mode", "auto", "--sandbox", "--settings",
+                                json.dumps(rules, separators=(",", ":")), "--add-dir", "D:\\extra",
                                 "--conversation", "conv-1"])
 
     def test_long_prompt_still_goes_through_prompt_md(self):
@@ -150,7 +162,8 @@ class ResultFieldTests(unittest.TestCase):
         sb = Sandbox(self)
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
-        self.assertEqual(set(r.data), RESULT_FIELDS_0_9)
+        self.assertEqual(set(r.data), RESULT_FIELDS_0_10)
+        self.assertIsNone(r.data["render"])
         self.assertIsNone(r.data["effort"])
         self.assertEqual(r.data["transport"], "argv")
         self.assertEqual(r.data["timing"]["agent_s_scope"], "run")

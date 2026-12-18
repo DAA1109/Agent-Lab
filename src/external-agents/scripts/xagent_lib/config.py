@@ -107,6 +107,10 @@ def validate_agent(name: str, cfg: Any) -> None:
             and all(k in COORDINATION_DEFAULTS and isinstance(v, int) and not isinstance(v, bool) and v > 0
                     for k, v in coordination.items())):
         raise bad("coordination must map " + ", ".join(COORDINATION_DEFAULTS) + " to positive integers")
+    tiers = {**COORDINATION_DEFAULTS, **coordination}
+    if tiers["conversation_limit_tokens"] < tiers["conversation_threshold_tokens"]:
+        raise bad("coordination.conversation_limit_tokens (the user's approval) must not be below "
+                  "conversation_threshold_tokens (Claude's review)")
 
 
 EFFORT_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -165,9 +169,13 @@ COORDINATION_DEFAULTS = {
     "repeated_requirement": 2,    # the same requirement in this many consecutive runs
     "no_progress_runs": 2,        # consecutive runs with no file change and no completed task
     "chain_runs": 12,             # runs in one chain
-    # threshold tokens (uncached input + output, tokens.py) in one conversation: an operational
-    # alert, not a cost or quota. 1,000,000 from the replay of all recorded runs (H3, D108).
+    # threshold tokens (uncached input + output, tokens.py) in one conversation, native subagents
+    # included (0.10.0): operational alerts, not a cost or quota. Two tiers (the user's decision,
+    # 2026-12-18): at the first, Claude assesses the work and records its review before continuing
+    # (--usage-review); at the second, the conversation continues only with the user's approval
+    # (--usage-approved). 1,000,000 from the replay of all recorded runs (H3, D108).
     "conversation_threshold_tokens": 1_000_000,
+    "conversation_limit_tokens": 2_000_000,
 }
 
 

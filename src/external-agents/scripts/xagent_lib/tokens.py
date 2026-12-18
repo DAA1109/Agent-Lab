@@ -15,13 +15,20 @@ object into the same fields for every provider, keeping the CLI's original objec
 record. threshold_tokens is an operational alert metric for runaway, looping or unexpectedly heavy
 work. It is not a financial cost and not the consumption of a subscription quota: providers meter
 those in their own ways, which xagent cannot see.
+
+Native subagents (xagent 0.10.0): neither CLI's own figures include the native subagents an agent
+starts (Codex: spawned threads; agy: invoke_subagent children). Their usage is read from the CLI's
+records after each run (readers/), normalised with the same semantics, and kept apart: "run" and
+"conversation" stay the agent's own (parent) figures, "subagents" holds each descendant's figures,
+and "combined" adds them. The thresholds apply to the combined conversation figure. When a
+descendant's usage could not be read, combined is a lower bound (complete False).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-TOKENS_SCHEMA = "xagent.tokens/1"
+TOKENS_SCHEMA = "xagent.tokens/2"
 METRIC = ("threshold_tokens = uncached input + output tokens (cached input excluded; reasoning counted once): "
           "an operational alert metric, not a financial cost or subscription quota consumption")
 
@@ -115,31 +122,150 @@ def normalise(usage: dict | None, sem: UsageSemantics | None) -> dict | None:
             "threshold_tokens": uncached + out_total, "notes": notes}
 
 
+FIGURES = ("input_total", "input_uncached", "input_cached", "cache_write", "output", "reasoning",
+           "processed_total", "threshold_tokens")
+# Counts a provider may not report at all: their sum leaves out readings without them.
+OPTIONAL_FIGURES = {"cache_write", "reasoning"}
+
+
 def add(first: dict | None, second: dict | None) -> dict | None:
     """The sum of two normalised readings (None unless both are available): used when an agent
     CLI's conversation totals go down, so that its new count is taken to start again from zero."""
     if not (first and second and first.get("available") and second.get("available")):
         return None
-    keys = ("input_total", "input_uncached", "input_cached", "cache_write", "output", "reasoning",
-            "processed_total", "threshold_tokens")
-    out = {k: (None if first.get(k) is None or second.get(k) is None else first[k] + second[k]) for k in keys}
+    out = {k: (None if first.get(k) is None or second.get(k) is None else first[k] + second[k]) for k in FIGURES}
     return {"available": True, **out, "reasoning_in_output": second.get("reasoning_in_output"), "notes": []}
 
 
+def total(readings: list[dict]) -> dict:
+    """The sum of available normalised readings (all zero for none). An optional count (cache
+    writes, reasoning) is the sum of the readings that report it, None when none does."""
+    readings = [r for r in readings if r and r.get("available")]
+    out: dict = {"available": True}
+    for k in FIGURES:
+        known = [r[k] for r in readings if r.get(k) is not None]
+        out[k] = sum(known) if known else (None if k in OPTIONAL_FIGURES else 0)
+    return out
+
+
+def difference(now: dict, before: dict) -> dict:
+    """now minus before, count by count (None where either lacks the count)."""
+    out: dict = {"available": True}
+    for k in FIGURES:
+        out[k] = None if now.get(k) is None or before.get(k) is None else now[k] - before[k]
+    return out
+
+
+SUBAGENT_FIELDS = ("id", "parent_id", "depth", "kind", "name", "name_basis", "type", "model", "models",
+                   "model_requested", "effort", "agent_path", "thread_source", "edge_status", "cli_version", "ref",
+                   "usage_status", "usage_basis", "requests", "duplicate_records", "included_in_parent",
+                   "provider_tokens_used", "notes")
+
+
+def subagent_accounting(sem: UsageSemantics, reading: dict, previous: dict | None, continued: bool) -> dict:
+    """Each native subagent's figures, their sums for the run and the conversation, and the reading's
+    status (readers/__init__.py).
+
+    reading: a reader's result. previous: the conversation's last recorded subagent figures
+    ({"run_id", "children": {id: cumulative usage object}}, storage.conversation_subagents) or None.
+    A subagent's usage is cumulative over its own conversation, so its share of this run is its
+    figure now minus its figure after the previous run (all of it if it is new). Subagents whose usage
+    the CLI already counts in the parent's figures (included_in_parent) are listed, not added.
+    """
+    notes = list(reading.get("notes") or [])
+    before_map = (previous or {}).get("children") or {}
+    unrecorded = continued and previous is None
+    children, run_parts, conversation_parts = [], [], []
+    for child in reading.get("children") or []:
+        entry = {k: child[k] for k in SUBAGENT_FIELDS if k in child}
+        entry["usage"] = child.get("usage")   # the CLI's own figures, cumulative over the subagent's conversation
+        now = normalise(child.get("usage"), sem)
+        entry["cumulative"] = now if now and now["available"] else None
+        entry["run"], entry["run_basis"] = None, None
+        if entry["cumulative"] is not None:
+            before = normalise(before_map.get(child.get("id")), sem) if child.get("id") in before_map else None
+            if before and before["available"] and now["threshold_tokens"] >= before["threshold_tokens"]:
+                entry["run"] = difference(now, before)
+                entry["run_basis"] = f"its figure now minus its figure after run {previous['run_id']}"
+            elif before and before["available"]:
+                entry["run"], entry["run_basis"] = now, "all of it: its figure went down since the last reading"
+            else:
+                entry["run"] = now
+                entry["run_basis"] = ("all of it: first read in this run, so it may include work done in earlier "
+                                      "runs of the conversation (they recorded no subagents)" if unrecorded
+                                      else "all of it: started in this run")
+            if not child.get("included_in_parent"):
+                run_parts.append(entry["run"])
+                conversation_parts.append(now)
+        children.append(entry)
+    if unrecorded and children:
+        notes.append("earlier runs of this conversation recorded no subagent figures (xagent before 0.10.0, or the "
+                     "records could not be read then): this run's subagent share may include earlier work")
+    counted = [c for c in children if not c.get("included_in_parent")]
+    return {"reader": reading.get("reader"), "validated_cli_versions": reading.get("validated_cli_versions"),
+            "status": reading.get("status"), "count": len(children),
+            "counted": sum(1 for c in counted if c["cumulative"] is not None),
+            "unknown_usage": sum(1 for c in counted if c["cumulative"] is None),
+            "children_in_provider_totals": reading.get("children_in_provider_totals"),
+            "previous_run_id": (previous or {}).get("run_id"),
+            "run": total(run_parts), "conversation": total(conversation_parts),
+            "children": children, "notes": notes}
+
+
+def combine(parent_run: dict | None, parent_conversation: dict | None, subagents: dict | None,
+            conversation_id: str | None) -> dict:
+    """The agent's own figures plus its native subagents': what the thresholds apply to."""
+    if subagents is not None:
+        status = subagents.get("status") or "unknown"
+    else:
+        status = "not_read"
+    children_known = status in ("none", "complete")
+
+    def one(parent: dict | None, part: str) -> dict | None:
+        if not parent or not parent.get("available"):
+            return None
+        added = (subagents or {}).get(part) or total([])
+        figures = total([parent, added])
+        return {**figures, "parent_threshold_tokens": parent["threshold_tokens"],
+                "subagent_threshold_tokens": added["threshold_tokens"]}
+
+    run = one(parent_run, "run")
+    conversation = one(parent_conversation, "conversation")
+    if run is not None:
+        run["complete"] = children_known
+    if conversation is not None:
+        conversation["complete"] = bool(parent_conversation.get("complete")) and children_known
+    notes = []
+    if status in ("partial", "unknown"):
+        notes.append(f"the subagent reading is {status}: the combined figures are lower bounds")
+    elif status == "not_read" and conversation_id:
+        notes.append("the native subagents' records were not read: the combined figures are the agent's own")
+    return {"run": run, "conversation": conversation, "subagent_status": status,
+            "lower_bound": not children_known or (conversation is not None and not conversation["complete"]),
+            "notes": notes}
+
+
 def accounting(sem: UsageSemantics | None, *, run_id: str, usage: dict | None, conversation_usage: dict | None,
-               usage_scope: str, continued: bool, previous: dict | None, alert: dict) -> dict:
-    """The result's token_accounting: this run's figures and the conversation's.
+               usage_scope: str, continued: bool, previous: dict | None, alert: dict, limit: dict | None = None,
+               subagent_reading: dict | None = None, previous_subagents: dict | None = None,
+               conversation_id: str | None = None, gate: dict | None = None) -> dict:
+    """The result's token_accounting: this run's figures and the conversation's, the agent's own
+    (run, conversation), its native subagents' (subagents) and both together (combined).
 
     usage is the run's own usage as the runner determined it (for a continuation, the CLI's
     conversation totals minus those after the previous run; None when unknown); conversation_usage
     the CLI's cumulative totals; previous the conversation's last recorded totals
-    ({"run_id", "usage", "unreported_runs"}, storage.conversation_totals) or None. alert: the
-    threshold in force, {"tokens", "source"[, "set_in_run"]}.
+    ({"run_id", "usage", "unreported_runs"}, storage.conversation_totals) or None. alert and limit:
+    the review and approval thresholds in force, {"tokens", "source"[, "set_in_run"]}.
+    subagent_reading: the driver's reading of the conversation's native subagents (None: not read);
+    previous_subagents: their figures after the conversation's previous run (subagent_accounting).
+    gate: the usage check made before the run (a continuation's), recorded as it was.
     """
     notes: list[str] = []
-    base = {"schema": TOKENS_SCHEMA, "metric": METRIC, "alert": alert}
+    base = {"schema": TOKENS_SCHEMA, "metric": METRIC, "alert": alert, "limit": limit, "gate": gate}
     if sem is None:
         return {**base, "semantics": None, "run": None, "run_basis": "unavailable", "conversation": None,
+                "subagents": None, "combined": None,
                 "notes": ["this agent's driver declares no usage semantics: usage is recorded as reported, "
                           "without threshold tokens"]}
     run = normalise(usage, sem)
@@ -172,5 +298,8 @@ def accounting(sem: UsageSemantics | None, *, run_id: str, usage: dict | None, c
                         if run and run["available"] and not continued else None)
         if continued:
             notes.append("this agent CLI reports usage per run: the conversation's figure is not kept")
+    subagents = (subagent_accounting(sem, subagent_reading, previous_subagents, continued)
+                 if subagent_reading is not None else None)
+    combined = combine(run if run and run["available"] else None, conversation, subagents, conversation_id)
     return {**base, "semantics": sem.describe(), "run": run, "run_basis": run_basis,
-            "conversation": conversation, "notes": notes}
+            "conversation": conversation, "subagents": subagents, "combined": combined, "notes": notes}

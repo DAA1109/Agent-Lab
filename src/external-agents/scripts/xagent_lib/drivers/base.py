@@ -45,6 +45,15 @@ class ReadContext:
 
 
 @dataclass
+class SubagentContext:
+    """What a driver may consult to read a conversation's native subagents after a run (H3)."""
+    options: dict                       # the registry's driver_options
+    conversation_id: str                # the conversation the run worked in
+    env: dict[str, str] | None          # the agent CLI's environment (None: xagent's own)
+    reported_usage: dict | None         # the CLI's own usage object for the conversation, if any
+
+
+@dataclass
 class AgentReport:
     """A driver's normalised reading of one run's output.
 
@@ -134,6 +143,12 @@ class Driver:
     def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
         """Read the CLI's stdout (and its own records) into the normalised report."""
         raise NotImplementedError
+
+    def read_subagents(self, ctx: SubagentContext) -> dict | None:
+        """The conversation's native subagents and their usage, from the CLI's own records, in the
+        provider-neutral shape of readers/__init__.py; None when the driver has no reader. Read-only;
+        called once after each run."""
+        return None
 
     def error_line(self, stderr_text: str) -> str:
         """The stderr line that best describes a failed run (by default the first non-empty one)."""

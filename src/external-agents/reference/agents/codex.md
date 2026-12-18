@@ -62,6 +62,9 @@ takes effect in the resumed turn (live).
 | Git writes fail in the sandbox | Git is yours anyway: Codex hands commits over (live) |
 | On Windows the `py` launcher may find no Python in the sandbox (assumed, by analogy with Neon; Codex used full paths and never tried it) | The Environment section names interpreters by full path |
 | No timeout of its own | xagent stops the process tree at `--timeout`, with no grace period (live). The partial stream and the last message so far are kept, and `retry` resumes the same thread |
+| A shell command can exit 0 although a step was refused (PowerShell runs on after a failed step; seen with Neon, the same shells run Codex's commands) | The adapter reads a completed command's output for the structural form of a refused write and reports a `permission` limitation with basis `command_output` (0.10.0). None of the 128 completed commands in the recorded Codex runs showed one |
+| The sandbox's process facts (`codex sandbox`, H6/H7 probe, no model): commands run in an AppContainer at low integrity with `TEMP` and `LOCALAPPDATA` redirected into the container's folder; the workspace is writable without any permission entry on it; a sibling directory outside the authorised ones is readable but not writable; environment variables set for `codex sandbox` reached the command (for `codex exec`, which applies its `shell_environment_policy`, not checked); a sandboxed process can wait for a file a host process writes into the workspace (observed) | — |
+| The sandbox cannot start a browser (Edge aborts, as for Neon; reproduced with `codex sandbox`, H6 assessment) | Run with `--render` (0.10.0). Checked with `codex sandbox` under MXC, no model: the client in the sandbox rendered a test canvas and the Monitor's studies (identical to the reference captures); without the ticket and with a forged one it was refused. Under `codex exec` the ticket reaches commands through `shell_environment_policy` (source: inherit all; its name, `DCGG_RENDER_TICKET`, also avoids the KEY, SECRET and TOKEN patterns of the default excludes); not yet observed in a model run |
 | `danger-full-access`, approval bypasses, `--ignore-user-config`, `--ignore-rules`, profiles | Never used (the adapter's allow-list refuses them) |
 
 ## What the adapter records (`result.codex`)
@@ -74,7 +77,7 @@ From the `codex exec --json` event stream (live):
 - `effort`: the requested effort; `effective` is always `null` (not in the stream).
 - `usage`: this run's own tokens, main agent only. `codex exec` reports the thread's cumulative totals
   (`conversation_usage`); xagent subtracts the totals after the conversation's previous run (live).
-  Subagents' tokens are extra and not shown (warned). A run stopped by its timeout has no usage, and
+  Subagents' tokens are not in it: xagent reads them separately (below). A run stopped by its timeout has no usage, and
   the next run's difference may include its tokens (warned). `total_tokens = input + output` is
   computed by the adapter and includes cached input.
 - Threshold tokens (`token_accounting`, 0.9.0): `input_tokens` includes `cached_input_tokens`, which is
@@ -86,6 +89,15 @@ From the `codex exec --json` event stream (live):
   none (`prompt: null`, empty `agents_states`, live). Its model, effort, usage and own actions are
   **not in the stream** and are listed as `unavailable`. `subagent_activity` counts activity that the
   stream reports without ids (in 0.178.0: one `completed` per subagent, live).
+- Subagent usage (`token_accounting.subagents`, 0.10.0): read after each run from CODEX_HOME, read-only.
+  `state_5.sqlite` (opened with SQLite's read-only mode; Codex keeps it in write-ahead-log mode, so
+  SQLite keeps its usual `-wal` and `-shm` companion files beside it) gives the spawn edges from the
+  conversation's thread, followed to every descendant, and each thread's rollout path, model, effort
+  and nickname; never the account columns. Each rollout's last cumulative `thread_token_usage` (else its
+  last `token_count` total) is the thread's usage, each request record counted once by `response_id`.
+  Checked on the pilot's run `6860`: Dirac 15,250 and Confucius 4,517 threshold tokens, 59.3% of the
+  combined 33,360 (145.4% more than the agent's own 13,593). A compressed rollout (`.jsonl.zst`), a missing rollout or a missing thread makes the
+  reading `partial` or `unknown`, never a guess. Format validated on 0.178.0 only (source and records).
 - `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
 - The final message is cross-checked against the `-o` last-message file.
 

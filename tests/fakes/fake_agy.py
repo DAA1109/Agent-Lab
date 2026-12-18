@@ -27,6 +27,8 @@ Other environment variables:
   FAKE_AGY_ENV_PROBE  comma-separated variable names whose values are added to FAKE_AGY_ARGV_OUT
   FAKE_AGY_WRITE_DIR  folder the scenario edit_add_dir writes in (an additional directory)
   FAKE_AGY_PLAN      scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
+  FAKE_AGY_RENDER_ARGS  scenario "render": JSON list of arguments for the run's render client
+  FAKE_AGY_RENDER_OUT   scenario "render": file that receives the client's output and exit code
 """
 
 from __future__ import annotations
@@ -105,6 +107,61 @@ def earlier_turns(conversation_id: str) -> int:
     if path is None or not path.is_file():
         return 0
     return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if '"USER_INPUT"' in line)
+
+
+def child_id(parent: str, name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{parent}/{name}"))
+
+
+def child_transcript(child: str, parent: str, model: str, tokens: tuple[int, int, int],
+                     grandchild: str | None = None) -> None:
+    """A native subagent's own conversation, as agy 1.5.32 records it: a first message from its
+    parent (sender=<parent's conversation id>), then its model requests with their token counts."""
+    first = {"type": "SYSTEM_MESSAGE", "source": "SYSTEM",
+             "content": f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T00:00:00Z sender={parent}\nDo part of it."}
+    work = {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "input_tokens": tokens[0],
+            "cache_read_tokens": tokens[1], "output_tokens": tokens[2], "content": "done"}
+    steps = [first, work]
+    if grandchild:
+        work["tool_calls"] = [{"name": "invoke_subagent", "args": {"Role": json.dumps("Checker"),
+                                                                   "TypeName": json.dumps("research"),
+                                                                   "Model": json.dumps("inherit"),
+                                                                   "Prompt": json.dumps("Check it.")}}]
+        steps.append(tool_result(f'Created At: 2026-12-18T00:00:00Z\nCreated the following subagent:\n'
+                                 f'{{"conversationId": "{grandchild}"}}'))
+    write_transcript(child, steps)
+
+
+def subagent_steps(conversation_id: str, model: str, steps: list[dict]) -> None:
+    """Scenario subagents: the first turn starts two native subagents (the first starts one of its
+    own); a later turn sends the first another message, so it works on in its own conversation.
+    The parent's own requests carry token counts that add up to the totals the fake reports."""
+    a, b = child_id(conversation_id, "a"), child_id(conversation_id, "b")
+    template = os.environ.get("FAKE_AGY_TRANSCRIPT_TEMPLATE", "")
+    if not Path(template.replace("{conversation_id}", a)).is_file():
+        grand = child_id(a, "c")
+        call = {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "input_tokens": 6,
+                "cache_read_tokens": 0, "output_tokens": 3,
+                "tool_calls": [{"name": "invoke_subagent", "args": {"Role": json.dumps(role),
+                                                                    "TypeName": json.dumps("research"),
+                                                                    "Model": json.dumps("inherit"),
+                                                                    "Prompt": json.dumps("Help.")}}
+                               for role in ("Advocate A", "Advocate B")]}
+        results = [tool_result(f'Created At: 2026-12-18T00:00:00Z\nCreated the following subagent:\n'
+                               f'{{"conversationId": "{cid}"}}') for cid in (a, b)]
+        steps[1:1] = [call, *results]
+        child_transcript(a, conversation_id, model, (100, 50, 40), grandchild=grand)
+        child_transcript(b, conversation_id, model, (90, 0, 50))
+        child_transcript(grand, a, model, (7, 0, 3))
+    else:
+        call = {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "input_tokens": 6,
+                "cache_read_tokens": 0, "output_tokens": 3,
+                "tool_calls": [{"name": "send_message", "args": {"Recipient": json.dumps(a),
+                                                                 "Message": json.dumps("Go on.")}}]}
+        steps[1:1] = [call, tool_result(f"Message sent to {a}")]
+        write_transcript(a, [{"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "input_tokens": 30,
+                              "cache_read_tokens": 0, "output_tokens": 20, "content": "more"}])
+    steps[-1].update(input_tokens=4, cache_read_tokens=0, output_tokens=2)
 
 
 def tool_call(model: str, name: str, **args) -> dict:
@@ -502,6 +559,26 @@ def main() -> int:
                          f"- `{' '.join(test_cmd)}` ({outcome})"))
     elif scenario == "plan":
         response = run_plan(model, json.loads(Path(os.environ["FAKE_AGY_PLAN"]).read_text(encoding="utf-8")), steps)
+    elif scenario == "subagents":
+        subagent_steps(conversation_id, model, steps)
+    elif scenario == "render" and not os.environ.get("DCGG_RENDER_SPOOL"):  # a run without --render
+        if os.environ.get("FAKE_AGY_RENDER_OUT"):
+            Path(os.environ["FAKE_AGY_RENDER_OUT"]).write_text(json.dumps({"exit_code": None, "stdout": ""}),
+                                                               encoding="utf-8")
+    elif scenario == "render":  # H6: run the render client in the spool, as agy's terminal would
+        spool = Path(os.environ["DCGG_RENDER_SPOOL"])
+        args = json.loads(os.environ.get("FAKE_AGY_RENDER_ARGS") or '["--page", "site/page.html", "--out", "p.png"]')
+        cmd = [sys.executable, "-I", str(spool / "dcgg_render.py"), *args]
+        done = subprocess.run(cmd, capture_output=True, timeout=180)
+        if os.environ.get("FAKE_AGY_RENDER_OUT"):
+            Path(os.environ["FAKE_AGY_RENDER_OUT"]).write_text(json.dumps(
+                {"exit_code": done.returncode, "stdout": done.stdout.decode("utf-8", "replace")}), encoding="utf-8")
+        command_line = subprocess.list2cmdline(cmd)
+        steps[-1:-1] = [tool_call(model, "run_command", CommandLine=command_line, WaitMsBeforeAsync=5000,
+                                  toolSummary="Render the page"),
+                        {**tool_result(f"Command exited with code {done.returncode}."),
+                         "exit_code": str(done.returncode)}]
+        response = reply().replace("## Commands run\nnone", f"## Commands run\n- `{command_line}`")
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")

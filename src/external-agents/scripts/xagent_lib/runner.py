@@ -30,9 +30,11 @@ from .attribution import RunEvidence
 from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
                          take_snapshot)
 from .process import ProcResult, child_environment, resolve_executable, run_process
-from .storage import append_index, conversation_totals, new_run_id, run_dir_for, xagent_home
+from .storage import (append_index, conversation_subagents, conversation_totals, new_run_id, run_dir_for,
+                      xagent_home)
 from .drivers import DRIVERS
-from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext
+from .render import integration as render_integration
+from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
 
 
 # Windows limits a command line to 32,767 UTF-16 code units; keep a margin.
@@ -107,6 +109,9 @@ class RunSpec:
     policy: dict | None = None          # summary of the governance consistency check
     effort: str | None = None           # reasoning effort, for CLIs that set it apart from the model
     usage_alert: dict | None = None     # {"tokens", "source"[, "set_in_run"]} from --usage-alert; None: registry
+    usage_limit: dict | None = None     # the same from --usage-limit (the approval tier); None: registry
+    usage_gate: dict | None = None      # the continuation's usage check before the run (cli.usage_gate)
+    render: bool = False                # run a render broker for this run (--render, H6)
 
     @property
     def driver(self) -> Driver:
@@ -366,7 +371,8 @@ def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dic
     requirement_repeats = pc.get("requirement_repeats", 0) + 1 if repeated else (1 if now_reqs else 0)
     no_progress = 0 if _progressed(current) or error_kind else pc.get("no_progress_runs", 0) + 1
     ta = current.get("token_accounting") or {}
-    run_threshold = (ta.get("run") or {}).get("threshold_tokens")
+    # the run's figure with its native subagents' share where they were read (0.10.0)
+    run_threshold = (((ta.get("combined") or {}).get("run") or ta.get("run") or {}).get("threshold_tokens"))
     if pc and "threshold_tokens" not in pc:   # earlier runs recorded before 0.9.0: their figures are unknown
         base_threshold, base_unknown = 0, pc.get("runs", 0)
     else:
@@ -397,29 +403,81 @@ def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dic
     if chain["runs"] >= limits["chain_runs"]:
         alerts.append({"kind": "long_chain", "detail": f"{chain['runs']} runs in this task: check that the "
                        "collaboration is still productive"})
-    conversation = ta.get("conversation") or {}
-    if conversation.get("threshold_tokens") is not None:
-        figure, scope = conversation["threshold_tokens"], "conversation"
-    else:
-        figure, scope = chain["threshold_tokens"], "task"
-    limit = limits["conversation_threshold_tokens"]
-    if figure >= limit:
-        source = (ta.get("alert") or {}).get("source", "registry")
-        alerts.append({"kind": "high_usage", "detail": (
-            f"{figure:,} threshold tokens (uncached input + output) in this {scope}, at or above the alert "
-            f"threshold of {limit:,} ({source}): an operational alert for runaway or unexpectedly heavy work, "
-            "not a cost or quota measure; check that the work is still productive before continuing"
-            + ("; the figure leaves out runs that reported no usage" if conversation.get("complete") is False
-               else ""))})
+    alert = usage_alert_for(ta, chain, limits)
+    if alert:
+        alerts.append(alert)
     return chain, alerts
 
 
+def usage_alert_for(ta: dict, chain: dict, limits: dict) -> dict | None:
+    """The usage alert of a run, from the conversation's combined figure (the agent and its native
+    subagents; the agent's own, or the task chain's, where that is all that is known): usage_limit at
+    or above the approval threshold, usage_review at or above the review threshold."""
+    combined = (ta.get("combined") or {}).get("conversation") or {}
+    own = ta.get("conversation") or {}
+    if combined.get("threshold_tokens") is not None:
+        figure, scope, complete = combined["threshold_tokens"], "conversation, native subagents included", \
+            combined.get("complete")
+    elif own.get("threshold_tokens") is not None:
+        figure, scope, complete = own["threshold_tokens"], "conversation", own.get("complete")
+    else:
+        figure, scope, complete = chain["threshold_tokens"], "task", None
+    review, approval = limits["conversation_threshold_tokens"], limits["conversation_limit_tokens"]
+    lower = ""
+    if complete is False:
+        lower = ("; this is a lower bound: " + ("; ".join((ta.get("combined") or {}).get("notes") or [])
+                                               or "runs that reported no usage are left out"))
+    measure = (f"{figure:,} threshold tokens (uncached input + output) in this {scope}: an operational alert, not "
+               "a cost or quota measure")
+    if figure >= approval:
+        source = (ta.get("limit") or {}).get("source", "registry")
+        return {"kind": "usage_limit", "tokens": figure, "threshold": approval, "detail": (
+            f"{measure}, at or above the approval threshold of {approval:,} ({source}). Ask the user before this "
+            "conversation continues; continue or retry it only with --usage-approved quoting the user's approval"
+            + lower)}
+    if figure >= review:
+        source = (ta.get("alert") or {}).get("source", "registry")
+        return {"kind": "usage_review", "tokens": figure, "threshold": review, "detail": (
+            f"{measure}, at or above the review threshold of {review:,} ({source}). Assess progress, the work "
+            "remaining, any repetition and whether further consumption is justified; continue or retry it only "
+            "with --usage-review stating that assessment (no user approval needed below "
+            f"{approval:,})" + lower)}
+    return None
+
+
 def alert_in_force(spec: RunSpec, run_id: str) -> dict:
-    """The usage alert threshold for this run: --usage-alert (given now or earlier in the chain), else
+    """The review threshold for this run: --usage-alert (given now or earlier in the chain), else
     the registry's conversation_threshold_tokens."""
     if spec.usage_alert:
         return {"set_in_run": run_id, **spec.usage_alert}
     return {"tokens": coordination_limits(spec.cfg)["conversation_threshold_tokens"], "source": "registry"}
+
+
+def limit_in_force(spec: RunSpec, run_id: str) -> dict:
+    """The approval threshold for this run: --usage-limit (given now or earlier in the chain), else
+    the registry's conversation_limit_tokens."""
+    if spec.usage_limit:
+        return {"set_in_run": run_id, **spec.usage_limit}
+    return {"tokens": coordination_limits(spec.cfg)["conversation_limit_tokens"], "source": "registry"}
+
+
+def read_subagents(driver: Driver, options: dict, conversation_id: str, env: dict[str, str] | None,
+                   reported: dict | None) -> tuple[dict | None, list[str]]:
+    """The driver's reading of the conversation's native subagents (None: it has no reader), and
+    warnings. A reader that fails is reported, never allowed to fail the run."""
+    try:
+        reading = driver.read_subagents(SubagentContext(options=options, conversation_id=conversation_id,
+                                                        env=env, reported_usage=reported))
+    except Exception as exc:  # report, never swallow: the run's own result stands
+        return ({"reader": None, "status": "unknown", "children": [],
+                 "notes": [f"the subagent reader failed: {type(exc).__name__}: {exc}"]},
+                [f"native subagents could not be read ({type(exc).__name__}: {exc}): their usage is unknown, so "
+                 "the combined figures are lower bounds"])
+    warnings = []
+    if reading and reading.get("status") in ("partial", "unknown"):
+        warnings.append(f"native subagent usage is {reading['status']}: " + "; ".join(reading.get("notes") or [])[:600]
+                        + " (the combined figures are lower bounds)")
+    return reading, warnings
 
 
 def usage_delta(totals: dict, previous: dict | None) -> tuple[dict | None, str | None]:
@@ -455,11 +513,18 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     driver = spec.driver
     exe = resolve_executable(spec.cfg["executable"])
     charter_text, charter_meta = load_charter() if spec.use_charter else (None, None)
-    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
-                            context=spec.context, purpose=spec.purpose)
     home = xagent_home()
     run_id = new_run_id(spec.agent_name)
     run_dir = run_dir_for(home, run_id)
+    render_plan = None
+    context = spec.context
+    if spec.render:
+        render_plan = {**render_integration.check_available(spec.access),
+                       "spool": render_integration.spool_relative(run_id)}
+        note = render_integration.agent_note(render_plan["python"], run_id)
+        context = f"{context.strip()}\n\n{note}" if context else note
+    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
+                            context=context, purpose=spec.purpose)
     argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
     shown = displayed_argv(argv, prompt_arg, transport)
     grace = float(spec.cfg.get("kill_grace_s", 30))
@@ -475,8 +540,11 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                     "warnings": spec.setup_warnings, "timeout_s": spec.timeout_s, "transport": transport,
                     "prompt_chars": len(prompt), "charter": charter_meta,
                     "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
-                    "purpose": spec.purpose, "policy": spec.policy,
+                    "purpose": spec.purpose, "policy": spec.policy, "usage_gate": spec.usage_gate,
+                    "usage_thresholds": {"review": alert_in_force(spec, "(dry run)"),
+                                         "approval": limit_in_force(spec, "(dry run)")},
                     "argv": shown, "cwd": str(spec.workspace), "environment": env_record,
+                    "render": render_plan,
                     "run_dir": f"{run_dir} (not created in a dry run)"})
         return EXIT_OK
 
@@ -490,6 +558,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "model": spec.model, "effort": spec.effort, "timeout_s": spec.timeout_s, "kill_grace_s": grace, "charter": charter_meta,
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
+        "render": render_plan,   # the broker's ticket is never recorded
     })
     # Where to follow a run while it works (for example a background run): its records folder.
     sys.stderr.write(f"xagent: run {run_id} started ({spec.agent_name}, {spec.model}); output so far: "
@@ -519,10 +588,16 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "requirement_summary": {},
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
                   "conversation_usage": None, "token_accounting": None,
+                  # Rendering was asked for, but the run ended without the broker's summary (the
+                  # request log stays in the run folder if the broker ran); a retry keeps rendering.
+                  "render": ({"requested": True, "enabled": None,
+                              "log": str(run_dir / "render.jsonl") if (run_dir / "render.jsonl").exists() else None}
+                             if spec.render else None),
                   "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION, "policy": spec.policy},
                   "compatibility": None, "warnings": list(spec.setup_warnings)}
     limits = coordination_limits(spec.cfg)
     limits["conversation_threshold_tokens"] = alert_in_force(spec, base["run_id"])["tokens"]
+    limits["conversation_limit_tokens"] = limit_in_force(spec, base["run_id"])["tokens"]
     result["chain"], result["coordination_alerts"] = chain_summary(spec.parent_result, result, limits)
     write_json(run_dir / "result.json", result)
     append_index(home, result)
@@ -547,20 +622,35 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     before_run = driver.before_run(options, spec.conversation_id)
     before_run.update(driver.preflight(exe, env))   # may refuse the run (XagentError)
     git = find_git()
-    before = take_snapshot(git, spec.workspace)
-    # The additional directories the agent may use are tracked like the workspace (0.7.0).
-    adapter_dirs = [home, run_dir]
-    extra_dirs, extra_notes = dirs_to_track(spec.add_dirs, before["top"] if before else None, adapter_dirs)
-    extra_before = snapshot_dirs(git, extra_dirs, adapter_dirs)
+    # The render broker starts before the first snapshot and stops (its spool deleted) as soon as the
+    # agent CLI has ended, before the final snapshot. Git ignores the spool, and change attribution
+    # leaves it out in any case (governance.diff_snapshots).
+    broker = None
+    if spec.render:
+        broker = render_integration.start_broker(workspace=spec.workspace, run_id=base["run_id"],
+                                                 agent=spec.agent_name, add_dirs=spec.add_dirs, run_dir=run_dir)
+        env = {**(env if env is not None else os.environ), **broker.env()}
+    render_summary = None
+    try:
+        before = take_snapshot(git, spec.workspace)
+        # The additional directories the agent may use are tracked like the workspace (0.7.0).
+        adapter_dirs = [home, run_dir]
+        extra_dirs, extra_notes = dirs_to_track(spec.add_dirs, before["top"] if before else None, adapter_dirs)
+        extra_before = snapshot_dirs(git, extra_dirs, adapter_dirs)
 
-    # The output is written to the run folder as it arrives, so it can be followed during the
-    # run and is kept if the run times out, is interrupted or the adapter is stopped.
-    proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
-                       spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
-                       input_bytes=stdin_bytes, env=env,
-                       stdout_path=run_dir / "stdout.raw", stderr_path=run_dir / "stderr.txt",
-                       stdout_times_path=run_dir / "stdout.times.jsonl")
+        # The output is written to the run folder as it arrives, so it can be followed during the
+        # run and is kept if the run times out, is interrupted or the adapter is stopped.
+        proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
+                           spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
+                           input_bytes=stdin_bytes, env=env,
+                           stdout_path=run_dir / "stdout.raw", stderr_path=run_dir / "stderr.txt",
+                           stdout_times_path=run_dir / "stdout.times.jsonl")
+    finally:
+        if broker is not None:
+            render_summary = broker.stop()
     warnings += proc.warnings
+    if render_summary is not None:
+        warnings += [f"render broker: {w}" for w in render_summary["warnings"]]
 
     after = take_snapshot(git, spec.workspace)
     extra_after = snapshot_dirs(git, extra_dirs, adapter_dirs)
@@ -663,10 +753,19 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         error_dict = error.to_dict()
         error_dict["stderr_tail"] = stderr_text[-2000:]
     cumulative = report.usage_scope == "conversation" and bool(spec.conversation_id)
+    reading, previous_subagents = None, None
+    if conversation_id:
+        reading, sub_warnings = read_subagents(driver, options, conversation_id, env, conversation_usage)
+        warnings += sub_warnings
+        if reading is not None and spec.conversation_id:
+            previous_subagents, lookup_warnings = conversation_subagents(home, spec.conversation_id)
+            warnings += lookup_warnings
     token_accounting = tokens.accounting(
         driver.usage_semantics, run_id=base["run_id"], usage=usage, conversation_usage=conversation_usage,
         usage_scope=report.usage_scope, continued=bool(spec.conversation_id), previous=previous,
-        alert=alert_in_force(spec, base["run_id"]))
+        alert=alert_in_force(spec, base["run_id"]), limit=limit_in_force(spec, base["run_id"]),
+        subagent_reading=reading, previous_subagents=previous_subagents, conversation_id=conversation_id,
+        gate=spec.usage_gate)
     return {
         **base,
         "outcome": outcome, "exit_code": exit_code,
@@ -681,6 +780,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         # where the CLI reports usage cumulatively over a conversation (agy, with duration_seconds
         # and num_turns; codex exec, per thread), else None.
         "usage": usage, "conversation_usage": conversation_usage, "token_accounting": token_accounting,
+        "render": render_summary,
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": report.agent_s, "num_turns": report.num_turns,
                    "agent_s_scope": "conversation" if cumulative else "run"},

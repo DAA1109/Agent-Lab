@@ -11,8 +11,9 @@ collab_tool_call, web_search, todo_list or error.
 Only the main thread's events reach the stream. A subagent appears through the main agent's
 collaboration calls (collab_tool_call: spawn, wait, close and so on, with the agents' last
 reported states) and as sub_agent_activity without its id. A subagent's own actions, model,
-reasoning effort and token usage are not in the stream: they are recorded as unavailable,
-never inferred. Times are when xagent received each line (its own clock); the stream itself
+reasoning effort and token usage are not in the stream: they are recorded as unavailable here,
+never inferred (xagent 0.10.0 reads model, effort and usage from CODEX_HOME instead:
+readers/codex_threads.py, recorded in token_accounting.subagents). Times are when xagent received each line (its own clock); the stream itself
 carries none.
 
 The schema is read from the source of the installed version; it is confirmed live in
@@ -27,7 +28,7 @@ from collections import Counter
 from typing import Any
 
 from ..attribution import COMMAND, FAILED, FILE_EDIT, NOT_RUN, SUCCEEDED, TOOL, UNKNOWN, Action, evidence_text
-from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command
+from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command, refusal_finding, write_refusals
 
 
 USAGE_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
@@ -259,6 +260,11 @@ class StreamReading:
                               else UNKNOWN)
                     acts.append(Action(COMMAND, result, tool="command_execution", command=inner, ref=item_id,
                                        pairing="id"))
+                    if result == SUCCEEDED:
+                        # A shell that runs on after a failed step exits with the last step's code (H7).
+                        refused = write_refusals(str(item.get("aggregated_output") or ""))
+                        if refused:
+                            limitations.append(refusal_finding(refused, inner, exit_code, item_id))
                 if status == "declined":
                     declined.append(f"command: {_text(inner, 200)}")
                     limitations.append({"kind": "permission", "basis": "event_stream",

@@ -211,8 +211,9 @@ class ChainAlertTests(unittest.TestCase):
         self.assertEqual(second.data["chain"]["no_progress_runs"], 0)
 
     def test_limits_for_long_and_costly_chains(self):
-        # 0.9.0 (H3): high_usage compares the conversation's threshold tokens (uncached input +
-        # output), no longer the chain's total_tokens, with conversation_threshold_tokens.
+        # 0.9.0 (H3): the usage alert compares the conversation's threshold tokens (uncached input +
+        # output), no longer the chain's total_tokens, with conversation_threshold_tokens (0.10.0:
+        # usage_review, the first of two tiers; it was high_usage).
         limits = {**config.COORDINATION_DEFAULTS, "chain_runs": 3, "conversation_threshold_tokens": 100}
         parent = {"run_id": "r2", "root_run_id": "r1", "task_status": "completed",
                   "chain": {"root_run_id": "r1", "runs": 2, "total_tokens": 90, "wall_s": 5,
@@ -225,7 +226,7 @@ class ChainAlertTests(unittest.TestCase):
         chain, alerts = runner.chain_summary(parent, current, limits)
         self.assertEqual((chain["runs"], chain["total_tokens"], chain["wall_s"]), (3, 110, 6.2))
         self.assertEqual((chain["threshold_tokens"], chain["threshold_unknown_runs"]), (85, 0))
-        self.assertEqual([a["kind"] for a in alerts], ["long_chain", "high_usage"])
+        self.assertEqual([a["kind"] for a in alerts], ["long_chain", "usage_review"])
         # Cached input no longer counts: a large total with a small threshold figure raises no alert.
         current["token_accounting"]["conversation"]["threshold_tokens"] = 99
         current["usage"]["total_tokens"] = 10_000

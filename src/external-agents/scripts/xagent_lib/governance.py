@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .attribution import AGENT, POSSIBLE, UNATTRIBUTED, UNKNOWN_ORIGIN, RunEvidence, attribute
 from .common import XagentError, is_within, sha256_bytes
+from .render import SPOOL_DIRNAME
 from .process import resolve_executable
 
 
@@ -253,7 +254,8 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
     limit = after.get("limit")
     committed = committed_paths(git, top, before["head"], after["head"])
     changed |= {p for p in committed if not limit or p == limit or p.startswith(limit + "/")}
-    changed = sorted(p for p in changed if not is_within(top / p, home))
+    # The adapter's records and the render broker's spool are infrastructure, never the agent's work.
+    changed = sorted(p for p in changed if not is_within(top / p, home) and SPOOL_DIRNAME not in p.split("/"))
     events: list[dict] = []
 
     def event(kind: str, detail: str, paths: list[str] | None = None) -> None:
