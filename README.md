@@ -13,10 +13,9 @@ governance rules. Software built *through* DCGG lives in separate projects with 
 repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor ([§11](#11-the-monitor-pilot)).
 
 Status on 2026-12-19:
-- **Adapter and charter:** adapter 0.10.0 with charter v8, on branch `permission-parity`. It is
-  installed at project level in this folder only; user-level deployment has not been done.
-- **Maintenance awaiting review:** adapter 0.11.0 (background exit mode, read-only cache diagnostics)
-  on branch `status-cache-maintenance`; not merged and not installed.
+- **Adapter and charter:** adapter 0.11.0 with charter v8, on branch `permission-parity` (merged from
+  `status-cache-maintenance`, D150). It is installed at project level in this folder only; user-level
+  deployment has not been done.
 - **`main`:** at 0.6.0 (`74c3ece`). It stays there until the next real collaborative task has
   validated `permission-parity`.
 
@@ -170,7 +169,7 @@ Codex Stage 3, the Monitor pilot). Timing tags are provisionally validated.
   conversation starts under the label of one that reached a tier, so a task cannot be restarted to
   dodge the thresholds.
 
-- **Cache diagnostics** (0.11.0, on `status-cache-maintenance`). Each result's `cache_diagnostics`
+- **Cache diagnostics** (0.11.0). Each result's `cache_diagnostics`
   reports, read-only from the CLI's own records, how much of each request's input the cache supplied,
   and which requests had less than half of it cached. The run's first request is reported apart (a new
   conversation, or a resumed one after a pause), as are images recorded before a request. These are
@@ -236,7 +235,8 @@ validated.** Accepted limitations for the current pilot (D136, D139):
   - H5 attribution under concurrent work;
   - native subagents where used;
   - agy 1.6.0 and 1.6.1;
-  - 0.11.0, once merged: background notifications and cache use (passive, D145).
+  - 0.11.0: background notifications, cache use with run starts apart (passive, D145, D146), desktop-size
+    rendering (D147).
 - **Provider limits, documented and compensated** (governance.md §2.3–2.4):
   - Codex's read-only sandbox has no network;
   - Neon's plan mode cannot list folders, so briefs name the files (H2);
@@ -298,8 +298,8 @@ Usage:
 | H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0 (evidence classes); validation under concurrency due |
 | H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; live validation due |
 | H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
-| R4-1 | Background runs that ended with limitations or a request for input were labelled "failed" | `--background` in 0.11.0 (unmerged); replayed on all records |
-| R4-2 | Three Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0 (unmerged); passive observation |
+| R4-1 | Background runs that ended with limitations or a request for input were labelled "failed" | `--background` in 0.11.0; replayed on all records; validation due |
+| R4-2 | Three Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0; passive observation |
 
 **Migration decision (2026-12-18).** The Monitor becomes an independent software project:
 `%USERPROFILE%\DCGG-Projects\DCGG-Monitor`, with its own repository, history and documentation. That
@@ -311,8 +311,8 @@ project's README is authoritative from then on. The displayed name stays *DCGG L
 ## 12. Installation and deployment
 
 - **Project level, this folder only.** `tools/install.py --project .` copies `src/external-agents` to
-  `.claude/skills/external-agents/`, ignored by Git, with a hash manifest. Installed: 0.10.0, charter
-  v8, every file equal to the source (D137).
+  `.claude/skills/external-agents/`, ignored by Git, with a hash manifest. Installed: 0.11.0, charter
+  v8, every file equal to the source (D150).
 - **Records stay local.** Runs keep their records, the governance baseline and data authorisations in
   `.runtime/` (pilot marker `xagent.pilot.json`; ignored by Git).
 - **Other projects use this installation.** Claude Code started in Agent-Lab delegates with
@@ -325,7 +325,7 @@ project's README is authoritative from then on. The displayed name stays *DCGG L
 
 | Component | Version |
 |---|---|
-| xagent adapter / charter | 0.10.0 / v8 installed; 0.11.0 on `status-cache-maintenance` (unmerged) |
+| xagent adapter / charter | 0.11.0 / v8 installed |
 | Codex CLI | 0.178.0 (validated) |
 | Antigravity CLI | 1.6.1 (in use since 2026-12-18, unvalidated; validated: 1.5.32) |
 | Claude Code | 2.1.348 (VS Code extension); 2.1.332 (standalone) |
@@ -347,8 +347,7 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
-- **Branches.** `permission-parity` is the working branch (0.7.0–0.10.0); `main` is at 0.6.0;
-  `status-cache-maintenance` holds 0.11.0 for review.
+- **Branches.** `permission-parity` is the working branch (0.7.0–0.11.0); `main` is at 0.6.0.
   Feature branches are merged with `--no-ff`. The private GitHub remote receives only what the user
   authorises.
 - **Kept out of Git:** runtime records, installed skill copies, the Monitor pilot and its ZIP,

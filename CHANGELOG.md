@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0: background exit mode, read-only cache diagnostics (2026-12-19, branch `status-cache-maintenance`)
+## 0.11.0: background exit mode, read-only cache diagnostics (2026-12-19, branch `status-cache-maintenance`, merged into `permission-parity` and installed)
 
 Harness maintenance authorised by the user after the round 4 follow-up investigation (D140). Branched
 from `permission-parity` (`b0c4b08`, 0.10.0 with the investigation record). No model call. Reviewed by
@@ -67,6 +67,10 @@ authorised desktop-size rendering; no model call):
   three simultaneous 4K renders end cleanly. What the model then sees differs by provider (Codex: up to
   6000 pixels a side, from its source; agy: at most 2000, documented and observed).
 - Offline suite: 545 tests (16 new: 10 cache and containment, 6 render), OK with 1 skip as before.
+- **Merged and installed** (D150): `status-cache-maintenance` merged into `permission-parity` with
+  `--no-ff` (`7c6bdfd`) and installed at project level (43 files, every hash equal to the source and
+  the manifest). Governance check consistent; `doctor neon` and `doctor codex` healthy; a 4K render
+  and a refused oversized request through the installed copy. Offline suite on the merged branch: 545 tests, OK (1 skipped).
 
 ## 0.10.0: H7 directory access, H3 native subagent usage, H6 render broker (2026-12-18, branch `h7-h3-h6-maintenance`)
 
