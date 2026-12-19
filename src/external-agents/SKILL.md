@@ -260,7 +260,8 @@ continuation that raises it.
 each model request's input the provider's cache supplied: the request count, cached and uncached input,
 the token-weighted hit rate, the **low-cache requests** (under half of the input cached; severely, under
 a tenth), the uncached input of those requests, and output, for the run and the conversation, with
-unavailable fields marked. When you review a usage alert, consider whether low cache use contributed
+unavailable fields marked, and the run's first request (new, or resumed after a pause) apart from the
+requests within the run. When you review a usage alert, consider whether low cache use contributed
 materially (the alert's `cache` and its last sentence give the share); say so in your assessment and
 report. A low-cache request is an observation, not a confirmed cache failure: name no cause the records
 do not show. Nothing is subtracted from the threshold figures, and none of it is a cost or quota measure

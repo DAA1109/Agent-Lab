@@ -99,14 +99,26 @@ From the `codex exec --json` event stream (live):
   combined 33,360 (145.4% more than the agent's own 13,593). A compressed rollout (`.jsonl.zst`), a missing rollout or a missing thread makes the
   reading `partial` or `unknown`, never a guess. Format validated on 0.178.0 only (source and records).
 - Cache diagnostics (`cache_diagnostics`, 0.11.0): read-only from the main thread's rollout, found
-  through `threads.rollout_path` and only within `CODEX_HOME/sessions`. Only `token_usage_record` lines
+  through `threads.rollout_path` and opened only at its resolved path within `CODEX_HOME/sessions`
+  (an extended-length `\\?\C:\...` path, as Codex records a resumed thread's, is the same location;
+  another drive or share is refused before it is resolved; D143, D148). Only `token_usage_record` lines
   are decoded (usage, time, model, `turn_id`, `response_id`, each response once); `compacted` records,
   `task_started` events and tool-call names are recognised from the first 400 characters of their line,
   so messages, tool arguments and tool output are never decoded (layout checked on the 13 rollouts of
   xagent's Codex conversations: every line starts with `timestamp` and `type`, and every tool call's
   `name` lies in that span). The run's requests are those recorded from the moment the CLI started.
-  Images are not observable (they sit in messages and tool output); a `view_image` call shows among
-  the preceding tools.
+- Record order and images (D146): a response's tool calls are recorded before its `token_usage_record`
+  and their outputs after it (all 659 request gaps), so a request's `preceding_tools` are the previous
+  request's calls. In code mode Astra calls `view_image` inside `exec`: the rollout names only `exec`
+  (or `wait`, which continues a long exec), and each image is an `input_image` item in that output,
+  counted by pattern as `preceding_images` (575 items, equal to the exec stream's `view_image` calls in
+  12 of 13 runs). The exec stream (`stdout.raw`) names each `view_image` call (an invocation).
+- Compaction (D144, D149): `codex exec` leaves the request recorded just before a `compacted` record out
+  of the usage it reports, and it stays out of the later totals; `accounting_check.explained_by` names
+  it. The H3 figures are unchanged (the user's decision).
+- Images reach the model in original detail (Codex 0.178.0's `unified_image_budget`, on by default, with
+  gpt-6.3-astra's `use_responses_lite`; source, not observed live): at most 6000 pixels a side and
+  10,000 patches of 32 x 32 pixels, so a 3840 x 2160 render arrives unresized (D147).
 - `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
 - The final message is cross-checked against the `-o` last-message file.
 

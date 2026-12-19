@@ -172,7 +172,9 @@ Codex Stage 3, the Monitor pilot). Timing tags are provisionally validated.
 
 - **Cache diagnostics** (0.11.0, on `status-cache-maintenance`). Each result's `cache_diagnostics`
   reports, read-only from the CLI's own records, how much of each request's input the cache supplied,
-  and which requests had less than half of it cached. These are observations, not causes. Nothing is
+  and which requests had less than half of it cached. The run's first request is reported apart (a new
+  conversation, or a resumed one after a pause), as are images recorded before a request. These are
+  observations, not causes. Nothing is
   subtracted from the threshold figures, and usage alerts say how much low-cache requests contributed.
 
 Implemented and tested offline; the combined accounting is provisionally validated
@@ -202,6 +204,12 @@ Implemented and tested offline; concurrent attribution is provisionally validate
 headless Microsoft Edge *outside* the agent's sandbox. The agent writes requests with the client
 `dcgg_render.py` into `.dcgg-render/<run-id>/` and inspects the PNG results itself. `xagent render`
 gives Claude the same service.
+
+**Sizes** (0.11.0, D147). The default stays 1280 x 800. A request may ask for any viewport up to
+3840 x 2160 in either orientation, provided the image (viewport x scale) stays within 4096 pixels a side
+and 4096 x 4096 in all, the maximum 0.10.0 already allowed. Oversized requests are refused before
+anything is resolved or started. The model may see a reduced image: agy presents at most 2000 pixels a
+side, Codex up to 6000. Element captures give detail at full size.
 
 **Security boundaries:**
 - Requests are validated as untrusted and **signed** (HMAC-SHA-256) with a per-run ticket, so the
@@ -331,7 +339,7 @@ Machine-level installation records are kept outside the repository in
 ## 14. Working with the repository
 
 ```
-py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (529 tests, about 5 min)
+py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (545 tests, about 5 min)
 py -3.13 -I tools/install.py --project .                               # reinstall after changing src/external-agents
 py -3.13 -I src/external-agents/scripts/xagent.py policy status        # governance consistency check
 py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health check, no model call

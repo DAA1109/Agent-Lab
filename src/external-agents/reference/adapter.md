@@ -279,13 +279,23 @@ started. `xagent.result/10` (0.11.0) adds `process_exit` and `cache_diagnostics`
 
 After each run, xagent reads the conversation's own model requests from the agent CLI's records,
 read-only: Neon's `transcript.jsonl` (usage counts of each request step, its time, model and the names of
-the previous request's tool calls, the number of media items and user messages since then; the run's
-requests are those after the line offset recorded before the run), Codex's main-thread rollout, found
-through `state_5.sqlite` and only within `CODEX_HOME/sessions` (`token_usage_record` usage, counted once
-per `response_id`, with time, model and turn; `compacted` records, `task_started` events and tool-call
-names, recognised from the start of the line, so that messages, tool arguments and tool output are never
-decoded; the run's requests are those recorded from the moment the CLI was started). Native subagents'
-requests are not read. Each request's usage is normalised with the driver's usage semantics, as for
+the previous request's tool calls, the number of image media items (`mime_type` `image/*`) and user
+messages since then; the run's requests are those after the line offset recorded before the run),
+Codex's main-thread rollout, found through `state_5.sqlite` and opened only at its resolved path within
+`CODEX_HOME/sessions` (`token_usage_record` usage, counted once per `response_id`, with time, model and
+turn; `compacted` records, `task_started` events and tool-call names, recognised from the start of the
+line; the `input_image` items in tool-output and message records, counted by pattern; messages, tool
+arguments and tool output are never decoded; the run's requests are those recorded from the moment the
+CLI was started). Native subagents' requests are not read.
+
+For each request, `preceding_tools` are the tools whose results it received (the previous request's
+calls; Codex records a response's calls before its usage record and their output after it) and
+`preceding_images` the images recorded in the conversation since the previous request (D146). In code
+mode Codex calls `view_image` inside `exec`, so the tool named is `exec` and the image shows as an item in
+its output. A recorded image shows that it entered the history the request was built from; neither CLI
+records the request it sends, so its inclusion in the request is inferred, and a `view_image` or
+`read_file` call (an invocation) is a separate fact. A reader that cannot observe images gives `null`
+(unavailable), never 0. Each request's usage is normalised with the driver's usage semantics, as for
 `token_accounting`. Nothing is subtracted from `token_accounting`, and a reader that fails is reported,
 never allowed to fail the run.
 
@@ -294,10 +304,12 @@ never allowed to fail the run.
 | `available`, `reader`, `source`, `validated_cli_versions`, `status` | Whether per-request records were read, by which reader, from what; `status` `complete`, `partial` or (with `available: false` and a `reason`) `unknown` |
 | `granularity`, `scope`, `run_requests` | `request`; the agent's own conversation; how the run's requests were told apart (`basis`: the reader's record position, or `time` with `from`) |
 | `low_cache_share`, `severe_share`, `definition` | 0.5 and 0.1; what a low-cache request is: less than half (severe: a tenth) of the input read from the cache. An observation, not a confirmed cache failure |
-| `run`, `conversation` | `requests`, `requests_with_usage`, `input_total`, `input_cached`, `input_uncached`, `output`, `threshold_tokens` (as in `token_accounting`), **`hit_rate`** (token-weighted: cached over all input), `low_cache_requests`, `low_cache_input_uncached`, `low_cache_share_of_uncached`, `severe_low_cache_requests`, `no_cache_requests`, `longest_low_cache_streak`, `recovered_next_request` (low-cache requests followed by one at least half cached), `largest_input`, `first_request_of_conversation` (`included`, `low_cache`) |
+| `run`, `conversation` | `requests`, `requests_with_usage`, `input_total`, `input_cached`, `input_uncached`, `output`, `threshold_tokens` (as in `token_accounting`), **`hit_rate`** (token-weighted: cached over all input), `low_cache_requests`, `low_cache_input_uncached`, `low_cache_share_of_uncached`, `severe_low_cache_requests`, `no_cache_requests`, `longest_low_cache_streak`, `recovered_next_request` (low-cache requests followed by one at least half cached), `largest_input`, `first_request_of_conversation` (`included`, `low_cache`), `images_recorded` and `requests_after_images` (`null` when the reader cannot observe images) |
+| `run_start` | The run's first request, apart (D146): `kind` `new_conversation` (no cache of the conversation can serve it) or `resumed_conversation` (the first after the conversation waited, typically while Claude coordinated), `pause_seconds` (time since the conversation's previous request; `null` for a new one), `ref`, `at`, `input_total`, `input_uncached`, `cached_share`, `low_cache`, `severe` |
+| `within_run` | The run's requests after its first: `requests`, `input_total`, `input_uncached`, `hit_rate`, `low_cache_requests`, `severe_low_cache_requests`, `low_cache_input_uncached`, `images_recorded`, `requests_after_images` |
 | `low_cache_requests[]` | The run's low-cache requests (at most 20; all in `cache_requests.jsonl`): `seq`, `ref`, `at`, `model`, the figures, `cached_share`, `seconds_since_previous`, `input_change`, `preceding_tools`, `preceding_images`, `after_compaction`, `low_cache_streak`, `next_cached_share`, and `observed[]`: the facts the records show beside it, never a cause |
-| `accounting_check` | `match`, `mismatch` (with `differences`; also a warning) or `not_checked`: whether the run's requests add up to `token_accounting.run`. A mismatch is reported, never corrected |
-| `unavailable` | Fields the CLI's records cannot give, with the reason: always `cause` (the records do not say why an input was or was not cached); Neon `after_compaction` (agy records no compaction); Codex `preceding_images` (images are inside messages and tool output, which are not read) and `in_run` (decided by time) |
+| `accounting_check` | `match`, `mismatch` (with `differences`; also a warning) or `not_checked`: whether the run's requests add up to `token_accounting.run`. A mismatch is reported, never corrected. When one request recorded immediately before a context compaction accounts for it exactly, `explained_by` names it (`kind` `compaction_request`, its counts) and the warning says so apart (D144, D149: `codex exec` leaves that request out of the totals it reports, also in later continuations) |
+| `unavailable` | Fields the CLI's records cannot give, with the reason: always `cause` (the records do not say why an input was or was not cached); Neon `after_compaction` (agy records no compaction); Codex `in_run` (decided by time) |
 | `notes`, `requests_file` | What the reader noticed (unparsed lines, duplicate or other threads' records, requests without counts); the run's `cache_requests.jsonl` |
 
 The figures are operational observations: they do not correspond directly to subscription usage or to

@@ -41,8 +41,14 @@ live tests, **documented** by agy, **assumed** (not verified).
   request step carries `input_tokens` (uncached), `cache_read_tokens` and `output_tokens`, zero written
   as 0 (all 501 requests of the 20 conversations then recorded, 1.5.30–1.6.1); the reader also takes
   each step's time and model, the names of the previous request's tool calls, and the number of
-  `media` items (images) and user messages since then; never content, thinking or tool arguments. agy
-  records no compaction. In Round 4 (1.6.1), three requests late in a long conversation had 0–14% of
+  image `media` items (`mime_type` `image/*`; keys `mime_type` and `uri`) and user messages since then;
+  never content, thinking or tool arguments. agy records no compaction. Within a run, 9 of 463 requests
+  were low-cache; at run starts after a pause of a minute or more, 9 of 18 (all severely), so the
+  diagnostics report a run's first request apart (`run_start`, D146).
+- Images reach the model at most 2000 pixels a side (agy changelog; confirmed on the recorded
+  transcripts: no media item over 2000, 29 at exactly 2000, from renders up to 3132 wide); large PNGs
+  may be sent as JPEG. A 3840 x 2160 render reaches Neon at about 2000 x 1125: for detail, an element
+  capture (D147). In Round 4 (1.6.1), three requests late in a long conversation had 0–14% of
   their input cached and made 1,192,368 of the turn's 1,300,392 uncached tokens; the cause is
   unverified (docs/assessments/2026-12-19-round4-task-status-and-cache.md).
 - Cost: every first prompt carries about 11,000 tokens of agy's own instructions, plus the charter
