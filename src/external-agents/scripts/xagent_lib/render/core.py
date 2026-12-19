@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -27,7 +28,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import (
-    MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_LISTED, MAX_SERVED_FILE_BYTES, MAX_SERVED_FILES,
+    MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_LISTED, MAX_SERVED_FILE_BYTES, MAX_SERVED_FILES,
     MAX_SERVED_TOTAL_BYTES, MAX_TEXT, MAX_TOTAL_IMAGE_BYTES, PAGE_HOST, PAGE_ORIGIN,
 )
 from .browser import Browser, BrowserError, CdpError
@@ -49,7 +50,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 CAPTURE_JS = r"""(() => {
-  const sel = %s, max = %d, mode = %s, maxSide = %d;
+  const sel = %s, max = %d, mode = %s, maxSide = %d, maxPixels = %d;
   let els;
   try { els = Array.from(document.querySelectorAll(sel)); }
   catch (e) { return {error: String(e && e.message || e)}; }
@@ -58,7 +59,8 @@ CAPTURE_JS = r"""(() => {
   const items = els.slice(0, max).map(e => {
     const label = String(e.id || e.getAttribute('aria-label') || e.getAttribute('title') || '').slice(0, 80);
     if (mode === 'canvas') {
-      if (e.width > maxSide || e.height > maxSide) return {label, width: e.width, height: e.height, error: 'too_large'};
+      if (e.width > maxSide || e.height > maxSide || e.width * e.height > maxPixels)
+        return {label, width: e.width, height: e.height, error: 'too_large'};
       if (!e.width || !e.height) return {label, width: e.width, height: e.height, error: 'empty canvas'};
       try { return {label, width: e.width, height: e.height, data: e.toDataURL('image/png')}; }
       catch (x) { return {label, width: e.width, height: e.height, error: String(x && x.message || x)}; }
@@ -291,7 +293,8 @@ class _Render:
             return [{"label": None, "png": base64.b64decode(data)}]
         world = call("Page.createIsolatedWorld", {"frameId": frame_id, "worldName": "dcgg-render"},
                      session)["executionContextId"]
-        script = CAPTURE_JS % (json.dumps(req.selector), req.max_images, json.dumps(req.capture), MAX_IMAGE_SIDE)
+        script = CAPTURE_JS % (json.dumps(req.selector), req.max_images, json.dumps(req.capture), MAX_IMAGE_SIDE,
+                               MAX_IMAGE_PIXELS)
         reply = call("Runtime.evaluate", {"expression": script, "contextId": world, "returnByValue": True}, session)
         if reply.get("exceptionDetails"):
             raise RenderFailure("capture_failed", clean(reply["exceptionDetails"].get("text", "script error")))
@@ -319,6 +322,13 @@ class _Render:
                 w, h = float(item.get("width") or 0), float(item.get("height") or 0)
                 if w < 1 or h < 1:
                     raise RenderFailure("capture_failed", f"element {label or len(images) + 1} has no visible size")
+                # The page decides an element's size, and the capture may reach beyond the viewport: check
+                # the image it would give before Edge renders it (D147).
+                dw, dh = math.ceil(w * req.scale), math.ceil(h * req.scale)
+                if dw > MAX_IMAGE_SIDE or dh > MAX_IMAGE_SIDE or dw * dh > MAX_IMAGE_PIXELS:
+                    raise RenderFailure("too_large", f"element {label or len(images) + 1} would give a {dw}x{dh} "
+                                                     f"image at scale {req.scale}: over the limits ({MAX_IMAGE_SIDE} "
+                                                     f"pixels a side, {MAX_IMAGE_PIXELS:,} in all); not captured")
                 clip = {"x": float(item["x"]), "y": float(item["y"]), "width": w, "height": h, "scale": 1}
                 data = call("Page.captureScreenshot", {"format": "png", "clip": clip, "captureBeyondViewport": True,
                                                        "fromSurface": True}, session)["data"]
@@ -345,9 +355,11 @@ def render(req: RenderRequest, out_dir: Path, *, cancelled: Callable[[], bool] =
             width, height = png_size(image["png"])
             size = len(image["png"])
             total += size
-            if width > MAX_IMAGE_SIDE or height > MAX_IMAGE_SIDE or size > MAX_IMAGE_BYTES or total > MAX_TOTAL_IMAGE_BYTES:
+            if (width > MAX_IMAGE_SIDE or height > MAX_IMAGE_SIDE or width * height > MAX_IMAGE_PIXELS
+                    or size > MAX_IMAGE_BYTES or total > MAX_TOTAL_IMAGE_BYTES):
                 raise RenderFailure("too_large", f"image {n} is {width}x{height}, {size:,} bytes: over the limits "
-                                                 f"({MAX_IMAGE_SIDE} px a side, {MAX_IMAGE_BYTES:,} bytes, "
+                                                 f"({MAX_IMAGE_SIDE} px a side, {MAX_IMAGE_PIXELS:,} pixels, "
+                                                 f"{MAX_IMAGE_BYTES:,} bytes, "
                                                  f"{MAX_TOTAL_IMAGE_BYTES:,} bytes in all)")
             images.append({"file": f"{req.request_id}-{n}.png", "width": width, "height": height, "bytes": size,
                            "sha256": hashlib.sha256(image["png"]).hexdigest(), "label": image["label"],

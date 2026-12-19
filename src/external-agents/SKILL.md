@@ -136,7 +136,10 @@ sandbox, and tells the agent how to request renders; it inspects the PNG images 
 The broker and its folder `.dcgg-render/` are infrastructure: they exist only during the run, are not
 deliverables and are left out of change attribution. You render with `render` under the same checks
 and isolation. The result's `render` field summarises the run's requests; refused or failed ones are
-in its `render.jsonl`. Details: [reference/adapter.md](reference/adapter.md), "Rendering".
+in its `render.jsonl`. Sizes go up to 3840 x 2160 in either orientation (default 1280 x 800); an image
+is at most 4096 pixels a side, scale included. A rendered image may reach a model smaller than it was
+rendered (agy: at most 2000 pixels a side; Codex: 4K unreduced): for detail, capture the element to
+inspect. Details: [reference/adapter.md](reference/adapter.md), "Rendering".
 
 **Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
 in which the skill was loaded. A background run that ends after that turn is handled in a new turn,

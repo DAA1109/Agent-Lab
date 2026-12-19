@@ -33,8 +33,9 @@ from pathlib import Path
 from typing import Callable
 
 from . import (
-    CLIENT_NAME, HEARTBEAT_S, MAX_IMAGES, MAX_PENDING, MAX_REQUEST_BYTES, MAX_REQUESTS_PER_RUN, MAX_TIMEOUT_S,
-    MAX_WAIT_MS, POLL_S, PROTOCOL, SPOOL_DIRNAME, SPOOL_ENV, STALE_HEARTBEAT_S, TICKET_ENV,
+    CLIENT_NAME, HEARTBEAT_S, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_PENDING, MAX_REQUEST_BYTES,
+    MAX_REQUESTS_PER_RUN, MAX_TIMEOUT_S, MAX_VIEWPORT_AREA, MAX_WAIT_MS, POLL_S, PROTOCOL, SPOOL_DIRNAME, SPOOL_ENV,
+    STALE_HEARTBEAT_S, TICKET_ENV, VIEWPORT_MAX, VIEWPORT_MIN,
 )
 from . import core
 from .browser import age_s, remove_tree, sweep_profiles
@@ -180,7 +181,9 @@ class Broker:
                 "state": self.state, "pending": pending, "heartbeat_unix": time.time(), "heartbeat_at": now_iso(),
                 "stale_after_s": STALE_HEARTBEAT_S,
                 "limits": {"max_pending": MAX_PENDING, "max_timeout_s": MAX_TIMEOUT_S, "max_wait_ms": MAX_WAIT_MS,
-                           "max_images": MAX_IMAGES}}
+                           "max_images": MAX_IMAGES, "viewport": [VIEWPORT_MIN, VIEWPORT_MAX],
+                           "max_viewport_area": MAX_VIEWPORT_AREA, "max_image_side": MAX_IMAGE_SIDE,
+                           "max_image_pixels": MAX_IMAGE_PIXELS}}
         write_atomic(self.spool / "broker.json", json.dumps(beat, indent=1).encode("utf-8"))
 
     def _heartbeat(self) -> None:

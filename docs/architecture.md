@@ -483,6 +483,15 @@ agent CLI (sandbox)                       xagent process (outside the sandbox)
   trusted code that walks them one component at a time: network and device paths are refused before
   anything is opened, each link's target is checked before it is followed, and a page's file path is
   checked as text inside the root first. Render spools are never served (D133, D135).
+- **Sizes and the device-pixel ceiling** (0.11.0, D147). The viewport is 64-3840 CSS pixels a side and
+  at most 3840 x 2160 in area (4K UHD in either orientation; 0.10.0: 2048 a side); the default 1280 x 800
+  is unchanged. Every image is bounded in device pixels (CSS size x scale): 4096 a side and 4096 x 4096
+  in all, 0.10.0's maximum, so the wider viewport added no larger image and no scale or combination of
+  sides passes it. The order of the checks puts the cheap ones first: signature, then numbers (the
+  viewport's device pixels included), then paths; an element or canvas is checked before it is
+  captured, every PNG after. What the model sees can be smaller than what was rendered: agy presents
+  images at most 2000 pixels a side, Codex 0.178.0 passes 3840 x 2160 unreduced (adapter reference,
+  "Rendering"); element captures are the means for detail.
 - **Isolation of the browser** (measured, test report §3). Chromium's sandbox stays on (renderers run
   at untrusted integrity). DevTools runs over anonymous pipes. Three network layers: the page origin
   `https://dcgg-render.invalid/` is served by the core from the root only, and its Content Security

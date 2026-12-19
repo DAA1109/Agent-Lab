@@ -125,10 +125,31 @@ own tools. It exists only for that run: no service, listener or autostart.
   spool, which other agents in the shared workspace can read. An unsigned, wrongly signed or altered
   request is refused (`ticket_refused`); a request that carries a `ticket` field is invalid. The
   folder name proves nothing.
-- **Checks (the broker's own; the client is untrusted):** known fields only, request id, page type
-  (`.html .htm .xhtml .svg`), page and root inside the workspace or an authorised directory after
-  resolving links and junctions, no device or UNC paths, bounds (viewport 64-2048, scale 1 or 2, wait
-  up to 20 s, timeout 5-120 s, at most 16 images, 16 KiB per request, 16 pending, 1,000 per run).
+- **Checks (the broker's own; the client is untrusted), in this order:** the signature; known fields,
+  request id and bounds (viewport 64-3840 CSS pixels a side and at most 3840 x 2160 in area, so up to
+  4K UHD in either orientation; scale 1 or 2; wait up to 20 s, timeout 5-120 s, at most 16 images, 16
+  KiB per request, 16 pending, 1,000 per run); only then the page type (`.html .htm .xhtml .svg`) and
+  page and root inside the workspace or an authorised directory after resolving links and junctions,
+  no device or UNC paths. An oversized request is refused before any path is resolved or a browser
+  started.
+- **Image size (0.11.0, D147):** any image is at most 4096 device pixels a side and 4096 x 4096 in all,
+  the size x scale of the viewport included: 3840 x 2160 at scale 1 and 1920 x 1080 at scale 2 both give
+  3840 x 2160; 3840 x 2160 at scale 2 (7680 x 4320) is refused. The ceiling is 0.10.0's maximum (2048 x
+  2048 at scale 2), so raising the viewport limit added no larger image. An element or canvas is checked
+  against it before it is captured (an element's size is the page's, and its capture may reach beyond
+  the viewport), and every PNG after. Measured on this machine (Edge 159, the Monitor's concept page;
+  2026-12-19): 3840 x 2160 in about 1.8 s, peak browser memory about 440 MB, PNG about 0.7 MB (1920 x
+  1080: 1.6 s, 365 MB, 0.45 MB); a worst-case noise page 4-6 s, 0.7 GB, 6 MB; the ceiling itself
+  (4096 x 4096) 7.5 s, 1.1 GB, 11.7 MB. Three 4K renders at once: about 2 s each.
+- **Rendered size and the size the model sees:** the broker renders at the requested size; each
+  agent's image tool may present a large image smaller. Codex CLI 0.178.0 (source, with gpt-6.3-astra's
+  model flags; not observed live): images go to the model in its original-detail mode, at most 6000
+  pixels a side and 10,000 patches of 32 x 32 pixels, so 3840 x 2160 (8,160 patches) arrives
+  unresized and 4096 x 4096 is reduced to about 3200 a side. agy (changelog; confirmed on the recorded
+  transcripts: 223 media items, none over 2000 pixels a side, 29 at exactly 2000, from renders up to
+  3132 pixels wide): at most 2000 pixels a side, large PNGs possibly sent as JPEG; a 3840 x 2160 render
+  reaches Neon at about 2000 x 1125. For detail, capture the part to inspect (`--capture element
+  --selector ...`) at the same viewport: an element up to 2000 pixels a side reaches both unreduced.
 - **Files a page may load:** only files inside the root, checked as text before anything is opened
   and again after resolving links; never a name with `:`, `..`, a device name or a render spool
   (`.dcgg-render`, in any letter case). Resolving any path walks it one component at a time and never

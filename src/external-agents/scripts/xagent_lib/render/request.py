@@ -2,9 +2,10 @@
 
 The broker treats a request as untrusted input: it was written by a process in the workspace, which
 may have changed the client it was given. Every field is checked here, on the host side, with
-trusted code: known keys only, bounded numbers, a page and a root folder that resolve (through
-junctions and symbolic links) inside the run's workspace or its authorised directories, and, for
-the broker, a signature made with the run's ticket (an HMAC over the request). The ticket reaches
+trusted code, in this order: for the broker, a signature made with the run's ticket (an HMAC over the
+request); known keys and bounded numbers (the viewport also by the device pixels it gives, D147); and
+only then a page and a root folder that resolve (through junctions and symbolic links) inside the
+run's workspace or its authorised directories. The ticket reaches
 only the agent of that run, through its environment; it is never written into the shared spool.
 
 Resolving a path never makes the host open a network or device path: such paths are refused before
@@ -24,9 +25,10 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from . import (
-    CAPTURES, DEFAULT_TIMEOUT_S, DEFAULT_VIEWPORT, DEFAULT_WAIT_MS, MAX_IMAGES, MAX_PATH_CHARS, MAX_QUERY_CHARS,
-    MAX_REQUEST_BYTES, MAX_SELECTOR_CHARS, MAX_TIMEOUT_S, MAX_WAIT_MS, MIN_TIMEOUT_S, PAGE_ORIGIN, PAGE_SUFFIXES,
-    PROTOCOL, SCALES, SPOOL_DIRNAME, VIEWPORT_MAX, VIEWPORT_MIN,
+    CAPTURES, DEFAULT_TIMEOUT_S, DEFAULT_VIEWPORT, DEFAULT_WAIT_MS, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES,
+    MAX_PATH_CHARS, MAX_QUERY_CHARS, MAX_REQUEST_BYTES, MAX_SELECTOR_CHARS, MAX_TIMEOUT_S, MAX_VIEWPORT_AREA,
+    MAX_WAIT_MS, MIN_TIMEOUT_S, PAGE_ORIGIN, PAGE_SUFFIXES, PROTOCOL, SCALES, SPOOL_DIRNAME, VIEWPORT_MAX,
+    VIEWPORT_MIN,
 )
 
 REQUEST_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -319,6 +321,24 @@ def served_file(root: Path, url_path: str) -> tuple[Path | None, str | None]:
     return resolved, None
 
 
+def device_size(width: int, height: int, scale: int) -> tuple[int, int]:
+    """The image a viewport gives, in device pixels."""
+    return width * scale, height * scale
+
+
+def check_size(width: int, height: int, scale: int) -> None:
+    """The viewport's bounds (D147): CSS sides and area, then the device pixels its image would have,
+    so that no scale or combination of sides exceeds MAX_IMAGE_SIDE or MAX_IMAGE_PIXELS."""
+    if width * height > MAX_VIEWPORT_AREA:
+        raise RequestError("limit_exceeded", f"viewport {width}x{height} is {width * height:,} CSS pixels: at most "
+                                             f"{MAX_VIEWPORT_AREA:,} (3840x2160 in either orientation)")
+    dw, dh = device_size(width, height, scale)
+    if dw > MAX_IMAGE_SIDE or dh > MAX_IMAGE_SIDE or dw * dh > MAX_IMAGE_PIXELS:
+        raise RequestError("limit_exceeded", f"viewport {width}x{height} at scale {scale} gives a {dw}x{dh} image: at "
+                                             f"most {MAX_IMAGE_SIDE} pixels a side and {MAX_IMAGE_PIXELS:,} in all "
+                                             "(use scale 1, a smaller viewport, or an element capture)")
+
+
 def _int(value: object, what: str, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise RequestError("invalid_request", f"{what} must be a whole number")
@@ -348,8 +368,7 @@ def validate(raw: object, *, workspace: Path, allowed_roots: list[Path], expecte
                 mac, request_mac(expected_ticket, raw)):
             raise RequestError("ticket_refused", "the request is not signed with this run's ticket "
                                                  "(DCGG_RENDER_TICKET): only the run's own agent may use its broker")
-    root = resolve_root(raw.get("root"), workspace, allowed_roots)
-    page, url_path = resolve_page(raw.get("page"), root)
+    # The numbers first: an oversized or invalid request is refused before any path is resolved.
     query = raw.get("query") or ""
     if not isinstance(query, str) or len(query) > MAX_QUERY_CHARS or not QUERY_RE.match(query):
         raise RequestError("invalid_request", f"query must be a URL query string of at most {MAX_QUERY_CHARS} "
@@ -363,6 +382,7 @@ def validate(raw: object, *, workspace: Path, allowed_roots: list[Path], expecte
     scale = raw.get("scale", 1)
     if isinstance(scale, bool) or scale not in SCALES:
         raise RequestError("limit_exceeded", f"scale must be one of {', '.join(map(str, SCALES))}")
+    check_size(width, height, scale)
     wait_ms = _int(raw.get("wait_ms", DEFAULT_WAIT_MS), "wait_ms", 0, MAX_WAIT_MS)
     timeout_s = _int(raw.get("timeout_s", DEFAULT_TIMEOUT_S), "timeout_s", MIN_TIMEOUT_S, MAX_TIMEOUT_S)
     if wait_ms / 1000 >= timeout_s:
@@ -381,6 +401,8 @@ def validate(raw: object, *, workspace: Path, allowed_roots: list[Path], expecte
             raise RequestError("invalid_request", f"capture {capture!r} needs a CSS selector of at most "
                                                   f"{MAX_SELECTOR_CHARS} characters")
         max_images = _int(raw.get("max_images", 1), "max_images", 1, MAX_IMAGES)
+    root = resolve_root(raw.get("root"), workspace, allowed_roots)
+    page, url_path = resolve_page(raw.get("page"), root)
     return RenderRequest(request_id=request_id, root=root, page=page, url_path=url_path, query=query,
                          viewport=(width, height), scale=scale, wait_ms=wait_ms, capture=capture,
                          selector=selector, max_images=max_images, timeout_s=timeout_s)
