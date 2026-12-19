@@ -253,6 +253,16 @@ user sets them, pass `--usage-alert TOKENS` (review) or `--usage-limit TOKENS` (
 threshold raised on a continuation applies from that run on: it does not replace the note for the
 continuation that raises it.
 
+**Cache diagnostics.** `cache_diagnostics` (0.11.0) reads, after each run and read-only, how much of
+each model request's input the provider's cache supplied: the request count, cached and uncached input,
+the token-weighted hit rate, the **low-cache requests** (under half of the input cached; severely, under
+a tenth), the uncached input of those requests, and output, for the run and the conversation, with
+unavailable fields marked. When you review a usage alert, consider whether low cache use contributed
+materially (the alert's `cache` and its last sentence give the share); say so in your assessment and
+report. A low-cache request is an observation, not a confirmed cache failure: name no cause the records
+do not show. Nothing is subtracted from the threshold figures, and none of it is a cost or quota measure
+or corresponds directly to subscription usage.
+
 Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
 permission interruption, execution failure and retry.
 

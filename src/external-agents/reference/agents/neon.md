@@ -37,6 +37,14 @@ live tests, **documented** by agy, **assumed** (not verified).
   neither; observed in 47 usage objects of 1.5.30–1.5.32: `total_tokens = input + output`, cache reads
   up to 45 times the input, thinking never above output). The result equals agy's `total_tokens`.
   Unvalidated for agy 1.6.0.
+- Cache diagnostics (`cache_diagnostics`, 0.11.0): read-only from the conversation's transcript. Each
+  request step carries `input_tokens` (uncached), `cache_read_tokens` and `output_tokens`, zero written
+  as 0 (all 501 requests of the 20 conversations then recorded, 1.5.30–1.6.1); the reader also takes
+  each step's time and model, the names of the previous request's tool calls, and the number of
+  `media` items (images) and user messages since then; never content, thinking or tool arguments. agy
+  records no compaction. In Round 4 (1.6.1), three requests late in a long conversation had 0–14% of
+  their input cached and made 1,192,368 of the turn's 1,300,392 uncached tokens; the cause is
+  unverified (docs/assessments/2026-12-19-round4-task-status-and-cache.md).
 - Cost: every first prompt carries about 11,000 tokens of agy's own instructions, plus the charter
   (about 2,500 tokens). Even trivial runs take 7–30 s (observed).
 

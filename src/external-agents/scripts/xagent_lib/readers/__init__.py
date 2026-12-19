@@ -21,6 +21,10 @@ usage is the descendant's cumulative usage object over its whole conversation, w
 the parent's usage object, so the driver's UsageSemantics applies to it; None when unknown.
 included_in_parent: True for descendants whose usage the CLI already counts in the parent's figures
 (they must not be added again).
+
+codex_threads also reads a conversation's own (main-thread) model requests for the cache diagnostics
+(0.11.0, cache.py): read_thread_requests, in the request shape documented there. agy's equivalent is
+drivers/agy_transcript.read_requests, next to the transcript reading it shares its format with.
 """
 
 NONE, COMPLETE, PARTIAL, UNKNOWN = "none", "complete", "partial", "unknown"

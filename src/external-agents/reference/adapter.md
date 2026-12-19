@@ -161,6 +161,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
     brief.md  prompt.md  invocation.json  stdout.raw  stdout.times.jsonl  stderr.txt  response.md  result.json
     last_message.md                      (codex: the CLI's own copy of the final message)
     render.jsonl                         (--render: one line per render request, refused ones included)
+    cache_requests.jsonl                 (0.11.0: the run's model requests with their cache figures, when readable)
 <records>/render/direct.jsonl             Claude's direct renders (xagent render)
 <records>/policy/baseline.json            the reviewed policy state
 <records>/policy/reviews.jsonl            one line per consistency review
@@ -241,14 +242,43 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `token_accounting.subagents` | The conversation's native subagents, read after the run from the CLI's own records (`null`: not read, for example no conversation): `reader`, `validated_cli_versions`, **`status`** (`none`: none recorded; `complete`; `partial`: some usage unknown, or activity the reader cannot account for, such as agy's `run_workflow`; `unknown`: the records could not be read), `count`, `counted`, `unknown_usage`, `children_in_provider_totals` (neon: whether agy's own totals already include them, checked against the parent's transcript: `false`, `true` or `null`), `previous_run_id`, `run` and `conversation` (sums, same fields as above), `children[]` (`id`, `parent_id`, `depth`, `kind`, `name` with `name_basis`, `type`, `model`, `model_requested`, `effort`, `usage_status`, `usage` (the CLI's own cumulative figures), `cumulative` and `run` (normalised; `run` is its growth since the previous run's reading, `run_basis` says which), `requests`, `duplicate_records`, `included_in_parent`, `notes`) and `notes`. Read-only; never prompts, replies, account identifiers or quota details |
 | `token_accounting.combined` | The agent's own figures plus its subagents': `run` and `conversation` (same fields, with `parent_threshold_tokens`, `subagent_threshold_tokens` and `complete`), `subagent_status`, **`lower_bound`** (true when a subagent's usage, or this run's own, is unknown: the true figure is higher) and `notes`. The thresholds and the chain's `threshold_tokens` use these figures |
 | `codex` | codex only: `thread_id`, `sign_in`, `model_check`, `effort {requested, effective: null}`, `usage_basis`, `turns[]`, `subagents[]`, `subagent_activity`, `todo_list`, `last_message_file`. See reference/agents/codex.md |
+| `cache_diagnostics` | 0.11.0, read-only (`xagent.cache/1`, below). `null` when the run failed before its CLI's records could be read |
 | `render` | 0.10.0. `null` without `--render`; `{requested: true, enabled: null, log}` when the run failed before its result could include the broker's summary (a retry keeps rendering). Otherwise the broker's summary: `enabled`, `protocol`, `spool`, `spool_removed`, `started`, `requests`, `rendered`, `failed`, `refused`, `cancelled`, `images`, `browser`, `log` (the run's `render.jsonl`) and `warnings` (also in the run's `warnings`, prefixed "render broker:"). `invocation.json` records the plan (`python`, `browser`, `spool`); the ticket is never recorded |
 | `timing` | `started`, `wall_s`, `agent_s`, `num_turns`, `agent_s_scope` |
 | `chain` | Totals over the task's chain: `root_run_id`, `runs`, `total_tokens` (the CLIs' own figures summed), `threshold_tokens` and `threshold_unknown_runs` (runs whose own figure is unknown, including earlier runs recorded before 0.9.0), `wall_s`, `same_error_runs`, `requirement_repeats`, `no_progress_runs` |
-| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain` (thresholds in the registry's `coordination`), and from 0.10.0 `usage_review` or `usage_limit` (`{kind, tokens, threshold, detail}`: the combined conversation figure, else the agent's own, else the chain's, at or above the review threshold, `conversation_threshold_tokens` or `--usage-alert`, or the approval threshold, `conversation_limit_tokens` or `--usage-limit`). Records before 0.10.0 carry `high_usage`, the single tier of 0.9.0 |
+| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain` (thresholds in the registry's `coordination`), and from 0.10.0 `usage_review` or `usage_limit` (`{kind, tokens, threshold, detail}`, from 0.11.0 also `cache`: the conversation's `low_cache_requests`, `severe_low_cache_requests`, `low_cache_input_uncached`, its `share_of_threshold_tokens`, `hit_rate`, `requests` and `scope`, or `null`; the figure itself is unchanged: the combined conversation figure, else the agent's own, else the chain's, at or above the review threshold, `conversation_threshold_tokens` or `--usage-alert`, or the approval threshold, `conversation_limit_tokens` or `--usage-limit`). Records before 0.10.0 carry `high_usage`, the single tier of 0.9.0 |
 | `compatibility` | `{observed, validated[], status: validated|unvalidated|unknown, recommended_checks[]}` against the registry's validated CLI versions |
 | `versions` | `xagent`, `agent_cli`, `charter {version, sha256}`, `policy {status, baseline_reviewed_at, sources}` |
 | `leftover_processes[]` | Processes the agent CLI left running, and what was done with them |
 | `run_dir`, `warnings[]` | Record folder; non-blocking observations |
+
+### Cache diagnostics (`cache_diagnostics`, `xagent.cache/1`, 0.11.0)
+
+After each run, xagent reads the conversation's own model requests from the agent CLI's records,
+read-only: Neon's `transcript.jsonl` (usage counts of each request step, its time, model and the names of
+the previous request's tool calls, the number of media items and user messages since then; the run's
+requests are those after the line offset recorded before the run), Codex's main-thread rollout, found
+through `state_5.sqlite` and only within `CODEX_HOME/sessions` (`token_usage_record` usage, counted once
+per `response_id`, with time, model and turn; `compacted` records, `task_started` events and tool-call
+names, recognised from the start of the line, so that messages, tool arguments and tool output are never
+decoded; the run's requests are those recorded from the moment the CLI was started). Native subagents'
+requests are not read. Each request's usage is normalised with the driver's usage semantics, as for
+`token_accounting`. Nothing is subtracted from `token_accounting`, and a reader that fails is reported,
+never allowed to fail the run.
+
+| Field | Meaning |
+|---|---|
+| `available`, `reader`, `source`, `validated_cli_versions`, `status` | Whether per-request records were read, by which reader, from what; `status` `complete`, `partial` or (with `available: false` and a `reason`) `unknown` |
+| `granularity`, `scope`, `run_requests` | `request`; the agent's own conversation; how the run's requests were told apart (`basis`: the reader's record position, or `time` with `from`) |
+| `low_cache_share`, `severe_share`, `definition` | 0.5 and 0.1; what a low-cache request is: less than half (severe: a tenth) of the input read from the cache. An observation, not a confirmed cache failure |
+| `run`, `conversation` | `requests`, `requests_with_usage`, `input_total`, `input_cached`, `input_uncached`, `output`, `threshold_tokens` (as in `token_accounting`), **`hit_rate`** (token-weighted: cached over all input), `low_cache_requests`, `low_cache_input_uncached`, `low_cache_share_of_uncached`, `severe_low_cache_requests`, `no_cache_requests`, `longest_low_cache_streak`, `recovered_next_request` (low-cache requests followed by one at least half cached), `largest_input`, `first_request_of_conversation` (`included`, `low_cache`) |
+| `low_cache_requests[]` | The run's low-cache requests (at most 20; all in `cache_requests.jsonl`): `seq`, `ref`, `at`, `model`, the figures, `cached_share`, `seconds_since_previous`, `input_change`, `preceding_tools`, `preceding_images`, `after_compaction`, `low_cache_streak`, `next_cached_share`, and `observed[]`: the facts the records show beside it, never a cause |
+| `accounting_check` | `match`, `mismatch` (with `differences`; also a warning) or `not_checked`: whether the run's requests add up to `token_accounting.run`. A mismatch is reported, never corrected |
+| `unavailable` | Fields the CLI's records cannot give, with the reason: always `cause` (the records do not say why an input was or was not cached); Neon `after_compaction` (agy records no compaction); Codex `preceding_images` (images are inside messages and tool output, which are not read) and `in_run` (decided by time) |
+| `notes`, `requests_file` | What the reader noticed (unparsed lines, duplicate or other threads' records, requests without counts); the run's `cache_requests.jsonl` |
+
+The figures are operational observations: they do not correspond directly to subscription usage or to
+a cost.
 
 ### Change attribution (`workspace_changes.attribution`, `xagent.attribution/2`)
 

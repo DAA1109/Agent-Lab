@@ -20,7 +20,8 @@ from pathlib import Path
 
 from ..common import XagentError, allowed_efforts, first_line
 from ..tokens import UsageSemantics
-from .base import FAILED, INTERRUPTED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
+from .base import (FAILED, INTERRUPTED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext,
+                   SubagentContext)
 from .codex_events import MAX_SAMPLES, read_stream
 
 
@@ -55,6 +56,13 @@ def classify_sign_in(text: str) -> str:
             if pattern.match(line.strip()):
                 return mode
     return "unknown"
+
+
+def codex_home(env: dict[str, str] | None) -> Path:
+    """The CODEX_HOME the agent CLI ran with (its environment; xagent's own when None)."""
+    environ = env if env is not None else os.environ
+    home = environ.get("CODEX_HOME") or str(Path.home() / ".codex")
+    return Path(os.path.expandvars(home)).expanduser()
 
 
 class CodexDriver(Driver):
@@ -172,9 +180,13 @@ class CodexDriver(Driver):
         """Spawned threads (and their descendants) from CODEX_HOME's state database and rollouts:
         the exec stream reports the main thread's usage only."""
         from ..readers.codex_threads import read_descendants
-        environ = ctx.env if ctx.env is not None else os.environ
-        home = environ.get("CODEX_HOME") or str(Path.home() / ".codex")
-        return read_descendants(Path(os.path.expandvars(home)).expanduser(), ctx.conversation_id)
+        return read_descendants(codex_home(ctx.env), ctx.conversation_id)
+
+    def read_requests(self, ctx: RequestContext) -> dict | None:
+        """The main thread's model requests from its rollout (cache diagnostics, 0.11.0); the run's are
+        found by time."""
+        from ..readers.codex_threads import read_thread_requests
+        return read_thread_requests(codex_home(ctx.env), ctx.conversation_id)
 
     # -- reading the stream --------------------------------------------------------------
 

@@ -98,6 +98,15 @@ From the `codex exec --json` event stream (live):
   Checked on the pilot's run `6860`: Dirac 15,250 and Confucius 4,517 threshold tokens, 59.3% of the
   combined 33,360 (145.4% more than the agent's own 13,593). A compressed rollout (`.jsonl.zst`), a missing rollout or a missing thread makes the
   reading `partial` or `unknown`, never a guess. Format validated on 0.178.0 only (source and records).
+- Cache diagnostics (`cache_diagnostics`, 0.11.0): read-only from the main thread's rollout, found
+  through `threads.rollout_path` and only within `CODEX_HOME/sessions`. Only `token_usage_record` lines
+  are decoded (usage, time, model, `turn_id`, `response_id`, each response once); `compacted` records,
+  `task_started` events and tool-call names are recognised from the first 400 characters of their line,
+  so messages, tool arguments and tool output are never decoded (layout checked on the 13 rollouts of
+  xagent's Codex conversations: every line starts with `timestamp` and `type`, and every tool call's
+  `name` lies in that span). The run's requests are those recorded from the moment the CLI started.
+  Images are not observable (they sit in messages and tool output); a `view_image` call shows among
+  the preceding tools.
 - `todo_list`, web searches (`transcript.web_searches`), tool errors, unknown event types (warned).
 - The final message is cross-checked against the `-o` last-message file.
 

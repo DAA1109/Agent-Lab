@@ -26,6 +26,7 @@ Other environment variables:
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import sqlite3
@@ -210,6 +211,94 @@ def record_threads(thread_id: str, children: dict[str, dict]) -> None:
                                                 usage["total_tokens"], CREATOR_ID, CREATOR_ID))
             con.execute("INSERT OR REPLACE INTO thread_spawn_edges VALUES (?, ?, 'open')", (thread_id, child))
     con.close()
+
+
+# Scenario "cache" (0.11.0): the main thread's own requests, as Codex CLI 0.178.0 records them in the
+# thread's rollout (each line {"timestamp", "type", "payload"}; usage per request in token_usage_record,
+# input_tokens including cached_input_tokens). One turn: a request (uncached on the first turn), a
+# command, a well-cached request, an image view and a compaction, a low-cache request (recorded twice
+# with the same response_id), another thread's record, then a recovered request.
+CACHE_TURN = [
+    ("first", {"input_tokens": 5000, "cached_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 40}),
+    ("tool", "exec"),
+    ("well", {"input_tokens": 7000, "cached_input_tokens": 6800, "output_tokens": 80, "reasoning_output_tokens": 30}),
+    ("tool", "view_image"),
+    ("compacted", None),
+    ("low", {"input_tokens": 4000, "cached_input_tokens": 500, "output_tokens": 60, "reasoning_output_tokens": 0}),
+    ("duplicate", None),
+    ("other_thread", {"input_tokens": 999, "cached_input_tokens": 0, "output_tokens": 9, "reasoning_output_tokens": 0}),
+    ("recovered", {"input_tokens": 4500, "cached_input_tokens": 4200, "output_tokens": 50, "reasoning_output_tokens": 10}),
+]
+LATER_FIRST = {"input_tokens": 6000, "cached_input_tokens": 5500, "output_tokens": 70, "reasoning_output_tokens": 20}
+
+
+def main_rollout(thread_id: str) -> Path | None:
+    """The main thread's rollout in CODEX_HOME/sessions, recorded as its threads row's rollout_path."""
+    home = os.environ.get("CODEX_HOME")
+    if not home:
+        return None
+    rollout = Path(home) / "sessions" / "2026" / "12" / "19" / f"rollout-2026-12-19T10-00-00-{thread_id}.jsonl"
+    rollout.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(Path(home) / "state_5.sqlite")
+    with con:
+        con.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(rollout), thread_id))
+    con.close()
+    return rollout
+
+
+def cache_turn(thread_id: str) -> dict:
+    """Append one turn's records to the main thread's rollout; returns the thread's cumulative usage
+    (the main thread's records, each response_id once), which codex exec reports."""
+    rollout = main_rollout(thread_id)
+    if rollout is None:
+        return dict(USAGE)
+    first_turn = not rollout.is_file()
+    stamp = lambda: datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    lines = [{"timestamp": stamp(), "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t"}},
+             {"timestamp": stamp(), "type": "response_item",
+              "payload": {"type": "message", "role": "user", "content": [{"type": "input_text",
+                                                                          "text": "SECRET-MESSAGE"}]}}]
+    turn = str(uuid.uuid4())
+    last_response = None
+    for kind, value in CACHE_TURN:
+        if kind == "tool":
+            call = str(uuid.uuid4())
+            lines.append({"timestamp": stamp(), "type": "response_item",
+                          "payload": {"type": "custom_tool_call", "status": "completed", "call_id": call,
+                                      "name": value, "input": "SECRET-ARGUMENT"}})
+            lines.append({"timestamp": stamp(), "type": "response_item",
+                          "payload": {"type": "custom_tool_call_output", "call_id": call, "output": "SECRET-OUTPUT"}})
+        elif kind == "compacted":
+            lines.append({"timestamp": stamp(), "type": "compacted",
+                          "payload": {"type": "additional_tools", "message": "SECRET-SUMMARY"}})
+        elif kind == "duplicate":
+            lines.append(dict(lines[last_response], timestamp=stamp()))
+        else:
+            usage = LATER_FIRST if (kind == "first" and not first_turn) else value
+            usage = {**usage, "cache_write_input_tokens": 0,
+                     "total_tokens": usage["input_tokens"] + usage["output_tokens"]}
+            lines.append({"timestamp": stamp(), "type": "token_usage_record",
+                          "payload": {"session_id": thread_id, "thread_id": "other" if kind == "other_thread"
+                                      else thread_id, "turn_id": turn, "root_turn_id": turn,
+                                      "response_id": str(uuid.uuid4()), "model": "gpt-6.3-astra", "usage": usage}})
+            if kind != "other_thread":
+                last_response = len(lines) - 1
+        time.sleep(0.002)
+    with rollout.open("a", encoding="utf-8", newline="\n") as fh:
+        for line in lines:
+            fh.write(json.dumps(line) + "\n")
+    totals: dict = {}
+    seen = set()
+    for line in rollout.read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        payload = record.get("payload") or {}
+        if record["type"] != "token_usage_record" or payload.get("thread_id") != thread_id \
+                or payload["response_id"] in seen:
+            continue
+        seen.add(payload["response_id"])
+        for k, v in payload["usage"].items():
+            totals[k] = totals.get(k, 0) + v
+    return totals
 
 
 def run_plan(s: Stream, plan: dict, thread_id: str) -> str:
@@ -426,6 +515,8 @@ def main() -> int:
         Path("feature.py").write_text("x = 1\n", encoding="utf-8")
         s.file_change([(str(Path.cwd() / "feature.py"), "add")])
         response = reply(files="- feature.py", requirements="- [handover] Please review and commit feature.py.")
+    elif scenario == "cache":
+        usage = cache_turn(thread_id)
     elif scenario == "plan":
         response = run_plan(s, json.loads(Path(os.environ["FAKE_CODEX_PLAN"]).read_text(encoding="utf-8")), thread_id)
     elif scenario == "resume":
