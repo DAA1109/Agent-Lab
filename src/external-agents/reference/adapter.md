@@ -28,11 +28,14 @@ run <agent> --brief-file PATH   Start a task in a new agent conversation.
     [--render]                  Give the agent a render broker for this run (0.10.0, H6; Windows,
                                 Microsoft Edge; needs --access develop): see "Rendering" below.
     [--no-charter]              Send the brief without the operating charter (diagnostics only).
+    [--background]              Background mode (0.11.0): the process exits 0 for success, success with
+                                limitations and needs input; see "Process exit status" below. Not inherited
+                                by continuations and retries: give it on each call that runs in the background.
     [--dry-run]                 Print the planned command; start nothing, write nothing, refuse nothing.
 
 continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT]
          [--usage-alert TOKENS] [--usage-limit TOKENS] [--usage-review TEXT] [--usage-approved TEXT]
-         [--render] [--dry-run]
+         [--render] [--background] [--dry-run]
     Follow-up in the same agent conversation. Model, effort, access, workspace and extra directories
     are inherited (and checked again against the registry). --add-dir grants further directories from now on; the follow-up announces them.
     Directories that Claude's settings (permissions.additionalDirectories) authorise now but did not
@@ -54,7 +57,7 @@ continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout 
     --render as for run; a continuation of a run that had a render broker gets one too (a new one).
 
 retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--usage-alert TOKENS] [--usage-limit TOKENS]
-      [--usage-review TEXT] [--usage-approved TEXT] [--render] [--dry-run]
+      [--usage-review TEXT] [--usage-approved TEXT] [--render] [--background] [--dry-run]
     Run a failed invocation again with its original brief: in the same conversation if it has one
     (purpose "retry", with the usage gate of continue), else as a fresh run. Directories as for continue: the run's own, --add-dir
     (for example one granted to another agent of the task meanwhile) and new ones from Claude's settings. Refused when the run did not fail, when the failure is
@@ -189,6 +192,29 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
 Handovers never affect the outcome.
 
+### Process exit status and semantic outcome (0.11.0)
+
+The codes above are the **semantic exit code**: the result's `exit_code`, with its `outcome`. It says
+what happened and what Claude does next, and it is the same in every mode. The **process exit status**
+is what the shell, and Claude Code's background-task notification, sees. Claude Code labels a
+background task "completed" only for 0 and "failed" for anything else, so a run that succeeded with
+limitations or needs Claude's input would be shown as failed (D140).
+
+| Semantic exit code | Process exit status, default | Process exit status, `--background` |
+|---|---|---|
+| 0 success, 10 success with limitations, 11 needs input | 0, 10, 11 | **0** |
+| 13 incomplete | 13 | 13 |
+| 2, 3, 12 refused before the run (usage, policy or usage gate, policy review) | same | same |
+| 1, 4–8 genuine failures (internal, CLI not found, timeout, CLI error, unreadable output, agent failure) | same | same |
+| 130 interrupted | 130 | 130 |
+
+`--background` changes only the process exit status. The result, `result.json` and `runs.jsonl` keep
+the semantic `exit_code`, `outcome`, requirements, limitations, governance information and alerts
+exactly as without it, and record the status in `process_exit` (`invocation.json` records
+`process_exit_mode`). A "completed" background task may therefore still need input (11), carry
+limitations (10) or raise a coordination alert: Claude reads the printed result and acts on it.
+Without `--background`, behaviour is unchanged.
+
 ## Result (`xagent.result/9`)
 
 `run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
@@ -198,7 +224,8 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | Field | Meaning |
 |---|---|
 | `run_id`, `parent_run_id`, `root_run_id`, `purpose`, `label` | Identity. `root_run_id`: the first run of the task's chain. `purpose`: `initial`, `follow-up`, `requirement-resolved`, `permission-resolved` or `retry` |
-| `outcome`, `exit_code`, `outcome_reasons[]` | See exit codes; reasons explain any outcome other than success |
+| `outcome`, `exit_code`, `outcome_reasons[]` | See exit codes; reasons explain any outcome other than success. `exit_code` is the semantic code, whatever the mode |
+| `process_exit` | 0.11.0: `{mode: standard or background, code[, note]}`: the process exit status this invocation used; `note` when it differs from `exit_code` (background mode with 10 or 11). Also printed for errors before a run |
 | `agent`, `driver`, `model`, `effort`, `access`, `workspace`, `add_dirs`, `inherited_dirs[]`, `inherit_dirs`, `transport` | What was run and how (`effort`: `null` for agents without a separate setting; `inherit_dirs`: `false` when the task began with `--no-inherit-dirs`, so continuations add no directories from Claude's settings; `transport`: `argv`, `file` or `stdin`) |
 | `conversation_id`, `agent_status`, `response` | From the agent CLI. On stdout the response is cut at 20,000 characters (`response_truncated`); `show --part response` gives it all |
 | `task_status` | From the reply's Status section: `completed`, `paused`, `partial`, `not_completed`, `unrecognised`, or `null` |

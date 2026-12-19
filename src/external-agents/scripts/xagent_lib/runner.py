@@ -17,7 +17,7 @@ from pathlib import Path
 from .common import (
     ERROR_EXIT, EXIT_INCOMPLETE, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS,
     RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, write_json,
+    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, process_exit, write_json,
     write_text_exact,
 )
 from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
@@ -112,6 +112,7 @@ class RunSpec:
     usage_limit: dict | None = None     # the same from --usage-limit (the approval tier); None: registry
     usage_gate: dict | None = None      # the continuation's usage check before the run (cli.usage_gate)
     render: bool = False                # run a render broker for this run (--render, H6)
+    exit_mode: str = "standard"         # process exit status: "standard" or "background" (--background, 0.11.0)
 
     @property
     def driver(self) -> Driver:
@@ -544,7 +545,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                     "usage_thresholds": {"review": alert_in_force(spec, "(dry run)"),
                                          "approval": limit_in_force(spec, "(dry run)")},
                     "argv": shown, "cwd": str(spec.workspace), "environment": env_record,
-                    "render": render_plan,
+                    "render": render_plan, "process_exit_mode": spec.exit_mode,
                     "run_dir": f"{run_dir} (not created in a dry run)"})
         return EXIT_OK
 
@@ -559,10 +560,13 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
         "render": render_plan,   # the broker's ticket is never recorded
+        "process_exit_mode": spec.exit_mode,
     })
     # Where to follow a run while it works (for example a background run): its records folder.
+    mode_note = ("; background mode: the process exits 0 for success, limitations or needs input, so act on the "
+                 "result's exit_code" if spec.exit_mode == "background" else "")
     sys.stderr.write(f"xagent: run {run_id} started ({spec.agent_name}, {spec.model}); output so far: "
-                     f"xagent show {run_id} --part stdout; records: {run_dir}\n")
+                     f"xagent show {run_id} --part stdout; records: {run_dir}{mode_note}\n")
     sys.stderr.flush()
     parent = spec.parent_result or {}
     base = {
@@ -599,10 +603,12 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     limits["conversation_threshold_tokens"] = alert_in_force(spec, base["run_id"])["tokens"]
     limits["conversation_limit_tokens"] = limit_in_force(spec, base["run_id"])["tokens"]
     result["chain"], result["coordination_alerts"] = chain_summary(spec.parent_result, result, limits)
+    # The semantic exit_code stays as decided; only the process exit status depends on the mode (D141).
+    result["process_exit"] = process_exit(result["exit_code"], spec.exit_mode)
     write_json(run_dir / "result.json", result)
     append_index(home, result)
     print_json(truncate_for_echo(result))
-    return result["exit_code"]
+    return result["process_exit"]["code"]
 
 
 def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, home: Path,

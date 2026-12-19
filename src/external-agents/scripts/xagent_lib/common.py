@@ -26,6 +26,29 @@ EXIT_AGENT_FAILED, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT = 8, 10, 11
 EXIT_POLICY_REVIEW, EXIT_INCOMPLETE = 12, 13
 EXIT_INTERRUPTED = 130
 
+# Process exit status (0.11.0, D140-D141). The semantic exit code (the result's exit_code) says what
+# happened and what Claude must do next. Claude Code's background-task notification knows only the
+# process exit status and calls every non-zero one "failed". In background mode (--background) the
+# process therefore exits 0 when the run produced a valid result and the agent's turn ended: success,
+# success with limitations and needs input. Every other code (incomplete work, refusals before the run,
+# genuine failures, interruptions) stays the process exit status in both modes, and the result keeps
+# the semantic code unchanged.
+EXIT_MODES = ("standard", "background")
+BACKGROUND_ZERO = frozenset({EXIT_OK, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT})
+_SEMANTIC_NAMES = {EXIT_OK: "success", EXIT_LIMITATIONS: "success with limitations", EXIT_NEEDS_INPUT: "needs input"}
+
+
+def process_exit(exit_code: int, mode: str) -> dict:
+    """The process exit status for a semantic exit code in an exit mode, as recorded in the result."""
+    code = EXIT_OK if mode == "background" and exit_code in BACKGROUND_ZERO else exit_code
+    out: dict = {"mode": mode, "code": code}
+    if code != exit_code:
+        out["note"] = (f"background mode: the process exited 0, but the semantic exit_code is {exit_code} "
+                       f"({_SEMANTIC_NAMES[exit_code]}): act on exit_code, outcome, requirements, limitations "
+                       "and coordination_alerts")
+    return out
+
+
 ERROR_EXIT = {
     "internal_error": EXIT_INTERNAL,
     "usage_error": EXIT_USAGE,
