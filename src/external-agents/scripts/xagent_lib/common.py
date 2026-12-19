@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.10.0"
-RESULT_SCHEMA = "xagent.result/9"
+XAGENT_VERSION = "0.11.0"
+RESULT_SCHEMA = "xagent.result/10"
 
 IS_WINDOWS = os.name == "nt"
 

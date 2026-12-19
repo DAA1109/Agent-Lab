@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.11.0: background exit mode, read-only cache diagnostics (2026-12-19, branch `status-cache-maintenance`)
+
+Harness maintenance authorised by the user after the round 4 follow-up investigation (D140). Branched
+from `permission-parity` (`b0c4b08`, 0.10.0 with the investigation record). No model call. Not merged
+and not installed: awaiting the user's review.
+
+- **Background exit mode** (D140 Option A, D141): `--background` on `run`, `continue` and `retry`. The
+  process then exits 0 for the semantic codes 0, 10 and 11 (a valid result, the agent's turn ended), so
+  Claude Code's background notification no longer calls such runs "failed"; incomplete work (13),
+  refusals before the run (2, 3, 12), genuine failures (1, 4-8) and interruption (130) keep their
+  non-zero status. The result's `exit_code`, outcome, requirements, limitations, governance and
+  coordination alerts are unchanged; the new field `process_exit` records the mode and the process
+  code. Without `--background` nothing changes. Continuations and retries do not inherit the mode.
+- **Cache diagnostics** (D140 item 3, D142): after each run, read-only from the CLI's own records,
+  the run's and the conversation's request count, cached and uncached input, output, token-weighted hit
+  rate, low-cache requests (under 50% cached) and their uncached input, severely low-cache requests
+  (under 10%), streaks and recovery, each low-cache request with the facts the records show beside it,
+  unavailable fields marked, and a check against `token_accounting.run` (`cache_diagnostics`,
+  `xagent.cache/1`; the run's requests in `cache_requests.jsonl`). Usage alerts carry the
+  conversation's low-cache context. Nothing is subtracted from the threshold figures; the H3 formula
+  and thresholds are unchanged. New module `cache`; request readers for agy (transcript) and Codex
+  (main-thread rollout: only usage records are decoded).
+- **Codex rollout paths of resumed threads** (D143): Codex records them in the Windows extended-length
+  form (`\\?\C:\...`), which the containment check did not recognise as inside `CODEX_HOME/sessions`,
+  so they were refused. They are now compared as the same location; paths outside stay refused. The
+  H3 subagent reader shares the check (none of its recorded readings was affected).
+- **Finding, not changed** (D144): the `codex exec` stream leaves the context-compaction request out of
+  the usage it reports, while the rollout's thread totals include it (both recorded compactions; 4,048
+  and 3,313 threshold tokens). Open for the user's decision.
+- Read-only replays: `tests/live/replay_exit_status.py` (process exit status of all recorded runs and
+  the 46 background notifications) and `tests/live/replay_cache.py` (all recorded conversations; the
+  passive cache study's tables, D145).
+- Result schema `xagent.result/10` (additive). Offline suite: 529 tests (43 new).
+
 ## 0.10.0: H7 directory access, H3 native subagent usage, H6 render broker (2026-12-18, branch `h7-h3-h6-maintenance`)
 
 Harness maintenance, authorised by the user after the H6/H7/observability assessment (D115-). Branched

@@ -108,7 +108,7 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | Module | Responsibility |
 |---|---|
 | `xagent.py` | Entry point only: puts its own folder first on `sys.path` (needed under `-I`), switches off bytecode writing, calls `cli.main` |
-| `common` | Constants, exit codes, `XagentError`, UTF-8 input/output helpers |
+| `common` | Constants, exit codes and the process exit status of each mode (0.11.0), `XagentError`, UTF-8 input/output helpers |
 | `drivers/` | Provider-specific invocation and output reading: `base` (the `Driver` interface and the normalised `AgentReport`), `agy` and `agy_transcript` (Neon), `codex` and `codex_events` (Codex), the `DRIVERS` registry |
 | `config` | Agent registry and operating charter |
 | `process` | Executable lookup, the agent's environment, Windows Job Object, `run_process` (stdin, output recorded as it arrives, interruption), the record of leftover processes |
@@ -119,7 +119,8 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `workspace` | Workspace parity: Claude's additional directories, the Environment section |
 | `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
 | `policy` | Governance consistency check (digests, baseline, review, diffs) and standing data authorisations |
-| `readers/` | Native subagents from each CLI's own records, read-only (0.10.0, H3): `codex_threads` (Codex's state database), `agy_children` (agy's child transcripts); reusable by the future Monitor (§9.1) |
+| `readers/` | Native subagents from each CLI's own records, read-only (0.10.0, H3): `codex_threads` (Codex's state database; from 0.11.0 also the main thread's own requests), `agy_children` (agy's child transcripts); reusable by the future Monitor (§9.1) |
+| `cache` | Read-only cache diagnostics (0.11.0, D142): the provider-neutral request shape, per-request figures by the driver's usage semantics, low-cache requests with the facts beside them, the check against the run's accounting, the usage alert's cache context; reusable by the future Monitor |
 | `render/` | The run-scoped render broker and Claude's direct renders (0.10.0, H6, §8.1): `request` (validation of untrusted requests), `browser` (headless Edge), `core` (one render), `broker` (the spool), `client` (the agent's side, copied into the spool), `integration` (its place in a run) |
 | `runner` | One run from specification to result, including the outcome decision |
 | `cli` | The commands |

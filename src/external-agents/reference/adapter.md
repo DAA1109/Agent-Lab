@@ -1,4 +1,4 @@
-# xagent command-line interface (version 0.10.0)
+# xagent command-line interface (version 0.11.0)
 
 Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`, from the Bash tool (Git Bash).
 Every command prints JSON on stdout in UTF-8 with `\n` line endings, except `show`, which prints the
@@ -216,11 +216,13 @@ exactly as without it, and record the status in `process_exit` (`invocation.json
 limitations (10) or raise a coordination alert: Claude reads the printed result and acts on it.
 Without `--background`, behaviour is unchanged.
 
-## Result (`xagent.result/9`)
+## Result (`xagent.result/10`)
 
 `run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
 Errors found before a run starts (usage, policy, registry, consistency check) print
-`{schema, outcome: "failed", exit_code, error}` without a run record, and nothing is started.
+`{schema, outcome: "failed", exit_code, error, process_exit}` without a run record, and nothing is
+started. `xagent.result/10` (0.11.0) adds `process_exit` and `cache_diagnostics` and the usage alerts'
+`cache`; every other field is unchanged.
 
 | Field | Meaning |
 |---|---|

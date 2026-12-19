@@ -242,6 +242,21 @@ Additional paid test sessions are avoided; their expected cost is stated before 
   requests are accepted, whether any agent prints the ticket, render times, refused or failed requests
   in `render.jsonl`, and whether previews stay out of the deliverables. The recorded limitations
   (D136) are accepted for the current pilot (D139).
+- process exit status (0.11.0, D141): in the first background runs with `--background`, whether Claude
+  Code labels runs that end with exit codes 10 and 11 "completed", whether Claude still acts on their
+  limitations, requirements and coordination alerts (the result's `exit_code`), and whether genuine
+  failures still show as failed;
+- cache use (passive study, D140, D142, D145): after each real task with Neon or Codex, including
+  round 5, each run's `cache_diagnostics` and `tests/live/replay_cache.py` (read-only): low-cache and
+  severely low-cache requests against context size, time since the previous request, images and the
+  preceding tool, CLI version and model, position in the run, compaction, consecutive low-cache
+  requests and recovery; in particular whether long-context requests after image reads show more
+  severe low-cache requests (so far 2 of 49 within-run Neon requests at 200k tokens or more after
+  images, 0 of 414 others, both in one run), and the same for Codex. No dedicated model calls,
+  artificial workloads, keep-alive requests or forced compaction; observed behaviour, associations and
+  confirmed causes kept apart;
+- Codex compaction requests (D144): whether the exec stream again leaves each compaction's request
+  out of the usage it reports (the accounting check reports it as a mismatch).
 
 ## T4: deployment (Phase 5)
 
