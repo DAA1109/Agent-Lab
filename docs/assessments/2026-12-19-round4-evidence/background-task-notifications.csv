@@ -1,0 +1,47 @@
+requested_at_utc,task_id,description,claude_code_status,process_exit_code,xagent_run_id,xagent_outcome,xagent_exit_code,outcome_reasons
+2026-12-16T17:27:16.932Z,bka7kq5b8,"Live call P1: parity, soft-denial and outside-access probe",completed,0,,,,
+2026-12-16T17:43:56.819Z,bty28g3ad,Live call A1: Neon documentation task in the background,completed,0,,,,
+2026-12-16T22:33:55.513Z,bdbqfq169,Run the requirement-resolution session with the adapter rule,completed,0,,,,
+2026-12-16T22:38:02.063Z,betg6i07c,Resume the paused conversation with the corrected rule,completed,0,,,,
+2026-12-17T13:08:16.082Z,buz7h97fh,Run live test L1 with Codex in the background,completed,0,,,,
+2026-12-17T13:10:08.977Z,benlwnn60,Run live test L2 with Codex in the background,completed,0,,,,
+2026-12-17T13:13:46.202Z,bpck7umpf,Run L4: continue the L2 Codex thread (call 3 of 11),completed,0,,,,
+2026-12-17T13:18:39.060Z,bjo22r3vh,Run L3: resume the thread with requirements resolved (call 4 of 11),completed,0,,,,
+2026-12-17T13:20:35.227Z,bupdbic5f,Run L5: new Codex thread with two parallel native subagents (call 5 of 11),completed,0,,,,
+2026-12-17T13:25:52.880Z,buu9e4qs3,Run L6b: gpt-6.2-sol/high with a 45 s timeout (call 7 of 11),completed,0,,,,
+2026-12-17T13:26:57.259Z,bsde9b734,"Run L6c: plan agreed, 45 s timeout (call 8 of 11)",completed,0,,,,
+2026-12-17T13:35:59.164Z,bee34900i,Retry the timed-out Codex run through the installed skill (call 9 of 11),failed,10,,,,
+2026-12-17T15:01:23.969Z,bvwehm09q,Start Codex's read-only planning consultation (call 1 of 2),failed,11,,,,
+2026-12-17T15:01:25.722Z,b7rxtq9as,Start Neon's read-only planning consultation (call 1 of 2),failed,11,,,,
+2026-12-17T15:13:49.013Z,bhpp5j8sv,Continue Neon's planning conversation with the interface draft (call 2 of 2),failed,11,,,,
+2026-12-17T15:17:03.876Z,b3v3t7l1b,Continue Astra's planning conversation with the interface draft (call 2 of 2),failed,10,,,,
+2026-12-17T16:01:01.358Z,bdlxbnkie,Start Astra's A1/A2 implementation run in the background,failed,11,,,,
+2026-12-17T16:01:03.709Z,bw516bowl,Start Neon's N1/N2 implementation run in the background,failed,11,,,,
+2026-12-17T16:29:47.338Z,b4rorwbwl,Start Astra's read-only review of Neon's studies,failed,10,,,,
+2026-12-17T16:29:49.939Z,beisnm2kd,Start Neon's read-only review of Astra's studies,failed,10,,,,
+2026-12-17T16:43:00.700Z,b2u8bmwkb,Resume Neon's conversation to act on Astra's review,failed,10,,,,
+2026-12-17T16:43:03.305Z,bmjd2b5ww,Start Astra's fresh develop conversation to act on Neon's review,failed,10,,,,
+2026-12-18T16:24:11.051Z,bqvl1g4vp,Start Astra on the two Astra-designed rooms with rendering,failed,10,,,,
+2026-12-18T16:24:12.804Z,bsuuk9ag9,Start Neon on Garden Conservatory with rendering,failed,10,,,,
+2026-12-18T17:50:28.327Z,bdywp370r,Start Astra on its walking solution in the background,failed,10,,,,
+2026-12-18T17:50:30.279Z,bju0wgdi7,Start Neon on the Garden alternatives and its walking solution in the background,failed,10,,,,
+2026-12-18T19:21:13.998Z,b7x23q8nv,Start Astra on Concept A in the background,failed,10,,,,
+2026-12-18T19:21:15.790Z,b7290qj8j,Start Neon on Concept N in the background,failed,10,,,,
+2026-12-18T19:53:51.605Z,bvaytv0vy,Continue Astra's conversation for cross-review and refinement,failed,10,,,,
+2026-12-18T19:53:53.605Z,bgt9auf9r,Continue Neon's conversation for cross-review and refinement,failed,10,,,,
+2026-12-18T20:16:08.202Z,bqs1kmqur,Start Astra's final turn on Concept A,failed,10,,,,
+2026-12-18T20:16:10.162Z,b44avk69e,Start Neon's final turn on Concept N,failed,10,,,,
+2026-12-18T20:28:54.198Z,bft0uja0u,Send Neon the two regressions to fix (call 4 of 6),failed,10,,,,
+2026-12-18T23:02:11.959Z,biqt5p23y,Start Astra on Concept A4 in the background,failed,11,20261218-230214-codex-ad4f,needs_input,11,the agent paused for Claude; 1 blocking requirement(s)
+2026-12-18T23:02:13.861Z,b8fj9gi2z,Start Neon on Concept N4 in the background,failed,10,20261218-230214-neon-ac70,success_with_limitations,10,"limitations: self_reported x1, step_incomplete x1"
+2026-12-18T23:39:20.275Z,bhu5qe8vk,Continue Astra's conversation with the turn-2 findings and its 2560 captures,failed,10,20261218-233922-codex-9f6a,success_with_limitations,10,limitations: self_reported x1
+2026-12-18T23:39:22.226Z,boyu0c8om,Continue Neon's conversation with the turn-2 findings and its 2560 captures,failed,10,20261218-233922-neon-6783,success_with_limitations,10,limitations: self_reported x1
+2026-12-19T00:01:42.420Z,bsyhjhc3b,Start Astra's cross-review turn with the shared captures,failed,10,20261219-000144-codex-7226,success_with_limitations,10,limitations: self_reported x1
+2026-12-19T00:01:44.373Z,b88f4sb2m,Start Neon's cross-review turn with the shared captures,failed,10,20261219-000144-neon-fe8f,success_with_limitations,10,limitations: self_reported x1
+2026-12-19T00:13:24.984Z,bdsmwhzt2,Start Astra's refinement turn on A4 with both reviews,failed,10,20261219-001326-codex-da64,success_with_limitations,10,limitations: self_reported x1
+2026-12-19T00:13:26.536Z,b11knhe7b,Start Neon's refinement turn on N4 with both reviews,failed,10,20261219-001326-neon-5665,success_with_limitations,10,limitations: self_reported x1
+,bdc2l1xuq,Run live test L2 with Neon in the background (read-only analysis),completed,0,,,,
+,bzyqaidet,Resume the L2 conversation after the plan-mode refusal,completed,0,,,,
+,bya6ykec1,Resume Neon's conversation after resolving its capture requirement,failed,10,,,,
+,bupwpst9p,Continue Astra's thread with captures and the review folder granted,failed,10,,,,
+,bxhfmomzv,Continue Neon's thread with captures and the review folder granted,failed,11,,,,
