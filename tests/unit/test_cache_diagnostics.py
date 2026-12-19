@@ -1,14 +1,17 @@
-"""Read-only cache diagnostics (xagent 0.11.0, D142): the provider-neutral figures, both request
-readers, the runner's integration, and that nothing changes token accounting, the outcome or the exit
-code."""
+"""Read-only cache diagnostics (xagent 0.11.0, D142, D144, D146): the provider-neutral figures, both
+request readers (images, tool association in the CLIs' real record order), the run start apart from
+the requests within a run, the compaction request reported apart, the rollout containment (D143), the
+runner's integration, and that nothing changes token accounting, the outcome or the exit code."""
 
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import Sandbox, import_lib
 
@@ -127,6 +130,57 @@ class FigureTests(unittest.TestCase):
         diag, _ = cache.diagnostics(reading([agy_request(100, 50, 10)]), AGY, run_figures={"available": False})
         self.assertEqual(diag["accounting_check"]["status"], "not_checked")
 
+    def test_images_are_unavailable_not_zero_when_a_reader_cannot_see_them(self):
+        seen = [agy_request(10, 990, 1, preceding_images=0), agy_request(10, 990, 1, preceding_images=3)]
+        diag, _ = cache.diagnostics(reading(seen), AGY)
+        self.assertEqual((diag["run"]["images_recorded"], diag["run"]["requests_after_images"]), (3, 1))
+        blind = [agy_request(10, 990, 1, preceding_images=None), agy_request(10, 990, 1, preceding_images=None)]
+        diag, _ = cache.diagnostics(reading(blind), AGY)
+        self.assertEqual((diag["run"]["images_recorded"], diag["run"]["requests_after_images"]), (None, None))
+        self.assertEqual(diag["within_run"]["images_recorded"], None)
+
+    def test_the_run_start_is_reported_apart_from_the_requests_within_the_run(self):
+        earlier = [agy_request(1000, 0, 1, "2026-12-19T10:00:00Z", in_run=False),
+                   agy_request(10, 1990, 1, "2026-12-19T10:00:05Z", in_run=False)]
+        later = [agy_request(1900, 100, 1, "2026-12-19T10:15:05Z"),        # resumed after 15 minutes
+                 agy_request(20, 2100, 1, "2026-12-19T10:15:10Z"),
+                 agy_request(1500, 700, 1, "2026-12-19T10:15:20Z")]
+        diag, _ = cache.diagnostics(reading(earlier + later), AGY)
+        start = diag["run_start"]
+        self.assertEqual((start["kind"], start["ref"], start["pause_seconds"], start["low_cache"], start["severe"]),
+                         ("resumed_conversation", "step 3", 900.0, True, True))
+        within = diag["within_run"]
+        self.assertEqual((within["requests"], within["low_cache_requests"], within["severe_low_cache_requests"]),
+                         (2, 1, 0))
+        self.assertEqual(within["hit_rate"], round(2800 / 4320, 4))
+        self.assertEqual(diag["run"]["requests"], 3)                       # the run's figures still have all
+        new, _ = cache.diagnostics(reading([agy_request(1000, 0, 1)]), AGY)
+        self.assertEqual((new["run_start"]["kind"], new["run_start"]["pause_seconds"]), ("new_conversation", None))
+        self.assertEqual(new["within_run"]["requests"], 0)
+
+    def test_a_compaction_request_left_out_of_the_run_totals_is_reported_apart(self):
+        # Codex CLI 0.178.0 (D144): the request recorded just before a compaction is in the rollout but
+        # not in the totals codex exec reports; token_accounting is unchanged
+        reqs = [{**agy_request(0, 0, 0), "usage": u, "after_compaction": c} for u, c in (
+            ({"input_tokens": 5000, "cached_input_tokens": 4000, "output_tokens": 50}, False),
+            ({"input_tokens": 240885, "cached_input_tokens": 239000, "output_tokens": 3961}, False),
+            ({"input_tokens": 9000, "cached_input_tokens": 1000, "output_tokens": 70}, True))]
+        figures = {"available": True, "input_uncached": 1000 + 8000, "input_cached": 4000 + 1000, "output": 120,
+                   "threshold_tokens": 9120}
+        diag, _ = cache.diagnostics(reading(reqs), CODEX, run_figures=figures)
+        check = diag["accounting_check"]
+        self.assertEqual(check["status"], "mismatch")
+        self.assertEqual((check["explained_by"]["kind"], check["explained_by"]["ref"]), ("compaction_request", "step 2"))
+        self.assertEqual((check["explained_by"]["input_uncached"], check["explained_by"]["output"]), (1885, 3961))
+        self.assertEqual(diag["run"]["threshold_tokens"] - figures["threshold_tokens"], 1885 + 3961)
+        # a difference that no single compaction request accounts for stays unexplained
+        diag, _ = cache.diagnostics(reading(reqs), CODEX, run_figures={**figures, "output": 119,
+                                                                        "threshold_tokens": 9119})
+        self.assertNotIn("explained_by", diag["accounting_check"])
+        no_compaction = [dict(r, after_compaction=False) for r in reqs]
+        diag, _ = cache.diagnostics(reading(no_compaction), CODEX, run_figures=figures)
+        self.assertNotIn("explained_by", diag["accounting_check"])
+
     def test_unavailable_readings(self):
         diag, rows = cache.diagnostics(None, AGY)
         self.assertEqual((diag["available"], rows), (False, []))
@@ -175,7 +229,7 @@ class AgyReaderTests(unittest.TestCase):
                  "input_tokens": 1000, "cache_read_tokens": 0, "output_tokens": 5, "content": "SECRET-THINKING",
                  "tool_calls": [{"name": "view_file", "args": {"AbsolutePath": "\"SECRET-ARGUMENT\""}}]},
                 {"step_index": 2, "type": "GENERIC", "content": "SECRET-OUTPUT",
-                 "media": [{"mimeType": "image/png", "data": "SECRET-IMAGE"}]},
+                 "media": [{"mime_type": "image/png", "uri": "file:///C:/SECRET-IMAGE.png"}]},
                 {"step_index": 3, "type": "PLANNER_RESPONSE", "model": "m", "created_at": "2026-12-19T10:00:09Z",
                  "input_tokens": 2000, "cache_read_tokens": 10, "output_tokens": 5},
                 {"step_index": 4, "type": "USER_INPUT", "content": "SECRET-MESSAGE"},
@@ -190,6 +244,15 @@ class AgyReaderTests(unittest.TestCase):
         self.assertEqual((second["preceding_tools"], second["preceding_images"]), (["view_file"], 1))
         self.assertEqual((third["preceding_tools"], third["preceding_user_input"]), ([], True))
         self.assertEqual(second["usage"], {"input_tokens": 2000, "cache_read_tokens": 10, "output_tokens": 5})
+        self.assertNotIn("SECRET", json.dumps(r))
+
+    def test_only_image_media_count_as_images(self):
+        steps = self.steps()
+        steps[2]["media"] += [{"mime_type": "IMAGE/JPEG", "uri": "file:///SECRET-2.jpg"},
+                              {"mime_type": "application/pdf", "uri": "file:///SECRET.pdf"}, {"uri": "x"}, "x"]
+        r = agy_transcript.read_requests(self.write(steps), 0)
+        self.assertEqual(r["requests"][1]["preceding_images"], 2)
+        self.assertTrue(any("3 media item(s) without an image mime_type" in n for n in r["notes"]))
         self.assertNotIn("SECRET", json.dumps(r))
 
     def test_the_offset_selects_the_run(self):
@@ -228,16 +291,18 @@ class CodexReaderTests(unittest.TestCase):
                 "payload": {"thread_id": thread, "turn_id": "u1", "response_id": response, "model": "gpt-6.3-astra",
                             "usage": {"input_tokens": total, "cached_input_tokens": cached, "output_tokens": 7}}}
 
+    @staticmethod
+    def item(payload: dict, at: str = "2026-12-19T10:00:01Z") -> dict:
+        return {"timestamp": at, "type": "response_item", "payload": payload}
+
     def test_requests_tools_compaction_and_no_content(self):
+        # Codex CLI 0.178.0's order (D146): a response's call before its usage record, the call's output after it
         lines = [{"timestamp": "2026-12-19T10:00:00Z", "type": "event_msg", "payload": {"type": "task_started"}},
-                 {"timestamp": "2026-12-19T10:00:00Z", "type": "response_item",
-                  "payload": {"type": "message", "role": "user", "content": [{"type": "input_text",
-                                                                              "text": "SECRET-MESSAGE"}]}},
+                 self.item({"type": "message", "role": "user", "content": [{"type": "input_text",
+                                                                            "text": "SECRET-MESSAGE"}]}),
+                 self.item({"type": "custom_tool_call", "call_id": "c", "name": "exec", "input": "SECRET-ARGUMENT"}),
                  self.record("r1", 1000, 0),
-                 {"timestamp": "2026-12-19T10:00:01Z", "type": "response_item",
-                  "payload": {"type": "custom_tool_call", "call_id": "c", "name": "exec", "input": "SECRET-ARGUMENT"}},
-                 {"timestamp": "2026-12-19T10:00:01Z", "type": "response_item",
-                  "payload": {"type": "custom_tool_call_output", "call_id": "c", "output": "SECRET-OUTPUT"}},
+                 self.item({"type": "custom_tool_call_output", "call_id": "c", "output": "SECRET-OUTPUT"}),
                  {"timestamp": "2026-12-19T10:00:02Z", "type": "compacted",
                   "payload": {"type": "additional_tools", "message": "SECRET-SUMMARY"}},
                  self.record("r2", 3000, 100),
@@ -249,12 +314,39 @@ class CodexReaderTests(unittest.TestCase):
         self.assertEqual((r["status"], [q["ref"] for q in r["requests"]]),
                          ("complete", ["request 1", "request 2", "request 3"]))
         one, two, three = r["requests"]
-        self.assertEqual((one["preceding_user_input"], one["after_compaction"]), (True, False))
+        self.assertEqual((one["preceding_tools"], one["preceding_user_input"], one["after_compaction"]),
+                         (None, True, False))
+        # request 2 receives exec's result, the call request 1 made
         self.assertEqual((two["preceding_tools"], two["after_compaction"]), (["exec"], True))
         self.assertEqual(three["preceding_tools"], [])
+        self.assertEqual([q["preceding_images"] for q in r["requests"]], [0, 0, 0])
         self.assertEqual(two["usage"], {"input_tokens": 3000, "cached_input_tokens": 100, "output_tokens": 7})
         self.assertTrue(any("counted once" in n for n in r["notes"]))
         self.assertTrue(any("other threads" in n for n in r["notes"]))
+        self.assertNotIn("SECRET", json.dumps(r))
+
+    def test_image_items_are_counted_never_read(self):
+        long_text = "SECRET-OUTPUT " * 60 + '{"type":"input_image"}'         # quoted text: escaped, not an item
+        image = {"type": "input_image", "image_url": "data:image/png;base64,SECRET-IMAGE"}
+        lines = [self.item({"type": "custom_tool_call", "call_id": "a", "name": "exec",
+                            "input": 'SECRET-ARGUMENT {"type":"input_image"}'}),
+                 self.item({"type": "function_call", "call_id": "b", "name": "view_image", "arguments": "{}"}),
+                 self.record("r1", 1000, 0),
+                 # two images beyond the first 400 characters, and one in a function's output
+                 self.item({"type": "custom_tool_call_output", "call_id": "a",
+                            "output": [{"type": "input_text", "text": long_text}, image, image]}),
+                 self.item({"type": "function_call_output", "call_id": "b", "output": [image]}),
+                 self.record("r2", 3000, 900),
+                 # a user's image, and a compaction whose replacement history repeats an old one
+                 self.item({"type": "message", "role": "user", "content": [image]}),
+                 {"timestamp": "2026-12-19T10:00:02Z", "type": "compacted",
+                  "payload": {"message": "SECRET-SUMMARY", "replacement_history": [image]}},
+                 self.record("r3", 3100, 3000)]
+        home, thread = self.home(lines)
+        r = codex_threads.read_thread_requests(home, thread)
+        self.assertEqual([q["preceding_images"] for q in r["requests"]], [0, 3, 1])
+        self.assertEqual([q["preceding_tools"] for q in r["requests"]], [None, ["exec", "view_image"], []])
+        self.assertNotIn("preceding_images", r["unavailable"])
         self.assertNotIn("SECRET", json.dumps(r))
 
     def test_a_rollout_outside_sessions_is_not_read(self):
@@ -296,6 +388,85 @@ class CodexReaderTests(unittest.TestCase):
         rollout = home / "sessions" / "2026" / "12" / "19" / "rollout-t1.jsonl"
         rollout.rename(rollout.with_name(rollout.name + ".zst"))
         self.assertIn(".zst", codex_threads.read_thread_requests(home, "t1")["notes"][0])
+
+
+@unittest.skipUnless(os.name == "nt", "Windows path forms")
+class ContainmentTests(unittest.TestCase):
+    """D143: a rollout path is read only if it lies within CODEX_HOME/sessions, in every form Windows
+    accepts; the reader opens the checked path; a path on another drive or share is refused before it
+    is resolved (no network access)."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="xagent-d143-")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.base, True)
+        self.sessions = self.base / "codex-home" / "sessions"
+        self.inside = self.sessions / "2026" / "12" / "19" / "rollout-t1.jsonl"
+        self.inside.parent.mkdir(parents=True)
+        self.outside = self.base / "elsewhere" / "rollout-t1.jsonl"
+        self.outside.parent.mkdir(parents=True)
+        for path in (self.inside, self.outside):
+            path.write_text(json.dumps(CodexReaderTests.record("r1", 10, 0)) + "\n", encoding="utf-8")
+
+    def test_ordinary_and_extended_length_forms_inside_are_the_same_location(self):
+        for form in (str(self.inside), "\\\\?\\" + str(self.inside), str(self.inside).lower()):
+            self.assertEqual(codex_threads._contained(Path(form), self.sessions), self.inside, form)
+        self.assertEqual(codex_threads._contained(self.inside, Path("\\\\?\\" + str(self.sessions))), self.inside)
+
+    def test_outside_forms_are_refused(self):
+        escape = str(self.sessions) + "\\2026\\..\\..\\..\\elsewhere\\rollout-t1.jsonl"
+        for form in (str(self.outside), "\\\\?\\" + str(self.outside), "\\\\?\\" + escape, escape,
+                     "elsewhere\\rollout-t1.jsonl", "C:rollout-t1.jsonl", str(self.sessions)[:-1] + "s2\\x.jsonl"):
+            self.assertIsNone(codex_threads._contained(Path(form), self.sessions), form)
+
+    def test_other_shares_and_devices_are_refused_before_resolving(self):
+        with mock.patch.object(Path, "resolve", side_effect=AssertionError("resolve() must not be called")):
+            for form in ("\\\\?\\UNC\\server\\share\\sessions\\r.jsonl", "\\\\server\\share\\sessions\\r.jsonl",
+                         "//server/share/sessions/r.jsonl", "\\\\.\\" + str(self.inside),
+                         "\\\\?\\Z:\\sessions\\r.jsonl"):
+                self.assertIsNone(codex_threads._contained(Path(form), self.sessions), form)
+
+    def test_a_junction_inside_sessions_that_leads_outside_is_refused(self):
+        winapi = __import__("_winapi")
+        if not hasattr(winapi, "CreateJunction"):
+            self.skipTest("no _winapi.CreateJunction")
+        link = self.sessions / "2026" / "12" / "20"
+        winapi.CreateJunction(str(self.outside.parent), str(link))
+        self.addCleanup(os.rmdir, link)
+        self.assertTrue((link / "rollout-t1.jsonl").is_file())        # the junction works
+        self.assertIsNone(codex_threads._contained(link / "rollout-t1.jsonl", self.sessions))
+
+    def write_db(self, rows: list[tuple[str, str]]) -> Path:
+        home = self.sessions.parent
+        con = sqlite3.connect(home / "state_5.sqlite")
+        with con:
+            con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, model TEXT, "
+                        "reasoning_effort TEXT, agent_nickname TEXT, agent_role TEXT, agent_path TEXT, "
+                        "thread_source TEXT, cli_version TEXT, tokens_used INTEGER)")
+            con.execute("CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT, status TEXT)")
+            con.execute("INSERT INTO threads (id) VALUES ('root')")
+            for thread, path in rows:
+                con.execute("INSERT INTO threads (id, rollout_path) VALUES (?, ?)", (thread, path))
+                con.execute("INSERT INTO thread_spawn_edges VALUES ('root', ?, 'open')", (thread,))
+        con.close()
+        return home
+
+    def test_both_readers_apply_it_and_open_the_checked_path(self):
+        home = self.write_db([("t1", "\\\\?\\" + str(self.inside)), ("out", "\\\\?\\" + str(self.outside)),
+                              ("up", "\\\\?\\" + str(self.sessions) + "\\..\\elsewhere\\rollout-t1.jsonl"),
+                              ("unc", "\\\\?\\UNC\\server\\share\\rollout-t1.jsonl")])
+        self.assertEqual(codex_threads.rollout_path(home, "t1"), (self.inside, None))
+        for thread in ("out", "up", "unc"):
+            path, problem = codex_threads.rollout_path(home, thread)
+            self.assertIsNone(path, thread)
+            self.assertIn("outside CODEX_HOME/sessions", problem)
+            self.assertEqual(codex_threads.read_thread_requests(home, thread)["status"], "unknown")
+        self.assertEqual(codex_threads.read_thread_requests(home, "t1")["status"], "complete")
+        # the shared H3 subagent reader (D143 applies to it too)
+        children = {c["id"]: c for c in codex_threads.read_descendants(home, "root")["children"]}
+        self.assertEqual(children["t1"]["usage_status"], "complete")
+        for thread in ("out", "up", "unc"):
+            self.assertEqual((children[thread]["usage_status"], children[thread]["usage"]), ("unknown", None))
+            self.assertIn("outside CODEX_HOME/sessions", children[thread]["notes"][0])
 
 
 class FailingDriver:
@@ -340,6 +511,9 @@ class NeonIntegrationTests(unittest.TestCase):
         self.assertEqual([x["ref"] for x in low], ["step 1", "step 3"])
         self.assertIn("1 image(s) added since the previous request", low[1]["observed"])
         self.assertIn("13 s after the previous request", low[1]["observed"])
+        self.assertEqual((run["images_recorded"], run["requests_after_images"]), (1, 1))
+        self.assertEqual((diag["run_start"]["kind"], diag["run_start"]["ref"]), ("new_conversation", "step 1"))
+        self.assertEqual(diag["within_run"]["requests"], 2)
         rows = (sb.run_dir(r) / "cache_requests.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(rows), 3)
         self.assertNotIn("SECRET", (sb.run_dir(r) / "cache_requests.jsonl").read_text(encoding="utf-8"))
@@ -353,6 +527,10 @@ class NeonIntegrationTests(unittest.TestCase):
         self.assertEqual(diag["run"]["low_cache_requests"], 1)          # the image read is cached on this turn
         self.assertEqual(diag["accounting_check"]["status"], "match")
         self.assertEqual(c.data["token_accounting"]["run"]["threshold_tokens"], 2880 + 90)
+        start = diag["run_start"]
+        self.assertEqual((start["kind"], start["low_cache"]), ("resumed_conversation", False))
+        self.assertIsInstance(start["pause_seconds"], float)
+        self.assertEqual((diag["within_run"]["requests"], diag["within_run"]["low_cache_requests"]), (2, 1))
 
     def test_a_usage_alert_carries_the_cache_context(self):
         sb = Sandbox(self)
@@ -398,9 +576,14 @@ class CodexIntegrationTests(unittest.TestCase):
         self.assertEqual(diag["run_requests"]["basis"], "time")
         self.assertRegex(diag["run_requests"]["from"], r"\.\d{6}\+00:00$")   # to the microsecond
         low = diag["low_cache_requests"][1]
-        self.assertEqual((low["preceding_tools"], low["after_compaction"]), (["view_image"], True))
+        # exec's output, with the image it returned, is the low-cache request's input (D146)
+        self.assertEqual((low["preceding_tools"], low["preceding_images"], low["after_compaction"]),
+                         (["exec"], 1, True))
         self.assertIn("after a context compaction recorded by the CLI", low["observed"])
-        self.assertIn("preceding_images", diag["unavailable"])
+        self.assertIn("1 image(s) added since the previous request", low["observed"])
+        self.assertNotIn("preceding_images", diag["unavailable"])
+        self.assertEqual((run["images_recorded"], run["requests_after_images"]), (1, 1))
+        self.assertEqual(diag["run_start"]["kind"], "new_conversation")
         self.assertNotIn("SECRET", json.dumps(diag))
         self.assertNotIn("SECRET", (sb.run_dir(r) / "cache_requests.jsonl").read_text(encoding="utf-8"))
 

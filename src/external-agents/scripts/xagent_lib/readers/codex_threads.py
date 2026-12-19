@@ -21,13 +21,22 @@ added to it. Read: only the fields listed above. Never read: messages, instructi
 rate limits, plan types or account identifiers (threads.creator_user_id and creator_account_id are
 never selected).
 
-Cache diagnostics (0.11.0, D142): read_thread_requests reads the conversation's own (main-thread)
-rollout, located through threads.rollout_path, for its model requests. Only lines whose record type
-(in the first characters of the line) is token_usage_record are decoded, for their usage, timestamp,
-model, turn_id and response_id; compacted records and task_started events are recognised by their
-type alone, and a tool call (function_call, custom_tool_call, local_shell_call) by its type and its
-"name" in the same first characters. Every other line, and the arguments and output of tool calls, are
-never decoded.
+Cache diagnostics (0.11.0, D142, D146): read_thread_requests reads the conversation's own
+(main-thread) rollout, located through threads.rollout_path, for its model requests. Only lines whose
+record type (in the first characters of the line) is token_usage_record are decoded, for their usage,
+timestamp, model, turn_id and response_id; compacted records and task_started events are recognised by
+their type alone, and a tool call (function_call, custom_tool_call, local_shell_call, ...) by its type and
+its "name" in the same first characters. In tool-output and message records the image content items
+("type":"input_image") are counted by pattern; their data, and all other text of these records, are
+never decoded or kept. Every other line, and the arguments and output of tool calls, are never decoded.
+
+Record order (Codex CLI 0.178.0; checked on the 13 rollouts of xagent's Codex conversations: 659
+requests, 634 tool calls): a response's tool calls are recorded before its token_usage_record, and their
+outputs after it, so the outputs (and the images in them) recorded between two request records are the
+next request's input, and the tool calls recorded there were made by that next request itself. A
+request's preceding_tools are therefore the calls of the request before it, whose results it receives.
+In code mode, Astra calls view_image inside the exec tool: the rollout names only exec, and the image
+shows as an input_image item in exec's output (the exec event stream, stdout.raw, names view_image).
 """
 
 from __future__ import annotations
@@ -68,14 +77,27 @@ def _plain(path: Path) -> Path:
     return path
 
 
-def _within(path: Path, root: Path) -> bool:
-    """Whether path lies within root, both resolved and in their ordinary form (0.11.0: the
-    extended-length form of a resumed thread's rollout path is compared as the same location)."""
+def _contained(path: Path, root: Path) -> Path | None:
+    r"""path resolved and in its ordinary form, if it lies within root (also resolved); else None.
+    The reader opens this checked path, not the recorded one (D143). The extended-length form of a
+    resumed thread's rollout path is compared as the same location; resolving follows symbolic links
+    and junctions, so one inside root that leads outside is refused, as is a ".." that leaves root. A
+    relative path, or one on another drive or share than root (a UNC path, \\?\UNC\..., a device
+    path such as \\.\C:\...), is refused before it is resolved, so no network location is contacted."""
+    plain, base = _plain(path), _plain(root)
+    if not plain.is_absolute() or plain.drive.lower() != base.drive.lower():
+        return None
     try:
-        _plain(_plain(path).resolve()).relative_to(_plain(_plain(root).resolve()))
-        return True
+        resolved = _plain(plain.resolve())
+        resolved.relative_to(_plain(base.resolve()))
+        return resolved
     except (ValueError, OSError):
-        return False
+        return None
+
+
+def _within(path: Path, root: Path) -> bool:
+    """Whether path lies within root (see _contained)."""
+    return _contained(path, root) is not None
 
 
 def read_rollout(path: Path, thread_id: str, parent_id: str | None) -> dict:
@@ -194,10 +216,11 @@ def read_descendants(codex_home: Path, root_thread_id: str) -> dict:
                          "usage": None, "usage_status": UNKNOWN, "usage_basis": None, "requests": None,
                          "duplicate_records": None, "included_in_parent": False,
                          "provider_tokens_used": meta.get("tokens_used"), "notes": []}
-                rollout = Path(str(meta.get("rollout_path") or ""))
+                rollout = _contained(Path(str(meta["rollout_path"])), sessions) \
+                    if meta.get("rollout_path") else None
                 if not row:
                     child["notes"].append("no threads row for this child")
-                elif not meta.get("rollout_path") or not _within(rollout, sessions):
+                elif rollout is None:
                     child["notes"].append("the rollout path is missing or outside CODEX_HOME/sessions: not read")
                 elif rollout.is_file():
                     read = read_rollout(rollout, child_id, parent)
@@ -228,11 +251,11 @@ REQUEST_READER = "codex-requests/1"
 REQUEST_SOURCE = ("the conversation's own rollout (main thread; its path from state_5.sqlite's threads row): per model "
                   "request (token_usage_record, counted once per response_id) its usage (input_tokens including "
                   "cached_input_tokens; output_tokens including reasoning), timestamp, model and turn_id; compacted "
-                  "records and task_started events (by type only); the names of tool calls (never their arguments "
-                  "or output)")
+                  "records and task_started events (by type only); the names of the previous request's tool calls, "
+                  "whose results this request receives (never their arguments or output); the number of image "
+                  "content items (input_image) in the tool-output and message records since the previous request, "
+                  "counted by pattern, never decoded")
 REQUEST_UNAVAILABLE = {
-    "preceding_images": ("Codex records image inputs inside tool output and messages, which xagent does not read; a "
-                         "view_image call shows among preceding_tools"),
     "in_run": "decided by time: the rollout's requests from the run's start to its end belong to the run",
 }
 # A rollout line is {"timestamp": ..., "type": <record type>, "payload": {"type": <payload type>, ...}}
@@ -241,7 +264,13 @@ REQUEST_UNAVAILABLE = {
 _HEAD = 400
 _TYPE_RE = re.compile(r'"type"\s*:\s*"([A-Za-z_]+)"')
 _NAME_RE = re.compile(r'"name"\s*:\s*"([A-Za-z0-9_.:-]{1,100})"')
-_TOOL_TYPES = {"function_call", "custom_tool_call", "local_shell_call"}
+_TOOL_TYPES = {"function_call", "custom_tool_call", "local_shell_call", "tool_search_call", "web_search_call"}
+_IMAGE_RE = re.compile(r'"type"\s*:\s*"input_image"')     # a content item; quoted text inside a string is escaped
+
+
+def _carries_input(inner: str | None) -> bool:
+    """Records that become a later request's input: tool outputs and messages (where images are)."""
+    return bool(inner) and (inner.endswith("_output") or inner == "message")
 
 
 def _record_types(head: str) -> tuple[str | None, str | None]:
@@ -250,8 +279,8 @@ def _record_types(head: str) -> tuple[str | None, str | None]:
 
 
 def rollout_path(codex_home: Path, thread_id: str) -> tuple[Path | None, str | None]:
-    """The thread's rollout from state_5.sqlite (read-only), if it lies in CODEX_HOME/sessions; else
-    None and the reason."""
+    """The thread's rollout from state_5.sqlite (read-only), resolved, if it lies in CODEX_HOME/sessions;
+    else None and the reason."""
     db = codex_home / STATE_DB
     if not db.is_file():
         return None, f"{STATE_DB} not found in CODEX_HOME"
@@ -267,8 +296,8 @@ def rollout_path(codex_home: Path, thread_id: str) -> tuple[Path | None, str | N
         con.close()
     if row is None:
         return None, f"the conversation's thread is not in this CODEX_HOME's {STATE_DB}"
-    path = Path(str(row[0] or ""))
-    if not row[0] or not _within(path, codex_home / "sessions"):
+    path = _contained(Path(str(row[0])), codex_home / "sessions") if row[0] else None
+    if path is None:
         return None, "the thread's rollout path is missing or outside CODEX_HOME/sessions: not read"
     if not path.is_file():
         if Path(str(path) + ".zst").is_file() or path.suffix == ".zst":
@@ -287,7 +316,9 @@ def read_thread_requests(codex_home: Path, thread_id: str) -> dict:
         return {**base, "status": UNKNOWN, "notes": [problem]}
     requests: list[dict] = []
     seen: set[str] = set()
-    tools: list[str] = []
+    issued: list[str] = []             # calls recorded since the last request record: made by the next request
+    previous: list[str] | None = None  # calls made by the previous request: their results are the next one's input
+    images = 0                         # input_image items in outputs and messages since the last request record
     compaction = user_input = False
     duplicates = other_threads = unparsed = 0
     try:
@@ -301,7 +332,9 @@ def read_thread_requests(codex_home: Path, thread_id: str) -> dict:
                     user_input = True
                 elif kind == "response_item" and inner in _TOOL_TYPES:
                     name = _NAME_RE.search(head)
-                    tools.append(name.group(1) if name else inner)
+                    issued.append(name.group(1) if name else inner)
+                elif kind == "response_item" and _carries_input(inner) and "input_image" in line:
+                    images += len(_IMAGE_RE.findall(line))
                 elif kind == "token_usage_record":
                     try:
                         event = json.loads(line)
@@ -326,10 +359,11 @@ def read_thread_requests(codex_home: Path, thread_id: str) -> dict:
                         "at": event.get("timestamp") if isinstance(event.get("timestamp"), str) else None,
                         "model": payload.get("model") if isinstance(payload.get("model"), str) else None,
                         "turn": payload.get("turn_id") if isinstance(payload.get("turn_id"), str) else None,
-                        "usage": _usage(payload.get("usage")), "preceding_tools": tools, "preceding_images": None,
-                        "preceding_user_input": user_input, "after_compaction": compaction, "in_run": None,
+                        "usage": _usage(payload.get("usage")), "preceding_tools": previous,
+                        "preceding_images": images, "preceding_user_input": user_input,
+                        "after_compaction": compaction, "in_run": None,
                     })
-                    tools, compaction, user_input = [], False, False
+                    previous, issued, images, compaction, user_input = issued, [], 0, False, False
     except OSError as exc:
         return {**base, "status": UNKNOWN, "notes": [f"rollout unreadable: {type(exc).__name__}"]}
     notes = []

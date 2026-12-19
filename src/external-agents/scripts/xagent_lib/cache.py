@@ -29,8 +29,27 @@ A driver's request reader (Driver.read_requests) returns a READING in one provid
 "usage" holds only the request's integer counts under the CLI's own keys, so that the driver's
 UsageSemantics applies to it. "preceding_*" describe what was added to the conversation between the
 previous request and this one. None means not observable from this CLI's records (the reason is in
-"unavailable"). in_run None: the reader could not tell which requests belong to the run, and
-diagnostics() decides by time.
+"unavailable"); a summary's image figures are then None too, never 0. in_run None: the reader could
+not tell which requests belong to the run, and diagnostics() decides by time.
+
+preceding_tools are the tools whose results the request received (the previous request's calls).
+preceding_images counts the image items the CLI recorded in the conversation since the previous
+request (agy: media items with an image mime_type on result steps; Codex: input_image items in tool
+outputs and messages, D146). That an image was recorded in the history the request was built from is
+observed; that the request itself carried it is not: neither CLI records the request it sends. A tool
+call that views an image (Codex's view_image, agy's view_file) is a separate fact, an invocation: it
+is seen in the CLI's event stream or among preceding_tools, and does not show that an image arrived.
+
+Run start (D146): the run's first request is reported apart from the requests within the run: it is
+either the conversation's first request (a new conversation, which no cache of the conversation can
+serve) or the first after a pause in which the conversation waited (a continuation, typically after
+coordination with Claude), with the length of that pause. Within-run figures leave it out.
+
+Compaction (D144): when a run's request records exceed token_accounting's run figures by exactly one
+request recorded immediately before a context compaction the CLI recorded, accounting_check names
+that request (explained_by, kind compaction_request). Codex's exec stream leaves such a request out
+of the totals it reports (observed on Codex CLI 0.178.0, and still absent from the conversation's
+later totals); token_accounting stays as it is, and the difference is reported, not added.
 
 The module is independent of the runner, so that a future DCGG Monitor can reuse it.
 """
@@ -124,7 +143,9 @@ def annotate(requests: list[dict], sem: tokens.UsageSemantics | None, run_starte
         row["low_cache_streak"] = streak
         if previous is not None:
             previous["next_cached_share"] = row["cached_share"]
+            previous["next_after_compaction"] = row.get("after_compaction")
         row["next_cached_share"] = None
+        row["next_after_compaction"] = None
         rows.append(row)
         previous = row
     return rows
@@ -159,6 +180,8 @@ def summary(rows: list[dict]) -> dict:
     low = [r for r in known if r.get("low_cache")]
     low_uncached = sum(r["input_uncached"] for r in low)
     first = next((r for r in rows if r.get("first_in_conversation")), None)
+    images = [r.get("preceding_images") for r in rows]
+    images_known = bool(rows) and all(isinstance(i, int) and not isinstance(i, bool) for i in images)
     return {
         "requests": len(rows),
         "requests_with_usage": len(known),
@@ -176,7 +199,30 @@ def summary(rows: list[dict]) -> dict:
         "largest_input": max((r["input_total"] for r in known), default=None),
         "first_request_of_conversation": ({"included": True, "low_cache": bool(first.get("low_cache"))}
                                           if first is not None else {"included": False}),
+        # None when the reader cannot observe images (never 0 for "not observable")
+        "images_recorded": sum(images) if images_known else None,
+        "requests_after_images": sum(1 for i in images if i) if images_known else None,
     }
+
+
+def within(rows: list[dict]) -> dict:
+    """A short summary of requests within a run: those after the run's first request."""
+    s = summary(rows)
+    keys = ("requests", "input_total", "input_uncached", "hit_rate", "low_cache_requests",
+            "severe_low_cache_requests", "low_cache_input_uncached", "images_recorded", "requests_after_images")
+    return {k: s[k] for k in keys}
+
+
+def run_start(row: dict | None) -> dict | None:
+    """The run's first request: a new conversation's first request, or the first after a pause in which
+    the conversation waited (a continuation, typically after coordination with Claude)."""
+    if row is None:
+        return None
+    return {"kind": "new_conversation" if row.get("first_in_conversation") else "resumed_conversation",
+            "ref": row.get("ref"), "at": row.get("at"),
+            "pause_seconds": None if row.get("first_in_conversation") else row.get("seconds_since_previous"),
+            "input_total": row.get("input_total"), "input_uncached": row.get("input_uncached"),
+            "cached_share": row.get("cached_share"), "low_cache": row.get("low_cache"), "severe": row.get("severe")}
 
 
 def listed(row: dict) -> dict:
@@ -192,9 +238,26 @@ def listed(row: dict) -> dict:
     return out
 
 
-def accounting_check(run: dict, run_figures: dict | None) -> dict:
+def compaction_explanation(diffs: dict, run_rows: list[dict]) -> dict | None:
+    """The run's request that accounts exactly for every difference, if it was recorded immediately
+    before a context compaction (D144): the request records exceed the run's figures by its counts."""
+    for row in run_rows:
+        if not row.get("next_after_compaction"):
+            continue
+        if all(isinstance(d.get("requests"), int) and isinstance(d.get("token_accounting"), int)
+               and d["requests"] - d["token_accounting"] == row.get(k) for k, d in diffs.items()):
+            return {"kind": "compaction_request", "seq": row.get("seq"), "ref": row.get("ref"), "at": row.get("at"),
+                    **{k: row.get(k) for k in ("input_total", "input_cached", "input_uncached", "output")},
+                    "detail": ("the difference is exactly this request, recorded immediately before a context "
+                               "compaction the CLI recorded; the CLI's run totals leave it out (D144). "
+                               "token_accounting is unchanged and is lower than the request records by these counts")}
+    return None
+
+
+def accounting_check(run: dict, run_figures: dict | None, run_rows: list[dict] | None = None) -> dict:
     """Whether the run's per-request records add up to token_accounting's run figures (they should:
-    both come from the same CLI). A mismatch is reported, never corrected."""
+    both come from the same CLI). A mismatch is reported, never corrected; one that a compaction
+    request accounts for exactly carries explained_by and is reported separately."""
     if not run_figures or not run_figures.get("available"):
         return {"status": "not_checked", "detail": "this run's token_accounting figures are not available"}
     if not run.get("requests"):
@@ -204,6 +267,11 @@ def accounting_check(run: dict, run_figures: dict | None) -> dict:
              if run_figures.get(k) is not None and run.get(k) != run_figures.get(k)}
     if not diffs:
         return {"status": "match", "detail": "the run's per-request records add up to token_accounting's run figures"}
+    explained = compaction_explanation(diffs, run_rows or [])
+    if explained:
+        return {"status": "mismatch", "differences": diffs, "explained_by": explained,
+                "detail": "the run's per-request records exceed token_accounting's run figures by exactly one "
+                          "compaction request (D144); token_accounting is unchanged"}
     return {"status": "mismatch", "differences": diffs,
             "detail": "the run's per-request records do not add up to token_accounting's run figures (records may be "
                       "missing, or requests assigned to the wrong run, or the run's figure includes an earlier run "
@@ -248,8 +316,10 @@ def diagnostics(reading: dict | None, sem: tokens.UsageSemantics | None, *, run_
                          {"basis": "time", "from": run_started, "to": run_ended}),
         "definition": DEFINITION,
         "run": run, "conversation": summary(rows),
+        "run_start": run_start(run_rows[0] if run_rows else None),
+        "within_run": within(run_rows[1:]),
         "low_cache_requests": [listed(r) for r in low_rows[:MAX_LISTED]],
-        "accounting_check": accounting_check(run, run_figures),
+        "accounting_check": accounting_check(run, run_figures, run_rows),
         "unavailable": {"cause": NO_CAUSE, **dict(reading.get("unavailable") or {})},
         "notes": notes,
     }

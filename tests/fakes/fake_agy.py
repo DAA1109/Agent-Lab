@@ -174,7 +174,7 @@ def cache_steps(model: str, steps: list[dict], first_turn: bool) -> None:
     look = tool_call(model, "view_file", AbsolutePath="C:/SECRET-ARGUMENT/picture.png")
     look.update(input_tokens=1000 if first_turn else 300, cache_read_tokens=0 if first_turn else 2000,
                 output_tokens=40, thinking_tokens=10, created_at=when.format(0))
-    image = {**tool_result("SECRET-OUTPUT viewed"), "media": [{"mimeType": "image/png", "data": "SECRET-IMAGE"}],
+    image = {**tool_result("SECRET-OUTPUT viewed"), "media": [{"mime_type": "image/png", "uri": "file:///SECRET-IMAGE.png"}],
              "created_at": when.format(1)}
     low = {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "content": "SECRET-THINKING",
            "input_tokens": 2500, "cache_read_tokens": 100, "output_tokens": 30, "created_at": when.format(13)}

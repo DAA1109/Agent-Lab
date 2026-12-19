@@ -215,14 +215,18 @@ def record_threads(thread_id: str, children: dict[str, dict]) -> None:
 
 # Scenario "cache" (0.11.0): the main thread's own requests, as Codex CLI 0.178.0 records them in the
 # thread's rollout (each line {"timestamp", "type", "payload"}; usage per request in token_usage_record,
-# input_tokens including cached_input_tokens). One turn: a request (uncached on the first turn), a
-# command, a well-cached request, an image view and a compaction, a low-cache request (recorded twice
-# with the same response_id), another thread's record, then a recovered request.
+# input_tokens including cached_input_tokens), in the order observed there: a response's tool call is
+# recorded before its token_usage_record and the call's output after it (D146). One turn: a request
+# (uncached on the first turn) that calls exec, a well-cached request that calls exec again and gets an
+# image back in exec's output (code mode: view_image inside exec), a compaction, a low-cache request
+# (recorded twice with the same response_id), another thread's record, then a recovered request.
 CACHE_TURN = [
+    ("call", "exec"),
     ("first", {"input_tokens": 5000, "cached_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 40}),
-    ("tool", "exec"),
+    ("output", None),
+    ("call", "exec"),
     ("well", {"input_tokens": 7000, "cached_input_tokens": 6800, "output_tokens": 80, "reasoning_output_tokens": 30}),
-    ("tool", "view_image"),
+    ("output", "image"),
     ("compacted", None),
     ("low", {"input_tokens": 4000, "cached_input_tokens": 500, "output_tokens": 60, "reasoning_output_tokens": 0}),
     ("duplicate", None),
@@ -260,14 +264,19 @@ def cache_turn(thread_id: str) -> dict:
                                                                           "text": "SECRET-MESSAGE"}]}}]
     turn = str(uuid.uuid4())
     last_response = None
+    call = None
     for kind, value in CACHE_TURN:
-        if kind == "tool":
+        if kind == "call":
             call = str(uuid.uuid4())
             lines.append({"timestamp": stamp(), "type": "response_item",
                           "payload": {"type": "custom_tool_call", "status": "completed", "call_id": call,
-                                      "name": value, "input": "SECRET-ARGUMENT"}})
+                                      "name": value, "input": 'SECRET-ARGUMENT {"type":"input_image"}'}})
+        elif kind == "output":
+            output = "SECRET-OUTPUT" if value is None else [
+                {"type": "input_text", "text": "SECRET-OUTPUT " * 60 + '{"type":"input_image"}'},
+                {"type": "input_image", "image_url": "data:image/png;base64,SECRET-IMAGE"}]
             lines.append({"timestamp": stamp(), "type": "response_item",
-                          "payload": {"type": "custom_tool_call_output", "call_id": call, "output": "SECRET-OUTPUT"}})
+                          "payload": {"type": "custom_tool_call_output", "call_id": call, "output": output}})
         elif kind == "compacted":
             lines.append({"timestamp": stamp(), "type": "compacted",
                           "payload": {"type": "additional_tools", "message": "SECRET-SUMMARY"}})

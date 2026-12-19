@@ -512,7 +512,14 @@ def read_cache_diagnostics(driver: Driver, options: dict, conversation_id: str |
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         diag["requests_file"] = str(run_dir / "cache_requests.jsonl")
     check = diag.get("accounting_check") or {}
-    if check.get("status") == "mismatch":
+    explained = check.get("explained_by")
+    if check.get("status") == "mismatch" and explained:
+        warnings.append(f"cache diagnostics: compaction request not in the CLI's run totals (D144): {explained['ref']} "
+                        f"(input {explained.get('input_total')}, uncached {explained.get('input_uncached')}, output "
+                        f"{explained.get('output')}), recorded immediately before a context compaction, is in the "
+                        "CLI's request records but not in the run totals it reports; token_accounting is unchanged "
+                        "and is lower by these counts")
+    elif check.get("status") == "mismatch":
         warnings.append("cache diagnostics: " + check["detail"])
     return diag, warnings
 

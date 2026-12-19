@@ -462,7 +462,8 @@ REQUEST_USAGE_KEYS = ("input_tokens", "cache_read_tokens", "output_tokens", "thi
 REQUEST_SOURCE = ("agy's transcript.jsonl of the conversation (not its subagents' conversations): per model request "
                   "(a step with usage counts) its input_tokens (uncached), cache_read_tokens, output_tokens, "
                   "created_at, step_index and model; the names of the previous request's tool calls; the number "
-                  "of media items in the steps since then; whether a USER_INPUT step came since then")
+                  "of image media items (mime_type image/*) in the steps since then, the steps that carry the "
+                  "results of those calls; whether a USER_INPUT step came since then")
 REQUEST_UNAVAILABLE = {
     "after_compaction": ("agy's transcript records no compaction event (none observed in 1.5.30-1.6.1); a smaller "
                          "input than the previous request's is listed instead"),
@@ -496,7 +497,7 @@ def read_requests(path: Path | None, offset: int | None) -> dict:
                              "run, so the run's requests are found by time")
     requests: list[dict] = []
     tools: list[str] | None = None        # the previous request's tool calls (None before the first)
-    images, user_input, unparsed = 0, False, 0
+    images, user_input, unparsed, other_media = 0, False, 0, 0
     for n, raw in enumerate(lines):
         if not raw.strip():
             continue
@@ -510,8 +511,13 @@ def read_requests(path: Path | None, offset: int | None) -> dict:
         if item.get("type") == "USER_INPUT":
             user_input = True
         media = item.get("media")
-        if isinstance(media, list):
-            images += len(media)
+        if isinstance(media, list):     # items {mime_type, uri} (1.5.30-1.6.1: all image/png or image/jpeg)
+            for entry in media:
+                mime = entry.get("mime_type") if isinstance(entry, dict) else None
+                if isinstance(mime, str) and mime.lower().startswith("image/"):
+                    images += 1
+                else:
+                    other_media += 1
         usage = {k: item[k] for k in REQUEST_USAGE_KEYS
                  if isinstance(item.get(k), int) and not isinstance(item.get(k), bool)}
         if not usage:
@@ -529,6 +535,8 @@ def read_requests(path: Path | None, offset: int | None) -> dict:
     partial = sum(1 for r in requests if not {"input_tokens", "cache_read_tokens", "output_tokens"} <= set(r["usage"]))
     if unparsed:
         base["notes"].append(f"{unparsed} transcript line(s) could not be parsed")
+    if other_media:
+        base["notes"].append(f"{other_media} media item(s) without an image mime_type were not counted as images")
     if partial:
         base["notes"].append(f"{partial} request(s) lack one of input_tokens, cache_read_tokens and output_tokens")
     if not requests:

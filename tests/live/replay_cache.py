@@ -1,5 +1,5 @@
-"""Replay the cache diagnostics (xagent 0.11.0) on the recorded runs, and tabulate cache use against
-what the records show beside each request. Read-only; no model call.
+"""Replay the cache diagnostics (xagent 0.11.0, D142, D144, D146) on the recorded runs, and tabulate
+cache use against what the records show beside each request. Read-only; no model call.
 
 Usage:  py -3.13 -I tests/live/replay_cache.py [--home RECORDS] [--json OUT]
 
@@ -8,8 +8,9 @@ model requests are read again with the current readers: Neon from agy's transcri
 conversation, Codex from the main thread's rollout (through state_5.sqlite, only within
 CODEX_HOME/sessions). Only conversations that xagent's records name are opened, and only the fields
 the readers document are read: usage counts, times, models, tool names, image counts, compaction and
-task-start markers. Never messages, thinking, tool arguments or tool output. Nothing is written
-except the optional JSON (figures only).
+task-start markers. Never messages, thinking, tool arguments or tool output. For Codex runs, the
+view_image tool calls are also counted in xagent's own record of the exec event stream (stdout.raw:
+item type and tool name only). Nothing is written except the optional JSON (figures only).
 
 Each request is assigned to the run whose recorded time window contains it (from the run's start,
 recorded in whole seconds, to its start plus its wall time and 5 s); the requests of a run are
@@ -17,10 +18,16 @@ compared with the run's token_accounting.run figures as recorded then.
 
 The association tables count requests other than a conversation's first (which no cache can serve
 from the conversation itself) by what the records show beside them: context size (the request's
-whole input), the time since the previous request, images added since the previous request (Neon's
-media items; Codex: a view_image call), the previous tool, the CLI version and model of the run, the
-position in the run, a recorded compaction, and the length of runs of low-cache requests and
-recovery after them. They are associations in this sample, not causes.
+whole input), the time since the previous request, images recorded since the previous request (Neon:
+image media items; Codex: input_image items in tool outputs, D146), the tools whose results the
+request received, the CLI version and model of the run, the position (a run's first request, new or
+resumed, apart from the requests within a run), a recorded compaction, and the length of runs of
+low-cache requests and recovery after them. They are associations in this sample, not causes.
+
+Also: per Codex run, view_image invocations (exec stream) against image items recorded in the
+rollout; per run of a Codex conversation with a recorded compaction, the rollout's cumulative totals
+against the cumulative totals codex exec reported (conversation_usage), to see whether a compaction
+request left out of them stays left out (D144); the input growth of requests with and without images.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -104,25 +112,33 @@ def assign(rows: list[dict], runs: list[dict]) -> None:
                 break
 
 
+def view_image_calls(run: dict) -> int | None:
+    """view_image tool calls completed in a Codex run's exec event stream (item type and tool name only)."""
+    path = Path(run.get("run_dir") or "") / "stdout.raw"
+    if not run.get("run_dir") or not path.is_file():
+        return None
+    count = 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if '"view_image"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        item = event.get("item") if isinstance(event, dict) else None
+        if event.get("type") == "item.completed" and isinstance(item, dict) and item.get("type") == "tool_call" \
+                and item.get("tool") == "view_image":
+            count += 1
+    return count
+
+
 def run_checks(rows: list[dict], runs: list[dict]) -> list[dict]:
     out = []
     for r in runs:
         mine = [x for x in rows if x.get("run_id") == r["run_id"]]
         figures = (r.get("token_accounting") or {}).get("run")
         s = cache.summary(mine)
-        check = cache.accounting_check(s, figures)
-        explained = None
-        if check["status"] == "mismatch":
-            diff = check["differences"]
-            extra_uncached = (diff.get("input_uncached") or {}).get("requests", 0) - \
-                (diff.get("input_uncached") or {}).get("token_accounting", 0)
-            extra_output = (diff.get("output") or {}).get("requests", 0) - (diff.get("output") or {}).get("token_accounting", 0)
-            for i, x in enumerate(mine):
-                if x["input_uncached"] == extra_uncached and x["output"] == extra_output:
-                    following = mine[i + 1] if i + 1 < len(mine) else None
-                    explained = {"seq": x["seq"], "input_total": x["input_total"], "output": x["output"],
-                                 "next_after_compaction": bool(following and following.get("after_compaction"))}
-                    break
+        check = cache.accounting_check(s, figures, mine)
         out.append({"run_id": r["run_id"], "agent": r["agent"], "started": (r.get("timing") or {}).get("started"),
                     "cli": (r.get("versions") or {}).get("agent_cli"), "exit_code": r.get("exit_code"),
                     "requests": s["requests"], "hit_rate": s["hit_rate"], "input_total": s["input_total"],
@@ -131,8 +147,32 @@ def run_checks(rows: list[dict], runs: list[dict]) -> list[dict]:
                     "low_cache_input_uncached": s["low_cache_input_uncached"],
                     "low_cache_share_of_uncached": s["low_cache_share_of_uncached"],
                     "longest_streak": s["longest_low_cache_streak"], "largest_input": s["largest_input"],
-                    "check": check["status"], "differences": check.get("differences"), "explained_by": explained,
-                    "run_basis": (r.get("token_accounting") or {}).get("run_basis")})
+                    "check": check["status"], "differences": check.get("differences"),
+                    "explained_by": check.get("explained_by"),
+                    "run_basis": (r.get("token_accounting") or {}).get("run_basis"),
+                    "image_items": s["images_recorded"], "requests_after_images": s["requests_after_images"],
+                    "view_image_calls": view_image_calls(r) if r["agent"] == "codex" else None})
+    return out
+
+
+def persistence(rows: list[dict], runs: list[dict]) -> list[dict]:
+    """D144: per run, the rollout's cumulative totals up to the run's last request against the
+    cumulative totals codex exec reported after the run (conversation_usage)."""
+    out = []
+    for r in runs:
+        mine = [x for x in rows if x.get("run_id") == r["run_id"]]
+        reported = r.get("conversation_usage") or {}
+        if not mine or not reported:
+            continue
+        upto = [x for x in rows if x["seq"] <= mine[-1]["seq"] and x["input_total"] is not None]
+        compactions = [x["seq"] - 1 for x in upto if x.get("after_compaction")]
+        out.append({"run_id": r["run_id"], "last_request": mine[-1]["seq"],
+                    "compaction_requests_so_far": compactions,
+                    "input_total": sum(x["input_total"] for x in upto) - reported.get("input_tokens", 0),
+                    "input_cached": sum(x["input_cached"] for x in upto) - reported.get("cached_input_tokens", 0),
+                    "output": sum(x["output"] for x in upto) - reported.get("output_tokens", 0),
+                    "compaction_request_counts": [{k: rows[seq - 1][k] for k in ("input_total", "input_cached", "output")}
+                                                  for seq in compactions]})
     return out
 
 
@@ -163,9 +203,8 @@ def show(title: str, rows: list[dict]) -> None:
 
 
 def images_before(row: dict) -> str:
-    if row["agent"] == "neon":
-        return "yes" if row.get("preceding_images") else "no"
-    return "yes (view_image)" if "view_image" in (row.get("preceding_tools") or []) else "no view_image"
+    n = row.get("preceding_images")
+    return "unavailable" if n is None else ("images recorded" if n else "no image")
 
 
 def previous_tool(row: dict) -> str:
@@ -179,9 +218,9 @@ def previous_tool(row: dict) -> str:
 
 def position(row: dict) -> str:
     if row["first_in_conversation"]:
-        return "first in conversation"
+        return "run start: new conversation"
     if row.get("first_of_run"):
-        return "first of a later run"
+        return "run start: resumed"
     return "within a run"
 
 
@@ -195,6 +234,7 @@ def main(argv: list[str]) -> int:
     conversations = runs_by_conversation(home)
     all_rows: list[dict] = []
     checks: list[dict] = []
+    kept: list[dict] = []
     readings = []
     for (agent, cid), runs in sorted(conversations.items()):
         cfg = registry[agent]
@@ -213,6 +253,8 @@ def main(argv: list[str]) -> int:
             row["first_of_run"] = row["run_id"] is not None and row["run_id"] not in seen_runs
             seen_runs.add(row["run_id"])
         checks += run_checks(rows, runs)
+        if agent == "codex" and any(r.get("after_compaction") for r in rows):
+            kept.append({"conversation": cid[:8], "runs": persistence(rows, runs)})
         all_rows += [r for r in rows if r["input_total"] is not None]
 
     print("Conversations read")
@@ -232,13 +274,41 @@ def main(argv: list[str]) -> int:
               f"hit {hit:>6}  low {c['low_cache_requests']:>2} (severe {c['severe']})  low uncached "
               f"{c['low_cache_input_uncached']:>9,} of {c['input_uncached'] or 0:>9,}  largest {c['largest_input'] or 0:>7,}  "
               f"check {c['check']}" + (f" {c['differences']}" if c["differences"] else "")
-              + (f"\n      = exactly request {c['explained_by']['seq']} (input {c['explained_by']['input_total']:,}, output "
-                 f"{c['explained_by']['output']:,}); the next request follows a recorded compaction: "
-                 f"{c['explained_by']['next_after_compaction']}" if c.get("explained_by") else ""))
+              + (f"\n      = exactly {c['explained_by']['ref']} (input {c['explained_by']['input_total']:,}, uncached "
+                 f"{c['explained_by']['input_uncached']:,}, output {c['explained_by']['output']:,}), recorded "
+                 f"immediately before a compaction: {c['explained_by']['kind']}" if c.get("explained_by") else ""))
     status = defaultdict(int)
     for c in checks:
-        status[(c["agent"], c["check"])] += 1
+        status[(c["agent"], c["check"] + (" (compaction request)" if c.get("explained_by") else ""))] += 1
     print("  accounting checks:", dict(status))
+    unchecked = [load(p) for p in sorted(home.glob("runs/*/*/result.json"))
+                 if load(p)["run_id"] not in {c["run_id"] for c in checks}]
+    print(f"  runs recorded: {len(checks) + len(unchecked)}; checked above: {len(checks)}; not checked: {len(unchecked)}")
+    for r in unchecked:
+        reason = ("no conversation id" if not r.get("conversation_id") else
+                  "the conversation's records hold no model request")
+        print(f"    {r['run_id']}  exit {r.get('exit_code')}  {(r.get('error') or {}).get('kind')}  usage "
+              f"{(r.get('usage') or {}).get('total_tokens')}  ({reason})")
+
+    print("\nCodex: view_image invocations (exec stream) against image items recorded in the rollout, per run")
+    for c in checks:
+        if c["agent"] == "codex" and (c["view_image_calls"] or c["image_items"]):
+            same = "equal" if c["view_image_calls"] == c["image_items"] else "DIFFERENT"
+            print(f"  {c['run_id']}  view_image calls {c['view_image_calls']:>4}  image items {c['image_items']:>4}  "
+                  f"requests after images {c['requests_after_images']:>3}  {same}")
+    print("  totals: calls", sum(c["view_image_calls"] or 0 for c in checks if c["agent"] == "codex"),
+          "items", sum(c["image_items"] or 0 for c in checks if c["agent"] == "codex"))
+    print("Neon: image media items recorded, per run with images:",
+          {c["run_id"][-9:]: c["image_items"] for c in checks if c["agent"] == "neon" and c["image_items"]})
+
+    print("\nD144: rollout cumulative totals minus the cumulative totals codex exec reported, after each run")
+    for conv in kept:
+        print(f"  conversation {conv['conversation']}")
+        for k in conv["runs"]:
+            print(f"    {k['run_id']}  to request {k['last_request']:>3}  compaction requests so far "
+                  f"{k['compaction_requests_so_far'] or '-'}  difference: input {k['input_total']:,}  cached "
+                  f"{k['input_cached']:,}  output {k['output']:,}  (the compaction requests: "
+                  f"{k['compaction_request_counts'] or '-'})")
 
     later = [r for r in all_rows if not r["first_in_conversation"]]
     for agent in ("neon", "codex"):
@@ -254,16 +324,24 @@ def main(argv: list[str]) -> int:
             ("long" if (r["input_total"] or 0) >= 200_000 else "short") + " / " + images_before(r))))
         show("Previous tool (most frequent shown individually)", table(rows, previous_tool))
         show("CLI version and model of the run", table(rows, lambda r: f"{r['cli']} {r['model_cfg']}"))
-        show("Position", table([r for r in all_rows if r["agent"] == agent], position))
+        show("Position: run start (new or resumed) and within a run",
+             table([r for r in all_rows if r["agent"] == agent], position))
         within = [r for r in rows if position(r) == "within a run"]
         show(f"Within a run only ({len(within)}): context size", table(within, lambda r: bin_of(r["input_total"], CONTEXT_BINS)))
         show("Within a run only: time since the previous request",
              table(within, lambda r: bin_of(r["seconds_since_previous"], GAP_BINS)))
         show("Within a run only: context >= 200k x images before", table(within, lambda r: (
             ("long" if (r["input_total"] or 0) >= 200_000 else "short") + " / " + images_before(r))))
-        starts = [r for r in rows if position(r) == "first of a later run"]
-        show(f"First request of a later run ({len(starts)}): time since the previous request",
+        starts = [r for r in rows if position(r) == "run start: resumed"]
+        show(f"Run start, resumed conversation ({len(starts)}): the pause (time since the previous request)",
              table(starts, lambda r: bin_of(r["seconds_since_previous"], GAP_BINS)))
+        print("\n  Input growth from the previous request, within a run (median tokens):")
+        for label, test in (("images recorded", lambda r: (r.get("preceding_images") or 0) > 0),
+                            ("no image", lambda r: r.get("preceding_images") == 0)):
+            values = [r["input_change"] for r in within if test(r) and r.get("input_change") is not None
+                      and not r.get("after_compaction")]
+            if values:
+                print(f"    {label:<16} n {len(values):>4}  median {statistics.median(values):>9,.0f}")
         print("\n  Low-cache requests within a run (figures only):")
         for r in [r for r in within if r["low_cache"]]:
             print(f"    {r['run_id']} {r['ref']:<12} input {r['input_total']:>8,} cached {r['cached_share']:.1%}  "
@@ -284,7 +362,7 @@ def main(argv: list[str]) -> int:
         print(f"  Low-cache requests followed by a request at least half cached: {recovered} of {len(low)}"
               f" ({last} were the conversation's last request)")
     if out:
-        out.write_text(json.dumps({"readings": readings, "runs": checks, "tables": {
+        out.write_text(json.dumps({"readings": readings, "runs": checks, "compaction_persistence": kept, "tables": {
             agent: {
                 "context": table([r for r in later if r["agent"] == agent],
                                  lambda r: bin_of(r["input_total"], CONTEXT_BINS)),
