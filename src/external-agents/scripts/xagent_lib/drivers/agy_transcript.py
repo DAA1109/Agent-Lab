@@ -449,3 +449,97 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
         summary["unpaired_steps"] = transcript["unpaired_steps"]
         summary["pairing_problems"] = transcript.get("pairing_problems") or []
     return findings, summary
+
+
+# -- per-request usage, for cache diagnostics (0.11.0, D142) ------------------------------------------
+
+REQUEST_READER = "agy-requests/1"
+# Usage fields per PLANNER_RESPONSE step: observed in agy 1.5.30-1.5.32 (H3) and checked against the run
+# records of 1.6.0 and 1.6.1 (round 4 follow-up, D140: the per-request sums equal xagent's run figures;
+# all 501 requests of the 20 conversations then recorded carry all three counts, zero written as 0).
+REQUEST_VALIDATED_CLI_VERSIONS = ["1.5.30", "1.5.32", "1.6.0", "1.6.1"]
+REQUEST_USAGE_KEYS = ("input_tokens", "cache_read_tokens", "output_tokens", "thinking_tokens", "total_tokens")
+REQUEST_SOURCE = ("agy's transcript.jsonl of the conversation (not its subagents' conversations): per model request "
+                  "(a step with usage counts) its input_tokens (uncached), cache_read_tokens, output_tokens, "
+                  "created_at, step_index and model; the names of the previous request's tool calls; the number "
+                  "of image media items (mime_type image/*) in the steps since then, the steps that carry the "
+                  "results of those calls; whether a USER_INPUT step came since then")
+REQUEST_UNAVAILABLE = {
+    "after_compaction": ("agy's transcript records no compaction event (none observed in 1.5.30-1.6.1); a smaller "
+                         "input than the previous request's is listed instead"),
+}
+
+
+def read_requests(path: Path | None, offset: int | None) -> dict:
+    """Every model request of one agy conversation, in the provider-neutral shape of cache.py.
+
+    offset: the transcript's length in lines before the run (before_run's transcript_offset, counted
+    like count_lines); the requests on later lines are the run's. None, or an offset beyond the
+    transcript's end (it may have been rewritten), leaves in_run open, and cache.diagnostics decides by
+    time. Reads only the fields REQUEST_SOURCE names: never message text, thinking, tool arguments or
+    tool output. Read-only."""
+    base: dict = {"reader": REQUEST_READER, "source": REQUEST_SOURCE,
+                  "validated_cli_versions": REQUEST_VALIDATED_CLI_VERSIONS,
+                  "unavailable": dict(REQUEST_UNAVAILABLE), "requests": [], "notes": []}
+    if path is None:
+        return {**base, "status": "unknown", "notes": ["no conversation id or no transcript location configured"]}
+    if not path.is_file():
+        return {**base, "status": "unknown", "notes": [f"transcript not found at {path}"]}
+    try:
+        lines = path.read_bytes().split(b"\n")      # the same line numbers as count_lines
+    except OSError as exc:
+        return {**base, "status": "unknown", "notes": [f"transcript unreadable: {exc}"]}
+    if lines and not lines[-1].strip():
+        lines.pop()
+    by_line = offset is not None and 0 <= offset <= len(lines)
+    if offset is not None and not by_line:
+        base["notes"].append(f"the transcript has {len(lines)} lines, fewer than the {offset} recorded before the "
+                             "run, so the run's requests are found by time")
+    requests: list[dict] = []
+    tools: list[str] | None = None        # the previous request's tool calls (None before the first)
+    images, user_input, unparsed, other_media = 0, False, 0, 0
+    for n, raw in enumerate(lines):
+        if not raw.strip():
+            continue
+        try:
+            item = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            unparsed += 1
+            continue
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "USER_INPUT":
+            user_input = True
+        media = item.get("media")
+        if isinstance(media, list):     # items {mime_type, uri} (1.5.30-1.6.1: all image/png or image/jpeg)
+            for entry in media:
+                mime = entry.get("mime_type") if isinstance(entry, dict) else None
+                if isinstance(mime, str) and mime.lower().startswith("image/"):
+                    images += 1
+                else:
+                    other_media += 1
+        usage = {k: item[k] for k in REQUEST_USAGE_KEYS
+                 if isinstance(item.get(k), int) and not isinstance(item.get(k), bool)}
+        if not usage:
+            continue
+        requests.append({
+            "seq": len(requests) + 1, "ref": f"step {item.get('step_index', n)}",
+            "at": item.get("created_at") if isinstance(item.get("created_at"), str) else None,
+            "model": item.get("model") if isinstance(item.get("model"), str) else None, "turn": None,
+            "usage": usage, "preceding_tools": tools, "preceding_images": images,
+            "preceding_user_input": user_input, "after_compaction": None,
+            "in_run": (n >= offset) if by_line else None,
+        })
+        tools = [str(c.get("name") or "") for c in item.get("tool_calls") or [] if isinstance(c, dict)]
+        images, user_input = 0, False
+    partial = sum(1 for r in requests if not {"input_tokens", "cache_read_tokens", "output_tokens"} <= set(r["usage"]))
+    if unparsed:
+        base["notes"].append(f"{unparsed} transcript line(s) could not be parsed")
+    if other_media:
+        base["notes"].append(f"{other_media} media item(s) without an image mime_type were not counted as images")
+    if partial:
+        base["notes"].append(f"{partial} request(s) lack one of input_tokens, cache_read_tokens and output_tokens")
+    if not requests:
+        base["notes"].append("no model request with usage was found in the transcript")
+    status = "unknown" if not requests else ("partial" if unparsed or partial else "complete")
+    return {**base, "status": status, "requests": requests}

@@ -108,7 +108,7 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | Module | Responsibility |
 |---|---|
 | `xagent.py` | Entry point only: puts its own folder first on `sys.path` (needed under `-I`), switches off bytecode writing, calls `cli.main` |
-| `common` | Constants, exit codes, `XagentError`, UTF-8 input/output helpers |
+| `common` | Constants, exit codes and the process exit status of each mode (0.11.0), `XagentError`, UTF-8 input/output helpers |
 | `drivers/` | Provider-specific invocation and output reading: `base` (the `Driver` interface and the normalised `AgentReport`), `agy` and `agy_transcript` (Neon), `codex` and `codex_events` (Codex), the `DRIVERS` registry |
 | `config` | Agent registry and operating charter |
 | `process` | Executable lookup, the agent's environment, Windows Job Object, `run_process` (stdin, output recorded as it arrives, interruption), the record of leftover processes |
@@ -119,7 +119,8 @@ The folder `src/external-agents/` is self-contained: no path in it refers to Age
 | `workspace` | Workspace parity: Claude's additional directories, the Environment section |
 | `storage` | The records folder (`XAGENT_HOME`, pilot marker, default), run ids, run folders, `runs.jsonl` |
 | `policy` | Governance consistency check (digests, baseline, review, diffs) and standing data authorisations |
-| `readers/` | Native subagents from each CLI's own records, read-only (0.10.0, H3): `codex_threads` (Codex's state database), `agy_children` (agy's child transcripts); reusable by the future Monitor (§9.1) |
+| `readers/` | Native subagents from each CLI's own records, read-only (0.10.0, H3): `codex_threads` (Codex's state database; from 0.11.0 also the main thread's own requests), `agy_children` (agy's child transcripts); reusable by the future Monitor (§9.1) |
+| `cache` | Read-only cache diagnostics (0.11.0, D142): the provider-neutral request shape, per-request figures by the driver's usage semantics, low-cache requests with the facts beside them, the check against the run's accounting, the usage alert's cache context; reusable by the future Monitor |
 | `render/` | The run-scoped render broker and Claude's direct renders (0.10.0, H6, §8.1): `request` (validation of untrusted requests), `browser` (headless Edge), `core` (one render), `broker` (the spool), `client` (the agent's side, copied into the spool), `integration` (its place in a run) |
 | `runner` | One run from specification to result, including the outcome decision |
 | `cli` | The commands |
@@ -482,6 +483,15 @@ agent CLI (sandbox)                       xagent process (outside the sandbox)
   trusted code that walks them one component at a time: network and device paths are refused before
   anything is opened, each link's target is checked before it is followed, and a page's file path is
   checked as text inside the root first. Render spools are never served (D133, D135).
+- **Sizes and the device-pixel ceiling** (0.11.0, D147). The viewport is 64-3840 CSS pixels a side and
+  at most 3840 x 2160 in area (4K UHD in either orientation; 0.10.0: 2048 a side); the default 1280 x 800
+  is unchanged. Every image is bounded in device pixels (CSS size x scale): 4096 a side and 4096 x 4096
+  in all, 0.10.0's maximum, so the wider viewport added no larger image and no scale or combination of
+  sides passes it. The order of the checks puts the cheap ones first: signature, then numbers (the
+  viewport's device pixels included), then paths; an element or canvas is checked before it is
+  captured, every PNG after. What the model sees can be smaller than what was rendered: agy presents
+  images at most 2000 pixels a side, Codex 0.178.0 passes 3840 x 2160 unreduced (adapter reference,
+  "Rendering"); element captures are the means for detail.
 - **Isolation of the browser** (measured, test report §3). Chromium's sandbox stays on (renderers run
   at untrusted integrity). DevTools runs over anonymous pipes. Three network layers: the page origin
   `https://dcgg-render.invalid/` is served by the core from the root only, and its Content Security

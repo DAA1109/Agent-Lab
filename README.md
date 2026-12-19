@@ -12,9 +12,11 @@ infrastructure is the delegation skill, the `xagent` adapter, the operating char
 governance rules. Software built *through* DCGG lives in separate projects with their own
 repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor ([§11](#11-the-monitor-pilot)).
 
-Status on 2026-12-18:
+Status on 2026-12-19:
 - **Adapter and charter:** adapter 0.10.0 with charter v8, on branch `permission-parity`. It is
   installed at project level in this folder only; user-level deployment has not been done.
+- **Maintenance awaiting review:** adapter 0.11.0 (background exit mode, read-only cache diagnostics)
+  on branch `status-cache-maintenance`; not merged and not installed.
 - **`main`:** at 0.6.0 (`74c3ece`). It stays there until the next real collaborative task has
   validated `permission-parity`.
 
@@ -93,7 +95,7 @@ baseline; after a change it refuses with exit 12 until Claude has reviewed it an
 | Default model | `gpt-6.3-astra`, effort `xhigh` (others allowed by the registry with `--model`/`--effort`) | `gemini-4-neon-high` |
 | Sandbox | MXC sandbox; `develop` adds terminal network | agy terminal sandbox; `develop` = auto mode, `read-only` = plan mode |
 | Continuation | `exec … resume <thread id>`; the thread id is kept | `--conversation <id>`; the conversation id is kept |
-| CLI version | **0.178.0, validated live** (Stage 3, the pilot) | **1.6.0 in use, not yet validated** (agy updated itself; validated: 1.5.32). Exercised in the H7 live calls |
+| CLI version | **0.178.0, validated live** (Stage 3, the pilot) | **1.6.1 in use, not yet validated** (agy updated itself to 1.6.0 and then 1.6.1; validated: 1.5.32). 1.6.0 exercised in the H7 live calls; both in the Monitor rounds |
 
 Both agents have two access profiles: **`develop`** (default) and **`read-only`**. Provider limits
 that Claude compensates for are documented in [reference/agents/codex.md](src/external-agents/reference/agents/codex.md),
@@ -168,6 +170,13 @@ Codex Stage 3, the Monitor pilot). Timing tags are provisionally validated.
   conversation starts under the label of one that reached a tier, so a task cannot be restarted to
   dodge the thresholds.
 
+- **Cache diagnostics** (0.11.0, on `status-cache-maintenance`). Each result's `cache_diagnostics`
+  reports, read-only from the CLI's own records, how much of each request's input the cache supplied,
+  and which requests had less than half of it cached. The run's first request is reported apart (a new
+  conversation, or a resumed one after a pause), as are images recorded before a request. These are
+  observations, not causes. Nothing is
+  subtracted from the threshold figures, and usage alerts say how much low-cache requests contributed.
+
 Implemented and tested offline; the combined accounting is provisionally validated
 ([§10](#10-known-limitations-and-open-validation)).
 
@@ -196,6 +205,12 @@ headless Microsoft Edge *outside* the agent's sandbox. The agent writes requests
 `dcgg_render.py` into `.dcgg-render/<run-id>/` and inspects the PNG results itself. `xagent render`
 gives Claude the same service.
 
+**Sizes** (0.11.0, D147). The default stays 1280 x 800. A request may ask for any viewport up to
+3840 x 2160 in either orientation, provided the image (viewport x scale) stays within 4096 pixels a side
+and 4096 x 4096 in all, the maximum 0.10.0 already allowed. Oversized requests are refused before
+anything is resolved or started. The model may see a reduced image: agy presents at most 2000 pixels a
+side, Codex up to 6000. Element captures give detail at full size.
+
 **Security boundaries:**
 - Requests are validated as untrusted and **signed** (HMAC-SHA-256) with a per-run ticket, so the
   ticket never enters the shared folder.
@@ -220,7 +235,8 @@ validated.** Accepted limitations for the current pilot (D136, D139):
   - H3 combined accounting;
   - H5 attribution under concurrent work;
   - native subagents where used;
-  - agy 1.6.0.
+  - agy 1.6.0 and 1.6.1;
+  - 0.11.0, once merged: background notifications and cache use (passive, D145).
 - **Provider limits, documented and compensated** (governance.md §2.3–2.4):
   - Codex's read-only sandbox has no network;
   - Neon's plan mode cannot list folders, so briefs name the files (H2);
@@ -282,6 +298,8 @@ Usage:
 | H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0 (evidence classes); validation under concurrency due |
 | H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; live validation due |
 | H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
+| R4-1 | Background runs that ended with limitations or a request for input were labelled "failed" | `--background` in 0.11.0 (unmerged); replayed on all records |
+| R4-2 | Three Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0 (unmerged); passive observation |
 
 **Migration decision (2026-12-18).** The Monitor becomes an independent software project:
 `%USERPROFILE%\DCGG-Projects\DCGG-Monitor`, with its own repository, history and documentation. That
@@ -303,13 +321,13 @@ project's README is authoritative from then on. The displayed name stays *DCGG L
   §12: a stable trusted adapter path, exact permission rules, records in `%LOCALAPPDATA%\xagent`, and
   the user's approval for the settings change.
 
-## 13. Versions (2026-12-18)
+## 13. Versions (2026-12-19)
 
 | Component | Version |
 |---|---|
-| xagent adapter / charter | 0.10.0 / v8 |
+| xagent adapter / charter | 0.10.0 / v8 installed; 0.11.0 on `status-cache-maintenance` (unmerged) |
 | Codex CLI | 0.178.0 (validated) |
-| Antigravity CLI | 1.6.0 (in use, unvalidated; validated: 1.5.32) |
+| Antigravity CLI | 1.6.1 (in use since 2026-12-18, unvalidated; validated: 1.5.32) |
 | Claude Code | 2.1.348 (VS Code extension); 2.1.332 (standalone) |
 | Python | 3.13.17, standard library only, run as `py -3.13 -I` |
 | Git / GitHub CLI | 2.56.1 / 2.106.0 |
@@ -321,7 +339,7 @@ Machine-level installation records are kept outside the repository in
 ## 14. Working with the repository
 
 ```
-py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (486 tests, about 4 min)
+py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (545 tests, about 5 min)
 py -3.13 -I tools/install.py --project .                               # reinstall after changing src/external-agents
 py -3.13 -I src/external-agents/scripts/xagent.py policy status        # governance consistency check
 py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health check, no model call
@@ -329,7 +347,8 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
-- **Branches.** `permission-parity` is the working branch (0.7.0–0.10.0); `main` is at 0.6.0.
+- **Branches.** `permission-parity` is the working branch (0.7.0–0.10.0); `main` is at 0.6.0;
+  `status-cache-maintenance` holds 0.11.0 for review.
   Feature branches are merged with `--no-ff`. The private GitHub remote receives only what the user
   authorises.
 - **Kept out of Git:** runtime records, installed skill copies, the Monitor pilot and its ZIP,
@@ -342,5 +361,5 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 | [docs/decisions.md](docs/decisions.md) | Decision log with evidence |
 | [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
 | [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
-| [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment |
-| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.10.0 |
+| [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache |
+| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.0 |

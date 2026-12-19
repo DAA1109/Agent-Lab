@@ -46,6 +46,9 @@ RESULT_FIELDS_0_9 = RESULT_FIELDS_0_8 | {"requirement_summary", "token_accountin
 # xagent 0.10.0 (result/9) adds the render broker's summary (H6; null without --render). H3's subagent
 # usage is inside token_accounting (xagent.tokens/2), not a top-level field.
 RESULT_FIELDS_0_10 = RESULT_FIELDS_0_9 | {"render"}
+# xagent 0.11.0 (result/10): the process exit status (mode, code), apart from the semantic exit_code, and the read-only
+# cache diagnostics (D142)
+RESULT_FIELDS_0_11 = RESULT_FIELDS_0_10 | {"process_exit", "cache_diagnostics"}
 
 
 def spec_for(sb: Sandbox, cfg: dict, **kw) -> "runner.RunSpec":
@@ -162,7 +165,8 @@ class ResultFieldTests(unittest.TestCase):
         sb = Sandbox(self)
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
-        self.assertEqual(set(r.data), RESULT_FIELDS_0_10)
+        self.assertEqual(set(r.data), RESULT_FIELDS_0_11)
+        self.assertEqual(r.data["process_exit"], {"mode": "standard", "code": 0})
         self.assertIsNone(r.data["render"])
         self.assertIsNone(r.data["effort"])
         self.assertEqual(r.data["transport"], "argv")

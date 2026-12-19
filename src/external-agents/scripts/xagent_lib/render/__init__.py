@@ -33,14 +33,22 @@ PAGE_ORIGIN = f"https://{PAGE_HOST}"
 
 # Bounds on one request (the broker enforces them; the client only checks them early).
 MAX_REQUEST_BYTES = 16 * 1024
-VIEWPORT_MIN, VIEWPORT_MAX = 64, 2048
+# The viewport in CSS pixels (D147, 0.11.0): each side 64-3840 and at most 3840 x 2160 in area, so up to
+# 4K UHD in either orientation (0.10.0: 64-2048 a side). The default is unchanged.
+VIEWPORT_MIN, VIEWPORT_MAX = 64, 3840
+MAX_VIEWPORT_AREA = 3840 * 2160
 DEFAULT_VIEWPORT = (1280, 800)
 SCALES = (1, 2)
 MAX_WAIT_MS = 20_000
 DEFAULT_WAIT_MS = 500
 MIN_TIMEOUT_S, MAX_TIMEOUT_S, DEFAULT_TIMEOUT_S = 5, 120, 60
 MAX_IMAGES = 16
+# Any image, in device pixels (CSS size x scale): at most MAX_IMAGE_SIDE a side and MAX_IMAGE_PIXELS in
+# all. The viewport is checked against both before anything is resolved or started, an element or canvas
+# before it is captured, and every PNG after. 4096 x 4096 is the 0.10.0 maximum (2048 x 2048 at scale 2):
+# raising the viewport limit did not raise it, so no scale or combination of sides can exceed it.
 MAX_IMAGE_SIDE = 4096
+MAX_IMAGE_PIXELS = 4096 * 4096
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_IMAGE_BYTES = 96 * 1024 * 1024
 MAX_SELECTOR_CHARS = 300

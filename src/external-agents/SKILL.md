@@ -97,25 +97,37 @@ command line.
 
 | Command | Use |
 |---|---|
-| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS] [--usage-limit TOKENS] [--render]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
-| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-review "..."] [--usage-approved "..."]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved`. The two usage notes: section 5 |
-| `retry RUN_ID [--force] [--add-dir D] [--usage-review "..."] [--usage-approved "..."]` | Only after a failed run marked retryable; refused after a repeated failure |
+| `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS] [--usage-limit TOKENS] [--render] [--background]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
+| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-review "..."] [--usage-approved "..."] [--background]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved`. The two usage notes: section 5 |
+| `retry RUN_ID [--force] [--add-dir D] [--usage-review "..."] [--usage-approved "..."] [--background]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
 | `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
 | `doctor AGENT` | Health check (no model call) |
 | `render --page P --out F.png [--query Q] [--size WxH] [--capture canvas --selector S]` | Your own render of a page (no agent involved) |
 
-Exit codes and result fields: [reference/adapter.md](reference/adapter.md). In short: `0` success,
-`10` success with limitations, `11` needs input, `12` policy review required or policy unavailable,
-`13` incomplete, `2`/`3` usage or policy refusal, `4`–`8` failures.
+Exit codes and result fields: [reference/adapter.md](reference/adapter.md). The **semantic exit code**
+is the result's `exit_code` (with `outcome`): `0` success, `10` success with limitations, `11` needs
+input, `12` policy review required or policy unavailable, `13` incomplete, `2`/`3` usage or policy
+refusal, `4`–`8` failures. It decides what you do next (section 5). The **process exit status** is
+what the shell and Claude Code's task notifications see (`process_exit` in the result): the same code
+by default; with `--background`, `0` for `0`, `10` and `11`, and unchanged for everything else.
 
 **Foreground or background.** A foreground Bash call stops after 10 minutes. For a short consultation
 or review, run in the foreground with `--timeout 480` and a Bash timeout of 600000 ms. For
-implementation or anything that may take longer, run with `run_in_background: true` (the default
-`--timeout` is 1200 s for Neon, 1800 s for Codex); you are notified when it ends. The run's start notice
-on stderr names its records folder; `show RUN_ID --part stdout` shows its output so far. Meanwhile do your own part of the task. Do not
-poll.
+implementation or anything that may take longer, run with `run_in_background: true` **and
+`--background`** (the default `--timeout` is 1200 s for Neon, 1800 s for Codex); you are notified when it
+ends. The run's start notice on stderr names its records folder; `show RUN_ID --part stdout` shows its
+output so far. Meanwhile do your own part of the task. Do not poll.
+
+**Background notifications are not outcomes.** Claude Code labels a background task by its process
+exit status alone: anything but 0 is "failed". Without `--background`, a successful run with
+limitations (10) or one that needs your input (11) would appear to the user as failed; with it, they
+appear as completed, and incomplete work, refusals and genuine failures still appear as failed. Either
+way, read the run's printed result (the task's output file) and act on its `exit_code`, `outcome`,
+`requirements`, `limitations` and `coordination_alerts` exactly as section 5 says: a "completed"
+background task may still need input (11), carry limitations (10) or raise an alert. When you tell the
+user how a run went, report its outcome, not the notification's label.
 
 **Rendering.** The agents' terminal sandboxes cannot start a browser. When a task needs an agent to
 see what it builds (visual or layout work, a page to check), add `--render` to its `run` (develop
@@ -124,7 +136,10 @@ sandbox, and tells the agent how to request renders; it inspects the PNG images 
 The broker and its folder `.dcgg-render/` are infrastructure: they exist only during the run, are not
 deliverables and are left out of change attribution. You render with `render` under the same checks
 and isolation. The result's `render` field summarises the run's requests; refused or failed ones are
-in its `render.jsonl`. Details: [reference/adapter.md](reference/adapter.md), "Rendering".
+in its `render.jsonl`. Sizes go up to 3840 x 2160 in either orientation (default 1280 x 800); an image
+is at most 4096 pixels a side, scale included. A rendered image may reach a model smaller than it was
+rendered (agy: at most 2000 pixels a side; Codex: 4K unreduced): for detail, capture the element to
+inspect. Details: [reference/adapter.md](reference/adapter.md), "Rendering".
 
 **Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
 in which the skill was loaded. A background run that ends after that turn is handled in a new turn,
@@ -159,7 +174,7 @@ You are the first point of intervention. Resolve within your authority, then **r
 conversation automatically** with `continue RUN_ID --purpose ...`: say what changed and ask the agent
 to verify it and continue. Do not wait for the user to tell you to resume an authorised task.
 
-| Result | What you do |
+| The result's `exit_code` (not the process status) | What you do |
 |---|---|
 | `0` success | Integrate and verify. Handle `handovers` (for example review and commit): they are not limitations |
 | `10` success with limitations | Read `limitations`, current `requirements` (quality) and `warnings`. Resolve what materially affects the result, then `continue` if the agent should redo part of it |
@@ -240,6 +255,17 @@ user sets them, pass `--usage-alert TOKENS` (review) or `--usage-limit TOKENS` (
 `run`; continuations and retries keep them. Raise `--usage-limit` only on the user's instruction. A
 threshold raised on a continuation applies from that run on: it does not replace the note for the
 continuation that raises it.
+
+**Cache diagnostics.** `cache_diagnostics` (0.11.0) reads, after each run and read-only, how much of
+each model request's input the provider's cache supplied: the request count, cached and uncached input,
+the token-weighted hit rate, the **low-cache requests** (under half of the input cached; severely, under
+a tenth), the uncached input of those requests, and output, for the run and the conversation, with
+unavailable fields marked, and the run's first request (new, or resumed after a pause) apart from the
+requests within the run. When you review a usage alert, consider whether low cache use contributed
+materially (the alert's `cache` and its last sentence give the share); say so in your assessment and
+report. A low-cache request is an observation, not a confirmed cache failure: name no cause the records
+do not show. Nothing is subtracted from the threshold figures, and none of it is a cost or quota measure
+or corresponds directly to subscription usage.
 
 Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
 permission interruption, execution failure and retry.

@@ -1,4 +1,4 @@
-# xagent command-line interface (version 0.10.0)
+# xagent command-line interface (version 0.11.0)
 
 Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`, from the Bash tool (Git Bash).
 Every command prints JSON on stdout in UTF-8 with `\n` line endings, except `show`, which prints the
@@ -28,11 +28,14 @@ run <agent> --brief-file PATH   Start a task in a new agent conversation.
     [--render]                  Give the agent a render broker for this run (0.10.0, H6; Windows,
                                 Microsoft Edge; needs --access develop): see "Rendering" below.
     [--no-charter]              Send the brief without the operating charter (diagnostics only).
+    [--background]              Background mode (0.11.0): the process exits 0 for success, success with
+                                limitations and needs input; see "Process exit status" below. Not inherited
+                                by continuations and retries: give it on each call that runs in the background.
     [--dry-run]                 Print the planned command; start nothing, write nothing, refuse nothing.
 
 continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT]
          [--usage-alert TOKENS] [--usage-limit TOKENS] [--usage-review TEXT] [--usage-approved TEXT]
-         [--render] [--dry-run]
+         [--render] [--background] [--dry-run]
     Follow-up in the same agent conversation. Model, effort, access, workspace and extra directories
     are inherited (and checked again against the registry). --add-dir grants further directories from now on; the follow-up announces them.
     Directories that Claude's settings (permissions.additionalDirectories) authorise now but did not
@@ -54,7 +57,7 @@ continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout 
     --render as for run; a continuation of a run that had a render broker gets one too (a new one).
 
 retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--usage-alert TOKENS] [--usage-limit TOKENS]
-      [--usage-review TEXT] [--usage-approved TEXT] [--render] [--dry-run]
+      [--usage-review TEXT] [--usage-approved TEXT] [--render] [--background] [--dry-run]
     Run a failed invocation again with its original brief: in the same conversation if it has one
     (purpose "retry", with the usage gate of continue), else as a fresh run. Directories as for continue: the run's own, --add-dir
     (for example one granted to another agent of the task meanwhile) and new ones from Claude's settings. Refused when the run did not fail, when the failure is
@@ -122,10 +125,31 @@ own tools. It exists only for that run: no service, listener or autostart.
   spool, which other agents in the shared workspace can read. An unsigned, wrongly signed or altered
   request is refused (`ticket_refused`); a request that carries a `ticket` field is invalid. The
   folder name proves nothing.
-- **Checks (the broker's own; the client is untrusted):** known fields only, request id, page type
-  (`.html .htm .xhtml .svg`), page and root inside the workspace or an authorised directory after
-  resolving links and junctions, no device or UNC paths, bounds (viewport 64-2048, scale 1 or 2, wait
-  up to 20 s, timeout 5-120 s, at most 16 images, 16 KiB per request, 16 pending, 1,000 per run).
+- **Checks (the broker's own; the client is untrusted), in this order:** the signature; known fields,
+  request id and bounds (viewport 64-3840 CSS pixels a side and at most 3840 x 2160 in area, so up to
+  4K UHD in either orientation; scale 1 or 2; wait up to 20 s, timeout 5-120 s, at most 16 images, 16
+  KiB per request, 16 pending, 1,000 per run); only then the page type (`.html .htm .xhtml .svg`) and
+  page and root inside the workspace or an authorised directory after resolving links and junctions,
+  no device or UNC paths. An oversized request is refused before any path is resolved or a browser
+  started.
+- **Image size (0.11.0, D147):** any image is at most 4096 device pixels a side and 4096 x 4096 in all,
+  the size x scale of the viewport included: 3840 x 2160 at scale 1 and 1920 x 1080 at scale 2 both give
+  3840 x 2160; 3840 x 2160 at scale 2 (7680 x 4320) is refused. The ceiling is 0.10.0's maximum (2048 x
+  2048 at scale 2), so raising the viewport limit added no larger image. An element or canvas is checked
+  against it before it is captured (an element's size is the page's, and its capture may reach beyond
+  the viewport), and every PNG after. Measured on this machine (Edge 159, the Monitor's concept page;
+  2026-12-19): 3840 x 2160 in about 1.8 s, peak browser memory about 440 MB, PNG about 0.7 MB (1920 x
+  1080: 1.6 s, 365 MB, 0.45 MB); a worst-case noise page 4-6 s, 0.7 GB, 6 MB; the ceiling itself
+  (4096 x 4096) 7.5 s, 1.1 GB, 11.7 MB. Three 4K renders at once: about 2 s each.
+- **Rendered size and the size the model sees:** the broker renders at the requested size; each
+  agent's image tool may present a large image smaller. Codex CLI 0.178.0 (source, with gpt-6.3-astra's
+  model flags; not observed live): images go to the model in its original-detail mode, at most 6000
+  pixels a side and 10,000 patches of 32 x 32 pixels, so 3840 x 2160 (8,160 patches) arrives
+  unresized and 4096 x 4096 is reduced to about 3200 a side. agy (changelog; confirmed on the recorded
+  transcripts: 223 media items, none over 2000 pixels a side, 29 at exactly 2000, from renders up to
+  3132 pixels wide): at most 2000 pixels a side, large PNGs possibly sent as JPEG; a 3840 x 2160 render
+  reaches Neon at about 2000 x 1125. For detail, capture the part to inspect (`--capture element
+  --selector ...`) at the same viewport: an element up to 2000 pixels a side reaches both unreduced.
 - **Files a page may load:** only files inside the root, checked as text before anything is opened
   and again after resolving links; never a name with `:`, `..`, a device name or a render spool
   (`.dcgg-render`, in any letter case). Resolving any path walks it one component at a time and never
@@ -158,6 +182,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
     brief.md  prompt.md  invocation.json  stdout.raw  stdout.times.jsonl  stderr.txt  response.md  result.json
     last_message.md                      (codex: the CLI's own copy of the final message)
     render.jsonl                         (--render: one line per render request, refused ones included)
+    cache_requests.jsonl                 (0.11.0: the run's model requests with their cache figures, when readable)
 <records>/render/direct.jsonl             Claude's direct renders (xagent render)
 <records>/policy/baseline.json            the reviewed policy state
 <records>/policy/reviews.jsonl            one line per consistency review
@@ -189,16 +214,42 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.
 Handovers never affect the outcome.
 
-## Result (`xagent.result/9`)
+### Process exit status and semantic outcome (0.11.0)
+
+The codes above are the **semantic exit code**: the result's `exit_code`, with its `outcome`. It says
+what happened and what Claude does next, and it is the same in every mode. The **process exit status**
+is what the shell, and Claude Code's background-task notification, sees. Claude Code labels a
+background task "completed" only for 0 and "failed" for anything else, so a run that succeeded with
+limitations or needs Claude's input would be shown as failed (D140).
+
+| Semantic exit code | Process exit status, default | Process exit status, `--background` |
+|---|---|---|
+| 0 success, 10 success with limitations, 11 needs input | 0, 10, 11 | **0** |
+| 13 incomplete | 13 | 13 |
+| 2, 3, 12 refused before the run (usage, policy or usage gate, policy review) | same | same |
+| 1, 4–8 genuine failures (internal, CLI not found, timeout, CLI error, unreadable output, agent failure) | same | same |
+| 130 interrupted | 130 | 130 |
+
+`--background` changes only the process exit status. The result, `result.json` and `runs.jsonl` keep
+the semantic `exit_code`, `outcome`, requirements, limitations, governance information and alerts
+exactly as without it, and record the status in `process_exit` (`invocation.json` records
+`process_exit_mode`). A "completed" background task may therefore still need input (11), carry
+limitations (10) or raise a coordination alert: Claude reads the printed result and acts on it.
+Without `--background`, behaviour is unchanged.
+
+## Result (`xagent.result/10`)
 
 `run`, `continue` and `retry` print this object; `result.json` holds the same with the full response.
 Errors found before a run starts (usage, policy, registry, consistency check) print
-`{schema, outcome: "failed", exit_code, error}` without a run record, and nothing is started.
+`{schema, outcome: "failed", exit_code, error, process_exit}` without a run record, and nothing is
+started. `xagent.result/10` (0.11.0) adds `process_exit` and `cache_diagnostics` and the usage alerts'
+`cache`; every other field is unchanged.
 
 | Field | Meaning |
 |---|---|
 | `run_id`, `parent_run_id`, `root_run_id`, `purpose`, `label` | Identity. `root_run_id`: the first run of the task's chain. `purpose`: `initial`, `follow-up`, `requirement-resolved`, `permission-resolved` or `retry` |
-| `outcome`, `exit_code`, `outcome_reasons[]` | See exit codes; reasons explain any outcome other than success |
+| `outcome`, `exit_code`, `outcome_reasons[]` | See exit codes; reasons explain any outcome other than success. `exit_code` is the semantic code, whatever the mode |
+| `process_exit` | 0.11.0: `{mode: standard or background, code[, note]}`: the process exit status this invocation used; `note` when it differs from `exit_code` (background mode with 10 or 11). Also printed for errors before a run |
 | `agent`, `driver`, `model`, `effort`, `access`, `workspace`, `add_dirs`, `inherited_dirs[]`, `inherit_dirs`, `transport` | What was run and how (`effort`: `null` for agents without a separate setting; `inherit_dirs`: `false` when the task began with `--no-inherit-dirs`, so continuations add no directories from Claude's settings; `transport`: `argv`, `file` or `stdin`) |
 | `conversation_id`, `agent_status`, `response` | From the agent CLI. On stdout the response is cut at 20,000 characters (`response_truncated`); `show --part response` gives it all |
 | `task_status` | From the reply's Status section: `completed`, `paused`, `partial`, `not_completed`, `unrecognised`, or `null` |
@@ -214,14 +265,55 @@ Errors found before a run starts (usage, policy, registry, consistency check) pr
 | `token_accounting.subagents` | The conversation's native subagents, read after the run from the CLI's own records (`null`: not read, for example no conversation): `reader`, `validated_cli_versions`, **`status`** (`none`: none recorded; `complete`; `partial`: some usage unknown, or activity the reader cannot account for, such as agy's `run_workflow`; `unknown`: the records could not be read), `count`, `counted`, `unknown_usage`, `children_in_provider_totals` (neon: whether agy's own totals already include them, checked against the parent's transcript: `false`, `true` or `null`), `previous_run_id`, `run` and `conversation` (sums, same fields as above), `children[]` (`id`, `parent_id`, `depth`, `kind`, `name` with `name_basis`, `type`, `model`, `model_requested`, `effort`, `usage_status`, `usage` (the CLI's own cumulative figures), `cumulative` and `run` (normalised; `run` is its growth since the previous run's reading, `run_basis` says which), `requests`, `duplicate_records`, `included_in_parent`, `notes`) and `notes`. Read-only; never prompts, replies, account identifiers or quota details |
 | `token_accounting.combined` | The agent's own figures plus its subagents': `run` and `conversation` (same fields, with `parent_threshold_tokens`, `subagent_threshold_tokens` and `complete`), `subagent_status`, **`lower_bound`** (true when a subagent's usage, or this run's own, is unknown: the true figure is higher) and `notes`. The thresholds and the chain's `threshold_tokens` use these figures |
 | `codex` | codex only: `thread_id`, `sign_in`, `model_check`, `effort {requested, effective: null}`, `usage_basis`, `turns[]`, `subagents[]`, `subagent_activity`, `todo_list`, `last_message_file`. See reference/agents/codex.md |
+| `cache_diagnostics` | 0.11.0, read-only (`xagent.cache/1`, below). `null` when the run failed before its CLI's records could be read |
 | `render` | 0.10.0. `null` without `--render`; `{requested: true, enabled: null, log}` when the run failed before its result could include the broker's summary (a retry keeps rendering). Otherwise the broker's summary: `enabled`, `protocol`, `spool`, `spool_removed`, `started`, `requests`, `rendered`, `failed`, `refused`, `cancelled`, `images`, `browser`, `log` (the run's `render.jsonl`) and `warnings` (also in the run's `warnings`, prefixed "render broker:"). `invocation.json` records the plan (`python`, `browser`, `spool`); the ticket is never recorded |
 | `timing` | `started`, `wall_s`, `agent_s`, `num_turns`, `agent_s_scope` |
 | `chain` | Totals over the task's chain: `root_run_id`, `runs`, `total_tokens` (the CLIs' own figures summed), `threshold_tokens` and `threshold_unknown_runs` (runs whose own figure is unknown, including earlier runs recorded before 0.9.0), `wall_s`, `same_error_runs`, `requirement_repeats`, `no_progress_runs` |
-| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain` (thresholds in the registry's `coordination`), and from 0.10.0 `usage_review` or `usage_limit` (`{kind, tokens, threshold, detail}`: the combined conversation figure, else the agent's own, else the chain's, at or above the review threshold, `conversation_threshold_tokens` or `--usage-alert`, or the approval threshold, `conversation_limit_tokens` or `--usage-limit`). Records before 0.10.0 carry `high_usage`, the single tier of 0.9.0 |
+| `coordination_alerts[]` | `{kind, detail}`: `repeated_failure`, `repeated_requirement`, `no_progress`, `long_chain` (thresholds in the registry's `coordination`), and from 0.10.0 `usage_review` or `usage_limit` (`{kind, tokens, threshold, detail}`, from 0.11.0 also `cache`: the conversation's `low_cache_requests`, `severe_low_cache_requests`, `low_cache_input_uncached`, its `share_of_threshold_tokens`, `hit_rate`, `requests` and `scope`, or `null`; the figure itself is unchanged: the combined conversation figure, else the agent's own, else the chain's, at or above the review threshold, `conversation_threshold_tokens` or `--usage-alert`, or the approval threshold, `conversation_limit_tokens` or `--usage-limit`). Records before 0.10.0 carry `high_usage`, the single tier of 0.9.0 |
 | `compatibility` | `{observed, validated[], status: validated|unvalidated|unknown, recommended_checks[]}` against the registry's validated CLI versions |
 | `versions` | `xagent`, `agent_cli`, `charter {version, sha256}`, `policy {status, baseline_reviewed_at, sources}` |
 | `leftover_processes[]` | Processes the agent CLI left running, and what was done with them |
 | `run_dir`, `warnings[]` | Record folder; non-blocking observations |
+
+### Cache diagnostics (`cache_diagnostics`, `xagent.cache/1`, 0.11.0)
+
+After each run, xagent reads the conversation's own model requests from the agent CLI's records,
+read-only: Neon's `transcript.jsonl` (usage counts of each request step, its time, model and the names of
+the previous request's tool calls, the number of image media items (`mime_type` `image/*`) and user
+messages since then; the run's requests are those after the line offset recorded before the run),
+Codex's main-thread rollout, found through `state_5.sqlite` and opened only at its resolved path within
+`CODEX_HOME/sessions` (`token_usage_record` usage, counted once per `response_id`, with time, model and
+turn; `compacted` records, `task_started` events and tool-call names, recognised from the start of the
+line; the `input_image` items in tool-output and message records, counted by pattern; messages, tool
+arguments and tool output are never decoded; the run's requests are those recorded from the moment the
+CLI was started). Native subagents' requests are not read.
+
+For each request, `preceding_tools` are the tools whose results it received (the previous request's
+calls; Codex records a response's calls before its usage record and their output after it) and
+`preceding_images` the images recorded in the conversation since the previous request (D146). In code
+mode Codex calls `view_image` inside `exec`, so the tool named is `exec` and the image shows as an item in
+its output. A recorded image shows that it entered the history the request was built from; neither CLI
+records the request it sends, so its inclusion in the request is inferred, and a `view_image` or
+`read_file` call (an invocation) is a separate fact. A reader that cannot observe images gives `null`
+(unavailable), never 0. Each request's usage is normalised with the driver's usage semantics, as for
+`token_accounting`. Nothing is subtracted from `token_accounting`, and a reader that fails is reported,
+never allowed to fail the run.
+
+| Field | Meaning |
+|---|---|
+| `available`, `reader`, `source`, `validated_cli_versions`, `status` | Whether per-request records were read, by which reader, from what; `status` `complete`, `partial` or (with `available: false` and a `reason`) `unknown` |
+| `granularity`, `scope`, `run_requests` | `request`; the agent's own conversation; how the run's requests were told apart (`basis`: the reader's record position, or `time` with `from`) |
+| `low_cache_share`, `severe_share`, `definition` | 0.5 and 0.1; what a low-cache request is: less than half (severe: a tenth) of the input read from the cache. An observation, not a confirmed cache failure |
+| `run`, `conversation` | `requests`, `requests_with_usage`, `input_total`, `input_cached`, `input_uncached`, `output`, `threshold_tokens` (as in `token_accounting`), **`hit_rate`** (token-weighted: cached over all input), `low_cache_requests`, `low_cache_input_uncached`, `low_cache_share_of_uncached`, `severe_low_cache_requests`, `no_cache_requests`, `longest_low_cache_streak`, `recovered_next_request` (low-cache requests followed by one at least half cached), `largest_input`, `first_request_of_conversation` (`included`, `low_cache`), `images_recorded` and `requests_after_images` (`null` when the reader cannot observe images) |
+| `run_start` | The run's first request, apart (D146): `kind` `new_conversation` (no cache of the conversation can serve it) or `resumed_conversation` (the first after the conversation waited, typically while Claude coordinated), `pause_seconds` (time since the conversation's previous request; `null` for a new one), `ref`, `at`, `input_total`, `input_uncached`, `cached_share`, `low_cache`, `severe` |
+| `within_run` | The run's requests after its first: `requests`, `input_total`, `input_uncached`, `hit_rate`, `low_cache_requests`, `severe_low_cache_requests`, `low_cache_input_uncached`, `images_recorded`, `requests_after_images` |
+| `low_cache_requests[]` | The run's low-cache requests (at most 20; all in `cache_requests.jsonl`): `seq`, `ref`, `at`, `model`, the figures, `cached_share`, `seconds_since_previous`, `input_change`, `preceding_tools`, `preceding_images`, `after_compaction`, `low_cache_streak`, `next_cached_share`, and `observed[]`: the facts the records show beside it, never a cause |
+| `accounting_check` | `match`, `mismatch` (with `differences`; also a warning) or `not_checked`: whether the run's requests add up to `token_accounting.run`. A mismatch is reported, never corrected. When one request recorded immediately before a context compaction accounts for it exactly, `explained_by` names it (`kind` `compaction_request`, its counts) and the warning says so apart (D144, D149: `codex exec` leaves that request out of the totals it reports, also in later continuations) |
+| `unavailable` | Fields the CLI's records cannot give, with the reason: always `cause` (the records do not say why an input was or was not cached); Neon `after_compaction` (agy records no compaction); Codex `in_run` (decided by time) |
+| `notes`, `requests_file` | What the reader noticed (unparsed lines, duplicate or other threads' records, requests without counts); the run's `cache_requests.jsonl` |
+
+The figures are operational observations: they do not correspond directly to subscription usage or to
+a cost.
 
 ### Change attribution (`workspace_changes.attribution`, `xagent.attribution/2`)
 

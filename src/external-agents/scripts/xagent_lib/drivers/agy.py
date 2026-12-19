@@ -14,7 +14,7 @@ from ..common import first_line
 from ..diagnostics import json_denial_findings
 from .agy_transcript import count_lines, read_transcript, transcript_findings
 from ..tokens import UsageSemantics
-from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
+from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext, SubagentContext
 
 
 VERSION_TIMEOUT_S = 20
@@ -415,6 +415,14 @@ class AgyDriver(Driver):
             return None
         return read_descendants(lambda cid: self.transcript_path(ctx.options, cid), ctx.conversation_id,
                                 ctx.reported_usage)
+
+    def read_requests(self, ctx: RequestContext) -> dict | None:
+        """The conversation's model requests from its transcript (cache diagnostics, 0.11.0); the run's
+        are those after the transcript offset recorded before the run."""
+        from .agy_transcript import read_requests
+        offset = ctx.before.get("transcript_offset")
+        return read_requests(self.transcript_path(ctx.options, ctx.conversation_id),
+                             offset if isinstance(offset, int) else None)
 
     @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:

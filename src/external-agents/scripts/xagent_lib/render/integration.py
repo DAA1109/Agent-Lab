@@ -60,6 +60,10 @@ ordinary terminal command, one render at a time:
   blocked and appears in the summary (console messages or blocked requests). Pass project settings
   (a time, a theme, a view) in --query.
 - --capture canvas gives a canvas's exact pixels; viewport and element are screenshots.
+- --size takes desktop sizes up to 3840x2160 (also 2560x1440, or 2160x3840 portrait), at --scale 1; the
+  image (size x scale) is at most 4096 pixels a side, so 1920x1080 at --scale 2 also gives 3840x2160.
+  Your image tool may show a large image smaller than it was rendered: to inspect details, capture the
+  part you need (--capture element --selector "CSS") at the same --size.
 - The client writes --out (several images: FILE-1.png, FILE-2.png, ...), deleting them first, so an
   image you find there is this render's. Keep previews out of the deliverables unless the task asks.
 - It prints a JSON summary (images, console errors, blocked requests); exit 0 means rendered.

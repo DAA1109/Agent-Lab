@@ -64,8 +64,10 @@ def add_request_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--page", required=True, help="the page: a .html, .htm, .xhtml or .svg file")
     p.add_argument("--root", help="folder to serve the page and its files from (default: the workspace)")
     p.add_argument("--query", default="", help="query string for the page, e.g. view=studies&t=3.5")
-    p.add_argument("--size", default="1280x800", help="viewport WIDTHxHEIGHT in CSS pixels (64-2048 each)")
-    p.add_argument("--scale", type=int, default=1, choices=(1, 2), help="device pixel ratio")
+    p.add_argument("--size", default="1280x800",
+                   help="viewport WIDTHxHEIGHT in CSS pixels: 64-3840 each, up to 3840x2160 in either orientation")
+    p.add_argument("--scale", type=int, default=1, choices=(1, 2),
+                   help="device pixel ratio; the image (size x scale) is at most 4096 pixels a side")
     p.add_argument("--wait-ms", type=int, default=500, help="milliseconds to wait after the page has loaded")
     p.add_argument("--capture", choices=CAPTURES, default="viewport")
     p.add_argument("--selector", help="CSS selector for --capture element or canvas")

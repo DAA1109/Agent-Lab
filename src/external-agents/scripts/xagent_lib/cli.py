@@ -17,7 +17,7 @@ from typing import Any
 from . import concurrency, policy
 from .common import (
     ERROR_EXIT, EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MAX_USAGE_ALERT, MIN_TIMEOUT_S, RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, force_utf8_stdio, now_iso, print_json,
+    XAGENT_VERSION, XagentError, force_utf8_stdio, now_iso, print_json, process_exit,
 )
 from .config import ACCESS_LEVELS, checked_effort, coordination_limits, load_charter, load_registry
 from .governance import find_git
@@ -68,8 +68,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                    inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
                    setup_warnings=setup_warnings, policy=policy_state, effort=effort,
                    inherit_dirs=not args.no_inherit_dirs, usage_alert=alert, usage_limit=limit,
-                   render=args.render)
+                   render=args.render, exit_mode=exit_mode(args))
     return execute(spec, args.dry_run)
+
+
+def exit_mode(args: argparse.Namespace) -> str:
+    """The process exit mode of a run, continue or retry (0.11.0): background with --background."""
+    return "background" if getattr(args, "background", False) else "standard"
 
 
 def earlier_heavy_conversations(agent: str, label: str | None, cfg: dict, alert: dict | None,
@@ -268,7 +273,8 @@ def inherits_render(parent: dict, requested: bool) -> bool:
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool,
                       alert_tokens: int | None = None, limit_tokens: int | None = None,
-                      review: str | None = None, approved: str | None = None, render: bool = False) -> RunSpec:
+                      review: str | None = None, approved: str | None = None, render: bool = False,
+                      mode: str = "standard") -> RunSpec:
     agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
     alert, limit = usage_alert(alert_tokens, parent), usage_limit(limit_tokens, parent)
     gate = usage_gate(cfg, parent["conversation_id"], parent, alert, limit, review, approved, dry_run)
@@ -281,7 +287,8 @@ def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_di
                    inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
                    context=added_dirs_note(new_dirs) if new_dirs else None, setup_warnings=setup_warnings,
                    purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort,
-                   usage_alert=alert, usage_limit=limit, usage_gate=gate, render=inherits_render(parent, render))
+                   usage_alert=alert, usage_limit=limit, usage_gate=gate, render=inherits_render(parent, render),
+                   exit_mode=mode)
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
@@ -293,7 +300,8 @@ def cmd_continue(args: argparse.Namespace) -> int:
     spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                              label=args.label, purpose=args.purpose, dry_run=args.dry_run,
                              alert_tokens=args.usage_alert, limit_tokens=args.usage_limit,
-                             review=args.usage_review, approved=args.usage_approved, render=args.render)
+                             review=args.usage_review, approved=args.usage_approved, render=args.render,
+                             mode=exit_mode(args))
     return execute(spec, args.dry_run)
 
 
@@ -317,7 +325,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
         spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                                  label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert,
                                  limit_tokens=args.usage_limit, review=args.usage_review,
-                                 approved=args.usage_approved, render=args.render)
+                                 approved=args.usage_approved, render=args.render, mode=exit_mode(args))
     else:
         agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
         add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
@@ -331,7 +339,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
                        purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort,
                        usage_alert=usage_alert(args.usage_alert, parent),
                        usage_limit=usage_limit(args.usage_limit, parent),
-                       render=inherits_render(parent, args.render))
+                       render=inherits_render(parent, args.render), exit_mode=exit_mode(args))
     return execute(spec, args.dry_run)
 
 
@@ -614,6 +622,10 @@ class _Parser(argparse.ArgumentParser):
 
 RENDER_HELP = ("give the agent a render broker for this run: it renders pages with headless Edge outside the "
                "agent's sandbox (needs --access develop)")
+BACKGROUND_HELP = ("background mode, for Claude Code's background tasks: the process exits 0 when the run produced a "
+                   "valid result and the agent's turn ended (success, success with limitations, needs input); "
+                   "incomplete work, refusals and failures keep their non-zero codes. The result's exit_code, "
+                   "outcome, requirements and limitations are unchanged: act on them")
 USAGE_ALERT_HELP = ("review threshold in threshold tokens (uncached input + output, native subagents included) for "
                     "this task's conversation, instead of the registry's conversation_threshold_tokens; kept by its "
                     "continuations and retries")
@@ -647,6 +659,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--usage-limit", type=int, metavar="TOKENS", help=USAGE_LIMIT_HELP)
     p.add_argument("--render", action="store_true", help=RENDER_HELP)
     p.add_argument("--no-charter", action="store_true", help="send the brief without the operating charter (diagnostics only)")
+    p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
     p.add_argument("--dry-run", action="store_true", help="show the planned command without running it")
     p.set_defaults(func=cmd_run)
 
@@ -664,6 +677,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--purpose", choices=CONTINUE_PURPOSES, default="follow-up",
                    help="why the conversation continues; the agent is told (default: follow-up)")
     p.add_argument("--render", action="store_true", help=RENDER_HELP + " (kept from the parent run when it had one)")
+    p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_continue)
 
@@ -679,6 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--add-dir", action="append",
                    help="give the agent another directory as well, e.g. one granted to another agent in the "
                         "same task meanwhile (repeatable)")
+    p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_retry)
 
@@ -737,18 +752,22 @@ def main(argv: list[str] | None = None) -> int:
     if sys.version_info < (3, 10):
         sys.stderr.write("xagent needs Python 3.10 or later\n")
         return EXIT_INTERNAL
+    # Errors before a run (usage, policy, registry, the usage gate, the consistency check) keep their
+    # non-zero exit status in both modes; the mode is recorded so that the result says which applied.
+    mode = "background" if "--background" in (sys.argv[1:] if argv is None else argv) else "standard"
     try:
         args = build_parser().parse_args(argv)
         return args.func(args)
     except XagentError as exc:
         print_json({"schema": RESULT_SCHEMA, "outcome": "failed", "exit_code": exc.exit_code,
-                    "error": exc.to_dict()})
-        return exc.exit_code
+                    "error": exc.to_dict(), "process_exit": process_exit(exc.exit_code, mode)})
+        return process_exit(exc.exit_code, mode)["code"]
     except KeyboardInterrupt:
         return 130
     except Exception as exc:  # unexpected: report with traceback, never hide
         print_json({"schema": RESULT_SCHEMA, "outcome": "failed", "exit_code": EXIT_INTERNAL,
                     "error": {"kind": "internal_error", "message": f"{type(exc).__name__}: {exc}",
                               "basis": "confirmed", "suspected_cause": None, "retryable": False,
-                              "traceback": traceback.format_exc()[-4000:]}})
+                              "traceback": traceback.format_exc()[-4000:]},
+                    "process_exit": process_exit(EXIT_INTERNAL, mode)})
         return EXIT_INTERNAL

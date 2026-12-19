@@ -3,7 +3,9 @@ process execution, analysis and the result record."""
 
 from __future__ import annotations
 
+import datetime as _dt
 import difflib
+import json
 import os
 import platform
 import re
@@ -17,7 +19,7 @@ from pathlib import Path
 from .common import (
     ERROR_EXIT, EXIT_INCOMPLETE, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS,
     RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, write_json,
+    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, process_exit, write_json,
     write_text_exact,
 )
 from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
@@ -25,7 +27,7 @@ from .diagnostics import (
     REQUIRED_SECTIONS, heuristic_findings, is_current, meaningful, parse_requirements, parse_status,
     requirement_summary, split_sections, suspect_cause,
 )
-from . import concurrency, tokens
+from . import cache, concurrency, tokens
 from .attribution import RunEvidence
 from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
                          take_snapshot)
@@ -34,7 +36,7 @@ from .storage import (append_index, conversation_subagents, conversation_totals,
                       xagent_home)
 from .drivers import DRIVERS
 from .render import integration as render_integration
-from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext, SubagentContext
+from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext, SubagentContext
 
 
 # Windows limits a command line to 32,767 UTF-16 code units; keep a margin.
@@ -112,6 +114,7 @@ class RunSpec:
     usage_limit: dict | None = None     # the same from --usage-limit (the approval tier); None: registry
     usage_gate: dict | None = None      # the continuation's usage check before the run (cli.usage_gate)
     render: bool = False                # run a render broker for this run (--render, H6)
+    exit_mode: str = "standard"         # process exit status: "standard" or "background" (--background, 0.11.0)
 
     @property
     def driver(self) -> Driver:
@@ -403,16 +406,18 @@ def chain_summary(parent: dict | None, current: dict, limits: dict) -> tuple[dic
     if chain["runs"] >= limits["chain_runs"]:
         alerts.append({"kind": "long_chain", "detail": f"{chain['runs']} runs in this task: check that the "
                        "collaboration is still productive"})
-    alert = usage_alert_for(ta, chain, limits)
+    alert = usage_alert_for(ta, chain, limits, current.get("cache_diagnostics"))
     if alert:
         alerts.append(alert)
     return chain, alerts
 
 
-def usage_alert_for(ta: dict, chain: dict, limits: dict) -> dict | None:
+def usage_alert_for(ta: dict, chain: dict, limits: dict, cache_diag: dict | None = None) -> dict | None:
     """The usage alert of a run, from the conversation's combined figure (the agent and its native
     subagents; the agent's own, or the task chain's, where that is all that is known): usage_limit at
-    or above the approval threshold, usage_review at or above the review threshold."""
+    or above the approval threshold, usage_review at or above the review threshold. With cache
+    diagnostics, the alert also says how much of the conversation's uncached input came from low-cache
+    requests (0.11.0, D142), for Claude's review: nothing is subtracted from the figure."""
     combined = (ta.get("combined") or {}).get("conversation") or {}
     own = ta.get("conversation") or {}
     if combined.get("threshold_tokens") is not None:
@@ -423,25 +428,27 @@ def usage_alert_for(ta: dict, chain: dict, limits: dict) -> dict | None:
     else:
         figure, scope, complete = chain["threshold_tokens"], "task", None
     review, approval = limits["conversation_threshold_tokens"], limits["conversation_limit_tokens"]
-    lower = ""
+    suffix = ""
     if complete is False:
-        lower = ("; this is a lower bound: " + ("; ".join((ta.get("combined") or {}).get("notes") or [])
+        suffix = ("; this is a lower bound: " + ("; ".join((ta.get("combined") or {}).get("notes") or [])
                                                or "runs that reported no usage are left out"))
     measure = (f"{figure:,} threshold tokens (uncached input + output) in this {scope}: an operational alert, not "
                "a cost or quota measure")
+    cache_ctx = cache.alert_context(cache_diag, figure)
+    suffix += cache.alert_sentence(cache_ctx)
     if figure >= approval:
         source = (ta.get("limit") or {}).get("source", "registry")
-        return {"kind": "usage_limit", "tokens": figure, "threshold": approval, "detail": (
+        return {"kind": "usage_limit", "tokens": figure, "threshold": approval, "cache": cache_ctx, "detail": (
             f"{measure}, at or above the approval threshold of {approval:,} ({source}). Ask the user before this "
             "conversation continues; continue or retry it only with --usage-approved quoting the user's approval"
-            + lower)}
+            + suffix)}
     if figure >= review:
         source = (ta.get("alert") or {}).get("source", "registry")
-        return {"kind": "usage_review", "tokens": figure, "threshold": review, "detail": (
+        return {"kind": "usage_review", "tokens": figure, "threshold": review, "cache": cache_ctx, "detail": (
             f"{measure}, at or above the review threshold of {review:,} ({source}). Assess progress, the work "
             "remaining, any repetition and whether further consumption is justified; continue or retry it only "
             "with --usage-review stating that assessment (no user approval needed below "
-            f"{approval:,})" + lower)}
+            f"{approval:,})" + suffix)}
     return None
 
 
@@ -478,6 +485,43 @@ def read_subagents(driver: Driver, options: dict, conversation_id: str, env: dic
         warnings.append(f"native subagent usage is {reading['status']}: " + "; ".join(reading.get("notes") or [])[:600]
                         + " (the combined figures are lower bounds)")
     return reading, warnings
+
+
+def read_cache_diagnostics(driver: Driver, options: dict, conversation_id: str | None, env: dict[str, str] | None,
+                           before: dict, started: str, run_figures: dict | None,
+                           run_dir: Path) -> tuple[dict, list[str]]:
+    """The run's cache diagnostics (cache.py), read-only from the CLI's per-request records after the
+    run, and warnings. The run's requests are written to cache_requests.jsonl in the run folder. A
+    reader that fails is reported, never allowed to fail the run; nothing here changes the run's
+    token accounting, outcome or exit code (0.11.0, D142)."""
+    if not conversation_id:
+        return cache.unavailable("the run has no conversation id, so the CLI's records of it cannot be found"), []
+    try:
+        reading = driver.read_requests(RequestContext(options=options, conversation_id=conversation_id, env=env,
+                                                      before=before))
+        # Read straight after the run: every request recorded since the agent CLI started is the run's.
+        diag, rows = cache.diagnostics(reading, driver.usage_semantics, run_started=started, run_figures=run_figures)
+    except Exception as exc:  # report, never swallow: the run's own result stands
+        message = f"{type(exc).__name__}: {exc}"
+        return (cache.unavailable(f"the request reader failed: {message}"),
+                [f"cache diagnostics could not be read ({message}); token accounting is unaffected"])
+    warnings = []
+    if rows:
+        with (run_dir / "cache_requests.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+            for row in rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        diag["requests_file"] = str(run_dir / "cache_requests.jsonl")
+    check = diag.get("accounting_check") or {}
+    explained = check.get("explained_by")
+    if check.get("status") == "mismatch" and explained:
+        warnings.append(f"cache diagnostics: compaction request not in the CLI's run totals (D144): {explained['ref']} "
+                        f"(input {explained.get('input_total')}, uncached {explained.get('input_uncached')}, output "
+                        f"{explained.get('output')}), recorded immediately before a context compaction, is in the "
+                        "CLI's request records but not in the run totals it reports; token_accounting is unchanged "
+                        "and is lower by these counts")
+    elif check.get("status") == "mismatch":
+        warnings.append("cache diagnostics: " + check["detail"])
+    return diag, warnings
 
 
 def usage_delta(totals: dict, previous: dict | None) -> tuple[dict | None, str | None]:
@@ -544,7 +588,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                     "usage_thresholds": {"review": alert_in_force(spec, "(dry run)"),
                                          "approval": limit_in_force(spec, "(dry run)")},
                     "argv": shown, "cwd": str(spec.workspace), "environment": env_record,
-                    "render": render_plan,
+                    "render": render_plan, "process_exit_mode": spec.exit_mode,
                     "run_dir": f"{run_dir} (not created in a dry run)"})
         return EXIT_OK
 
@@ -559,10 +603,13 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "registry": os.environ.get("XAGENT_REGISTRY") or str(DEFAULT_REGISTRY),
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
         "render": render_plan,   # the broker's ticket is never recorded
+        "process_exit_mode": spec.exit_mode,
     })
     # Where to follow a run while it works (for example a background run): its records folder.
+    mode_note = ("; background mode: the process exits 0 for success, limitations or needs input, so act on the "
+                 "result's exit_code" if spec.exit_mode == "background" else "")
     sys.stderr.write(f"xagent: run {run_id} started ({spec.agent_name}, {spec.model}); output so far: "
-                     f"xagent show {run_id} --part stdout; records: {run_dir}\n")
+                     f"xagent show {run_id} --part stdout; records: {run_dir}{mode_note}\n")
     sys.stderr.flush()
     parent = spec.parent_result or {}
     base = {
@@ -587,7 +634,7 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "response_truncated": False, "task_status": None, "requirements": [], "handovers": [],
                   "requirement_summary": {},
                   "outcome_reasons": ["error: " + error["kind"]], "limitations": [], "error": error, "workspace_changes": None, "transcript": None, "usage": None,
-                  "conversation_usage": None, "token_accounting": None,
+                  "conversation_usage": None, "token_accounting": None, "cache_diagnostics": None,
                   # Rendering was asked for, but the run ended without the broker's summary (the
                   # request log stays in the run folder if the broker ran); a retry keeps rendering.
                   "render": ({"requested": True, "enabled": None,
@@ -599,10 +646,12 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     limits["conversation_threshold_tokens"] = alert_in_force(spec, base["run_id"])["tokens"]
     limits["conversation_limit_tokens"] = limit_in_force(spec, base["run_id"])["tokens"]
     result["chain"], result["coordination_alerts"] = chain_summary(spec.parent_result, result, limits)
+    # The semantic exit_code stays as decided; only the process exit status depends on the mode (D141).
+    result["process_exit"] = process_exit(result["exit_code"], spec.exit_mode)
     write_json(run_dir / "result.json", result)
     append_index(home, result)
     print_json(truncate_for_echo(result))
-    return result["exit_code"]
+    return result["process_exit"]["code"]
 
 
 def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, home: Path,
@@ -640,6 +689,10 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
 
         # The output is written to the run folder as it arrives, so it can be followed during the
         # run and is kept if the run times out, is interrupted or the adapter is stopped.
+        # process_started: when the agent CLI was started, to the microsecond (UTC); the run's model
+        # requests are those recorded from then on (cache diagnostics, where a CLI's records give no
+        # other way to tell; "started" has whole seconds only).
+        process_started = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="microseconds")
         proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
                            spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
                            input_bytes=stdin_bytes, env=env,
@@ -766,6 +819,11 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         alert=alert_in_force(spec, base["run_id"]), limit=limit_in_force(spec, base["run_id"]),
         subagent_reading=reading, previous_subagents=previous_subagents, conversation_id=conversation_id,
         gate=spec.usage_gate)
+    # Read-only cache diagnostics of the run's model requests (0.11.0): observations beside the
+    # accounting, never subtracted from it.
+    cache_diag, cache_warnings = read_cache_diagnostics(driver, options, conversation_id, env, before_run,
+                                                        process_started, (token_accounting or {}).get("run"), run_dir)
+    warnings += cache_warnings
     return {
         **base,
         "outcome": outcome, "exit_code": exit_code,
@@ -780,6 +838,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         # where the CLI reports usage cumulatively over a conversation (agy, with duration_seconds
         # and num_turns; codex exec, per thread), else None.
         "usage": usage, "conversation_usage": conversation_usage, "token_accounting": token_accounting,
+        "cache_diagnostics": cache_diag,
         "render": render_summary,
         "timing": {"started": started, "wall_s": proc.wall_s,
                    "agent_s": report.agent_s, "num_turns": report.num_turns,

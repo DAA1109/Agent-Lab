@@ -54,6 +54,16 @@ class SubagentContext:
 
 
 @dataclass
+class RequestContext:
+    """What a driver may consult to read a conversation's model requests after a run (cache
+    diagnostics, 0.11.0)."""
+    options: dict                       # the registry's driver_options
+    conversation_id: str                # the conversation the run worked in
+    env: dict[str, str] | None          # the agent CLI's environment (None: xagent's own)
+    before: dict                        # what before_run() recorded
+
+
+@dataclass
 class AgentReport:
     """A driver's normalised reading of one run's output.
 
@@ -148,6 +158,12 @@ class Driver:
         """The conversation's native subagents and their usage, from the CLI's own records, in the
         provider-neutral shape of readers/__init__.py; None when the driver has no reader. Read-only;
         called once after each run."""
+        return None
+
+    def read_requests(self, ctx: RequestContext) -> dict | None:
+        """The conversation's own model requests with their usage, from the CLI's own records, in the
+        provider-neutral shape of cache.py; None when the driver has no reader. Read-only; called once
+        after each run, for cache diagnostics (never for accounting)."""
         return None
 
     def error_line(self, stderr_text: str) -> str:

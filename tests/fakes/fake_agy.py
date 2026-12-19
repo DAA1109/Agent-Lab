@@ -164,6 +164,38 @@ def subagent_steps(conversation_id: str, model: str, steps: list[dict]) -> None:
     steps[-1].update(input_tokens=4, cache_read_tokens=0, output_tokens=2)
 
 
+def cache_steps(model: str, steps: list[dict], first_turn: bool) -> None:
+    """Scenario cache (0.11.0): per-request usage as agy 1.5.30-1.6.1 records it on PLANNER_RESPONSE
+    steps (input_tokens without the cached part, cache_read_tokens, output_tokens; zero written as 0).
+    Each turn: a request that reads an image (cached on later turns), a severely low-cache request 12 s
+    after the image result, then a request whose input is cached again. The image's content and the
+    tool arguments are marked SECRET: the request reader must never copy them."""
+    when = "2026-12-19T10:00:{:02d}Z"
+    look = tool_call(model, "view_file", AbsolutePath="C:/SECRET-ARGUMENT/picture.png")
+    look.update(input_tokens=1000 if first_turn else 300, cache_read_tokens=0 if first_turn else 2000,
+                output_tokens=40, thinking_tokens=10, created_at=when.format(0))
+    image = {**tool_result("SECRET-OUTPUT viewed"), "media": [{"mime_type": "image/png", "uri": "file:///SECRET-IMAGE.png"}],
+             "created_at": when.format(1)}
+    low = {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "content": "SECRET-THINKING",
+           "input_tokens": 2500, "cache_read_tokens": 100, "output_tokens": 30, "created_at": when.format(13)}
+    steps[1:] = [look, image, low]
+    steps.append({"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "content": "reply",
+                  "input_tokens": 80, "cache_read_tokens": 2700, "output_tokens": 20, "created_at": when.format(20)})
+
+
+def transcript_usage(conversation_id: str) -> dict:
+    """The conversation's totals from its transcript's per-request counts (scenario cache), as agy
+    reports them: input_tokens without the cached part; total_tokens = input + output."""
+    template = os.environ.get("FAKE_AGY_TRANSCRIPT_TEMPLATE", "")
+    totals = {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0}
+    path = Path(template.replace("{conversation_id}", conversation_id))
+    for line in path.read_text(encoding="utf-8").splitlines():
+        step = json.loads(line)
+        for key in totals:
+            totals[key] += step.get(key) or 0
+    return {**totals, "total_tokens": totals["input_tokens"] + totals["output_tokens"]}
+
+
 def tool_call(model: str, name: str, **args) -> dict:
     """A PLANNER_RESPONSE step with one tool call, arguments JSON-encoded as agy records them."""
     return {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model,
@@ -561,6 +593,8 @@ def main() -> int:
         response = run_plan(model, json.loads(Path(os.environ["FAKE_AGY_PLAN"]).read_text(encoding="utf-8")), steps)
     elif scenario == "subagents":
         subagent_steps(conversation_id, model, steps)
+    elif scenario == "cache":
+        cache_steps(model, steps, first_turn=earlier_turns(conversation_id) == 0)
     elif scenario == "render" and not os.environ.get("DCGG_RENDER_SPOOL"):  # a run without --render
         if os.environ.get("FAKE_AGY_RENDER_OUT"):
             Path(os.environ["FAKE_AGY_RENDER_OUT"]).write_text(json.dumps({"exit_code": None, "stdout": ""}),
@@ -587,11 +621,11 @@ def main() -> int:
         time.sleep(float(os.environ["FAKE_AGY_SLEEP"]))
     turns = earlier_turns(conversation_id) + 1   # as agy: totals for the whole conversation
     write_transcript(conversation_id, steps)
+    usage = ({"input_tokens": 10 * turns, "output_tokens": 5 * turns, "thinking_tokens": 2 * turns,
+              "cache_read_tokens": 0, "total_tokens": 15 * turns}
+             if scenario != "cache" else transcript_usage(conversation_id))
     print(json.dumps({"conversation_id": conversation_id, "status": status, "response": response,
-                      "duration_seconds": 0.01 * turns, "num_turns": turns,
-                      "usage": {"input_tokens": 10 * turns, "output_tokens": 5 * turns,
-                                "thinking_tokens": 2 * turns, "cache_read_tokens": 0,
-                                "total_tokens": 15 * turns}, **extra},
+                      "duration_seconds": 0.01 * turns, "num_turns": turns, "usage": usage, **extra},
                      ensure_ascii=False))
     return exit_code
 

@@ -242,6 +242,34 @@ Additional paid test sessions are avoided; their expected cost is stated before 
   requests are accepted, whether any agent prints the ticket, render times, refused or failed requests
   in `render.jsonl`, and whether previews stay out of the deliverables. The recorded limitations
   (D136) are accepted for the current pilot (D139).
+- process exit status (0.11.0, D141): in the first background runs with `--background`, whether Claude
+  Code labels runs that end with exit codes 10 and 11 "completed", whether Claude still acts on their
+  limitations, requirements and coordination alerts (the result's `exit_code`), and whether genuine
+  failures still show as failed;
+- cache use (passive study, D140, D142, D145, D146): after each real task with Neon or Codex,
+  including round 5, each run's `cache_diagnostics` and `tests/live/replay_cache.py` (read-only):
+  low-cache and severely low-cache requests against context size, time since the previous request,
+  images and the tools whose results the request received, CLI version and model, compaction,
+  consecutive low-cache requests and recovery; **requests within a run kept apart from a run's first
+  request** (`run_start`: a new conversation, or a conversation resumed after coordination with
+  Claude, with the length of the pause; `within_run`); in particular whether long-context requests
+  after images show more severe low-cache requests (so far, within a run: Neon 2 of 49 at 200k tokens
+  or more after images, 0 of 414 others, both in one run; Codex 0 of 190 after images, 24 of them at
+  200k or more), and whether resumed run starts stay low-cache for Neon (9 of 18 so far, all severe,
+  after pauses of 1 minute or more) and well cached for Codex (0 of 11). No provider-specific delegation
+  rules from this sample (the user's decision). No dedicated model calls, artificial workloads,
+  keep-alive requests or forced compaction; observed behaviour, associations and confirmed causes
+  kept apart;
+- image observation (D146): whether Codex's recorded image items keep matching its `view_image` calls
+  (12 of 13 runs so far; run `5a87` had 8 more items than calls), and agy's image media items its
+  `read_file`/`view_file` calls;
+- Codex compaction requests (D144, D149): whether the exec stream again leaves each compaction's
+  request out of the usage it reports (the accounting check names it: `explained_by`, kind
+  `compaction_request`, and warns apart from other mismatches), and whether it stays out of the later
+  continuations' totals (so far: yes, after two);
+- desktop-size rendering (D147): whether agents render at 2560 x 1440 or 3840 x 2160, render times at
+  those sizes in real tasks, refused sizes in `render.jsonl`, and whether an agent whose image tool
+  presents large images smaller (agy: 2000 pixels a side) uses element captures for detail.
 
 ## T4: deployment (Phase 5)
 

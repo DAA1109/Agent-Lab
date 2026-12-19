@@ -237,6 +237,46 @@ class RequestValidationTests(unittest.TestCase):
         self.refused("invalid_request", capture="canvas", selector="#x\n")
         self.refused("limit_exceeded", capture="canvas", selector="canvas", max_images=17)
 
+    def test_desktop_sizes_up_to_4k_within_the_device_pixel_ceiling(self):
+        # D147: CSS sides 64-3840, area up to 3840x2160 in either orientation; the image (size x scale)
+        # at most 4096 a side and 4096x4096 in all, the 0.10.0 maximum (2048x2048 at scale 2)
+        for viewport, scale in (([3840, 2160], 1), ([2160, 3840], 1), ([2560, 1440], 1), ([1920, 1080], 2),
+                                ([2048, 2048], 2), ([1280, 800], 1), ([390, 844], 2), ([64, 64], 1),
+                                ([3840, 64], 1), ([1080, 1920], 2)):
+            req = self.w.validate(base_request(viewport=viewport, scale=scale))
+            self.assertEqual((list(req.viewport), req.scale), (viewport, scale))
+        for viewport, scale, words in (([3841, 100], 1, "from 64 to 3840"), ([3840, 2161], 1, "8,294,400"),
+                                       ([3840, 3840], 1, "8,294,400"), ([3840, 2160], 2, "7680x4320"),
+                                       ([2560, 1440], 2, "5120x2880"), ([2049, 2048], 2, "4098x4096"),
+                                       ([2048, 2049], 2, "4096x4098"), ([63, 100], 1, "from 64")):
+            e = self.refused("limit_exceeded", viewport=viewport, scale=scale)
+            self.assertIn(words, e.message)
+
+    def test_no_combination_of_sides_and_scale_exceeds_the_ceiling(self):
+        sides = (64, 1000, 2047, 2048, 2049, 2160, 2161, 3839, 3840)
+        for w in sides:
+            for h in sides:
+                for scale in render_pkg.SCALES:
+                    try:
+                        request.check_size(w, h, scale)
+                    except RequestError:
+                        continue
+                    dw, dh = request.device_size(w, h, scale)
+                    self.assertLessEqual(max(dw, dh), render_pkg.MAX_IMAGE_SIDE, (w, h, scale))
+                    self.assertLessEqual(dw * dh, render_pkg.MAX_IMAGE_PIXELS, (w, h, scale))
+                    self.assertLessEqual(w * h, render_pkg.MAX_VIEWPORT_AREA, (w, h, scale))
+
+    def test_numbers_are_refused_before_any_path_is_resolved(self):
+        with unittest.mock.patch.object(request, "real", side_effect=AssertionError("a path was resolved")):
+            for kw in ({"viewport": [5000, 100]}, {"viewport": [3840, 2160], "scale": 2}, {"wait_ms": 99_999},
+                       {"capture": "canvas"}):
+                self.refused("limit_exceeded" if "capture" not in kw else "invalid_request",
+                             page="does/not/exist.html", root="nowhere", **kw)
+        # the signature is still checked first
+        with self.assertRaises(RequestError) as cm:
+            self.w.validate(base_request(viewport=[9000, 9000]), expected_ticket="t" * 43)
+        self.assertEqual(cm.exception.code, "ticket_refused")
+
     def test_request_file_size(self):
         with self.assertRaises(RequestError) as cm:
             request.parse(b"{" + b" " * 20_000 + b"}", workspace=self.w.ws, allowed_roots=[self.w.ws])
@@ -775,6 +815,53 @@ class EdgeRenderTests(unittest.TestCase):
         for name in os.listdir(self.out):
             self.assertRegex(name, r"^[0-9a-f]{32}-\d\.png$")     # named after the request: never stale
 
+    def test_desktop_sizes_are_rendered_at_the_requested_size(self):
+        # D147: 4K UHD in both orientations at scale 1, and its device-pixel twin 1920x1080 at scale 2
+        for viewport, scale, size in (([3840, 2160], 1, (3840, 2160)), ([2160, 3840], 1, (2160, 3840)),
+                                      ([2560, 1440], 1, (2560, 1440)), ([1920, 1080], 2, (3840, 2160))):
+            _, r = self.render(query="color=red", viewport=viewport, scale=scale)
+            self.assertTrue(r["ok"], r["error"])
+            self.assertEqual((r["images"][0]["width"], r["images"][0]["height"]), size)
+            self.assertEqual(self.image(r)[:2], size)                      # the PNG itself, decoded
+        # the page lays out at the CSS viewport: at 3840 wide, 100vw is 3840 CSS pixels
+        page = self.w.page("vw.html", "<style>body{margin:0}#b{width:100vw;height:10px;background:#f00}</style>"
+                                      "<div id='b'></div>")
+        _, r = self.render(page, viewport=[3840, 2160], capture="element", selector="#b")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual(self.image(r)[:2], (3840, 10))
+
+    def test_an_oversized_element_is_refused_before_it_is_captured(self):
+        page = self.w.page("tall.html", "<style>body{margin:0}#t{width:100%;height:20000px;background:#36c}</style>"
+                                        "<div id='t'></div>")
+        _, r = self.render(page, viewport=[1280, 800], scale=2, capture="element", selector="#t")
+        self.assertEqual(r["error"]["code"], "too_large")
+        self.assertIn("2560x40000", r["error"]["message"])
+        self.assertIn("not captured", r["error"]["message"])
+        self.assertEqual(r["images"], [])
+        _, r = self.render(page, viewport=[1280, 800], scale=1, capture="element", selector="#t")
+        self.assertEqual(r["error"]["code"], "too_large")                 # 1280x20000: over 4096 a side
+        page = self.w.page("fits.html", "<style>body{margin:0}#t{width:2000px;height:2048px;background:#36c}</style>"
+                                        "<div id='t'></div>")
+        _, r = self.render(page, viewport=[1280, 800], scale=2, capture="element", selector="#t")
+        self.assertTrue(r["ok"], r["error"])                              # 4000x4096: at the ceiling, captured
+        self.assertEqual(self.image(r)[:2], (4000, 4096))
+
+    def test_simultaneous_4k_renders_end_cleanly(self):
+        results: list = []
+
+        def one():
+            results.append(self.render(query="color=red", viewport=[3840, 2160])[1])
+
+        threads = [threading.Thread(target=one) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(120)
+        self.assertEqual([r["ok"] for r in results], [True, True, True], [r["error"] for r in results])
+        self.assertEqual(len({r["images"][0]["file"] for r in results}), 3)
+        for profile in self.profiles:
+            self.assertFalse(profile.exists(), profile)
+
     def test_capture_errors(self):
         _, r = self.render(capture="canvas", selector="#none")
         self.assertEqual(r["error"]["code"], "nothing_matched")
@@ -1134,6 +1221,10 @@ class DirectModeTests(unittest.TestCase):
         self.assertEqual(r.code, 3, r.stdout)
         r = self.sb.xagent("render", "--page", "site/page.html", "--size", "9000x10", "--out", str(out))
         self.assertEqual(r.code, 2, r.stdout)
+        r = self.sb.xagent("render", "--page", "site/page.html", "--size", "3840x2160", "--scale", "2",
+                           "--out", str(out))
+        self.assertEqual(r.code, 2, r.stdout)
+        self.assertIn("7680x4320", r.stdout)
         page = self.sb.ws / "site" / "away.html"
         page.write_text("<script>location.href='about:blank'</script>", encoding="utf-8")
         r = self.sb.xagent("render", "--page", "site/away.html", "--out", str(out))

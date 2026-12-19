@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.11.0: background exit mode, read-only cache diagnostics (2026-12-19, branch `status-cache-maintenance`)
+
+Harness maintenance authorised by the user after the round 4 follow-up investigation (D140). Branched
+from `permission-parity` (`b0c4b08`, 0.10.0 with the investigation record). No model call. Reviewed by
+the user, corrected and extended (below, "Review follow-up").
+
+- **Background exit mode** (D140 Option A, D141): `--background` on `run`, `continue` and `retry`. The
+  process then exits 0 for the semantic codes 0, 10 and 11 (a valid result, the agent's turn ended), so
+  Claude Code's background notification no longer calls such runs "failed"; incomplete work (13),
+  refusals before the run (2, 3, 12), genuine failures (1, 4-8) and interruption (130) keep their
+  non-zero status. The result's `exit_code`, outcome, requirements, limitations, governance and
+  coordination alerts are unchanged; the new field `process_exit` records the mode and the process
+  code. Without `--background` nothing changes. Continuations and retries do not inherit the mode.
+- **Cache diagnostics** (D140 item 3, D142): after each run, read-only from the CLI's own records,
+  the run's and the conversation's request count, cached and uncached input, output, token-weighted hit
+  rate, low-cache requests (under 50% cached) and their uncached input, severely low-cache requests
+  (under 10%), streaks and recovery, each low-cache request with the facts the records show beside it,
+  unavailable fields marked, and a check against `token_accounting.run` (`cache_diagnostics`,
+  `xagent.cache/1`; the run's requests in `cache_requests.jsonl`). Usage alerts carry the
+  conversation's low-cache context. Nothing is subtracted from the threshold figures; the H3 formula
+  and thresholds are unchanged. New module `cache`; request readers for agy (transcript) and Codex
+  (main-thread rollout: only usage records are decoded).
+- **Codex rollout paths of resumed threads** (D143): Codex records them in the Windows extended-length
+  form (`\\?\C:\...`), which the containment check did not recognise as inside `CODEX_HOME/sessions`,
+  so they were refused. They are now compared as the same location; paths outside stay refused. The
+  H3 subagent reader shares the check (none of its recorded readings was affected).
+- **Finding, not changed** (D144): the `codex exec` stream leaves the context-compaction request out of
+  the usage it reports, while the rollout's thread totals include it (both recorded compactions; 4,048
+  and 3,313 threshold tokens). Open for the user's decision.
+- Read-only replays: `tests/live/replay_exit_status.py` (process exit status of all recorded runs and
+  the 46 background notifications) and `tests/live/replay_cache.py` (all recorded conversations; the
+  passive cache study's tables, D145).
+- Result schema `xagent.result/10` (additive). Offline suite: 529 tests (43 new).
+
+**Review follow-up** (the user approved Option A and the diagnostics, decided D143 and D144, and
+authorised desktop-size rendering; no model call):
+
+- **Codex images and tool association corrected** (D146). In code mode Codex views images inside its
+  `exec` tool, so the rollout never names `view_image`; the image is an `input_image` item in the call's
+  output record. The reader now counts those items (by pattern, without reading content) and gives each
+  request the calls whose results it received (the calls are recorded before a response's usage record,
+  their outputs after it; checked on all 659 request gaps). A reader that cannot observe images reports
+  `null`, never 0. agy counts only media with an image `mime_type`. Records: 575 Codex image items
+  (567 `view_image` calls; one run has 8 more items than calls, origin unverified). D145's statement that
+  Codex viewed no images is corrected where it stands.
+- **Run start apart** (D146): `cache_diagnostics.run_start` (new or resumed conversation, the pause
+  before it) and `within_run`, so round 5 can tell cache use within a run from resumption after
+  coordination with Claude.
+- **Containment confirmed and hardened** (D143, D148): a path is resolved and compared in its ordinary
+  form; network, device and other-drive paths are refused before they are resolved; both readers open
+  the checked path. Tested with extended-length paths outside `sessions`, `..` escapes and a real
+  junction.
+- **Compaction request** (D144, D149): the H3 accounting is unchanged, as the user decided. The omitted
+  request stays absent from every later continuation's total (measured in both conversations); the
+  accounting check now names it (`explained_by`) and warns apart. Request-level accounting is recorded
+  as a future consideration for the Monitor's usage analytics.
+- **Run reconciliation**: of 63 recorded runs, the two outside the checks were deliberate invalid-model
+  tests that ended before any model request.
+- **Render broker: desktop sizes** (D147, separate commit). Viewports up to 3840 x 2160 (either
+  orientation), within a device-pixel ceiling of 4096 a side and 4096 x 4096 in all (0.10.0's maximum),
+  so no combination of sides and scale exceeds what was allowed before. Sizes are checked before any
+  path is resolved; an element too large for the ceiling is now refused before it is captured (before,
+  a tall element at scale 2 could be rendered to 102 megapixels and refused only afterwards). Defaults
+  unchanged. Measured: the Monitor at 4K in 1.8 s and 440 MB, a worst-case page in 4-6 s and 712 MB;
+  three simultaneous 4K renders end cleanly. What the model then sees differs by provider (Codex: up to
+  6000 pixels a side, from its source; agy: at most 2000, documented and observed).
+- Offline suite: 545 tests (16 new: 10 cache and containment, 6 render), OK with 1 skip as before.
+
 ## 0.10.0: H7 directory access, H3 native subagent usage, H6 render broker (2026-12-18, branch `h7-h3-h6-maintenance`)
 
 Harness maintenance, authorised by the user after the H6/H7/observability assessment (D115-). Branched
