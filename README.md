@@ -10,14 +10,16 @@ harness:
 **Agent-Lab is where DCGG's own infrastructure is developed, tested and maintained.** That
 infrastructure is the delegation skill, the `xagent` adapter, the operating charter and the
 governance rules. Software built *through* DCGG lives in separate projects with their own
-repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor ([§11](#11-the-monitor-pilot)).
+repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor, built during
+the joint pilot ([§11](#11-pilot-history)).
 
 Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md)):
 - **Adapter and charter:** adapter 0.11.1 with charter v8, on branch `permission-parity` (merged from
   `phase-3a-stabilisation`, D153; tag `xagent-v0.11.1`). It is installed at project level in this
   folder only; user-level deployment has not been done (Phase 4B).
-- **Pilot baseline:** local annotated tag `agent-lab-pilot-baseline`. The Monitor's own baseline is
-  `v0.2.0-pilot` in its repository.
+- **Pilot baseline:** local annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
+  baseline is `v0.2.0-pilot` in its repository. The pilot's intermediate products were then removed
+  from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
 - **`main`:** at 0.6.0 (`74c3ece`). Integration into it and GitHub publication are decided in Phase 4D,
   after user-level deployment and independent verification.
 
@@ -257,68 +259,63 @@ race. It was measured under stress only and never seen in use, and is kept as a 
 - **Codex's app-server daemon** (D138, D139) is used only by interactive Codex sessions, never by
   `codex exec`. Its default is kept.
 
-## 11. The Monitor pilot
+## 11. Pilot history
 
-**Objectives** (2026-12-17): replace a synthetic three-agent test with real work on a product. The
-pilot tested Claude, Codex and Neon working together through xagent 0.7.0, and ended with a tested,
-portable piece of the DCGG LP Monitor and four alternative office designs.
+DCGG's first real project was the **DCGG LP Monitor**, a read-only desktop view of the three agents'
+activity. Building it served as the joint pilot (2026-12-17 to 2026-12-20), in place of a synthetic
+three-agent test. The product's own history and documentation are in its repository,
+`%USERPROFILE%\DCGG-Projects\DCGG-Monitor`; this section covers what the pilot meant for the
+infrastructure.
 
-**The prototype.** *DCGG LP* is a read-only desktop monitor. Three pixel-art offices (Claude, GPT,
-Gemini) share a task board. It is a single offline HTML page with a synthetic 26-second demo, and an
-optional local read-only server reads task registrations. It never launches or controls agents.
-The pilot added:
-- one shared rendering engine for all offices;
-- a **Studies** view that plays one deterministic replay in five versions of the Gemini office side by
-  side, with an inspector at 1×, 2× and 3×;
-- a layout validator and 21 unit tests.
+- **2026-12-17, T5 collaboration tests** (xagent 0.7.0). Claude, Astra and Neon built a prototype here
+  with five visual studies. Parallel development, resumption, cross-review and portability passed;
+  change attribution failed (H5).
+  [T5 report](docs/test-reports/2026-12-17-t5-monitor-pilot.md).
+- **2026-12-18, migration.** The Monitor became an independent project with its own repository. Its
+  README is authoritative from then on.
+- **2026-12-18 to 2026-12-20, real work in that project:**
+  - Monitor rounds 1 to 5 (visual design);
+  - Monitor Phases 1 and 2B (live observation of all three agents from their own records);
+  - harness maintenance alongside it: H1 to H7, 0.11.0 and Phase 3A, ending in xagent 0.11.1.
+- **2026-12-20, closure** (Phase 3B, D153). It was followed by the cleanup of the pilot's
+  intermediate products in this folder ([pilot-closure.md §10](docs/pilot-closure.md)).
 
-The normal monitor kept its random idle movement and stayed pixel-identical to the supplied page
-(270 of 270 frames).
+**Baselines** (local annotated tags):
 
-**The five visual studies:**
-
-| Study | Author |
-|---|---|
-| Original | supplied package |
-| A1 Sunlit Atelier | Astra (Codex) |
-| A2 City Observatory | Astra (Codex) |
-| N1 Garden Conservatory | Neon |
-| N2 Storybook Workshop | Neon |
-
-**T5 results** ([docs/test-reports/2026-12-17-t5-monitor-pilot.md](docs/test-reports/2026-12-17-t5-monitor-pilot.md)):
-
-| Test | Result |
-|---|---|
-| T5.1 Parallel development | passed (9.8 min actual overlap; terminal HTTPS in both sandboxes) |
-| T5.2 Synchronisation and resume | passed, except change attribution: **failed** (H5) |
-| T5.3 Cross-review | passed (29 findings; each author accepted, modified or declined with reasons) |
-| T5.4 Portability | passed (the app and each study built, tested and ran alone; byte-identical builds) |
-| Native subagents | not observed |
-
-Usage:
-- **Codex:** 6 calls, 47 min, about 10.1 M tokens (95% cached input).
-- **Neon:** 7 calls, 38 min, about 1.1 M tokens (10.1 M including cache reads).
-
-**Harness problems the pilot found, and their status:**
-
-| | Problem | Status |
+| Repository | Tag | Commit |
 |---|---|---|
-| H1 | Future-stage requirements reported as blocking the current task | Fixed in 0.9.0 (timing dimension, charter v8); real-task validation due |
-| H2 | Neon's plan mode cannot list folders | Provider limit; documented, briefs name the files |
-| H3 | Usage thresholds counted tokens differently per provider | Fixed in 0.9.0/0.10.0 (normalised, combined with subagents, two tiers); validation due |
-| H4 | Codex's effective reasoning effort cannot be verified | Provider limit; open |
-| H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0 (evidence classes); validation under concurrency due |
-| H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; live validation due |
-| H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
-| R4-1 | Background runs that ended with limitations or a request for input were labelled "failed" | `--background` in 0.11.0; replayed on all records; validation due |
-| R4-2 | Three Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0; passive observation |
+| Agent-Lab | `agent-lab-pilot-baseline` | `cea28e5` |
+| Agent-Lab | `xagent-v0.11.1` | `b7eb6e7` |
+| DCGG-Monitor | `v0.2.0-pilot` | `cd0f9a8` |
 
-**Migration decision (2026-12-18).** The Monitor becomes an independent software project:
-`%USERPROFILE%\DCGG-Projects\DCGG-Monitor`, with its own repository, history and documentation. That
-project's README is authoritative from then on. The displayed name stays *DCGG LP*.
-- **The pilot here** (`pilot/prototype/`, local only and ignored by Git) stays as a frozen historical
-  reference, together with the supplied `DCGG-LP.zip`.
-- **Its records** (planning, reviews, captures, usage) are not part of this repository.
+**Harness problems the pilot found:**
+
+| | Problem | Status at the close |
+|---|---|---|
+| H1 | Future-stage requirements reported as blocking the current task | Fixed in 0.9.0 (timing tags, charter v8); validated in real tasks |
+| H2 | Neon's plan mode cannot list folders | Provider limit; briefs name the files |
+| H3 | Usage thresholds counted tokens differently per provider | Fixed in 0.9.0/0.10.0; validated in real tasks, with an exact recount |
+| H4 | Codex's effective reasoning effort cannot be verified | Provider limit; open |
+| H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0; validated in real tasks |
+| H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; validated in real tasks |
+| H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
+| R4-1 | Background runs with limitations or a request for input were labelled "failed" | `--background` in 0.11.0; validated live |
+| R4-2 | A few Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0 |
+
+**Maintenance evidence:**
+- **The closure:** [docs/pilot-closure.md](docs/pilot-closure.md). It holds the validation status,
+  limitations, deployment prerequisites, how to return to the known-good state, the cleanup (§10) and
+  where the run history is (§10.6).
+- **Test reports:** one per stage in [docs/test-reports/](docs/test-reports/), from the T5 tests to
+  Phase 3A.
+- **Decisions and assessments:** [docs/decisions.md](docs/decisions.md) (D01–D153) and
+  [docs/assessments/](docs/assessments/).
+- **Local only, never in Git:**
+  - the run records in `.runtime/`;
+  - the pilot's remaining evidence in `pilot/prototype/`: planning, records, reviews, measurement
+    tools, and the page the live render probes use;
+  - the complete pilot as it was, with the supplied package, in
+    `%USERPROFILE%\DCGG-Projects\_backups\2026-12-18_monitor-pilot\`.
 
 ## 12. Installation and deployment
 
@@ -364,8 +361,12 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
   until Phase 4D. Feature branches are merged with `--no-ff`. Local annotated tags:
   `xagent-v0.11.1` and `agent-lab-pilot-baseline` (D153). The private GitHub remote receives only what
   the user authorises.
-- **Kept out of Git:** runtime records, installed skill copies, the Monitor pilot and its ZIP,
-  credentials and temporary files ([.gitignore](.gitignore)).
+- **Kept out of Git:** runtime records, installed skill copies, the pilot's remaining evidence in
+  `pilot/`, credentials and temporary files ([.gitignore](.gitignore)).
+- **Run history.** Every run's records are in `.runtime/runs/<date>/<run id>/`, indexed in
+  `.runtime/runs.jsonl`. To read them (no model call): `xagent.py list --last 20`, `xagent.py show
+  RUN_ID` or `show RUN_ID --part response`. Other locations, and how to resolve paths that older
+  records name: [docs/pilot-closure.md](docs/pilot-closure.md) §10.6.
 
 | Document | Contents |
 |---|---|

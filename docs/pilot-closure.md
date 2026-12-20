@@ -20,7 +20,7 @@ DCGG-Monitor.
 
 | Repository | Baseline (local, annotated tag) | Commit | Recorded in |
 |---|---|---|---|
-| Agent-Lab | `agent-lab-pilot-baseline` | The commit that adds this note, on `permission-parity` | This note |
+| Agent-Lab | `agent-lab-pilot-baseline` | `cea28e5`, the commit that adds this note, on `permission-parity` | This note |
 | Agent-Lab | `xagent-v0.11.1` | `b7eb6e7`: `phase-3a-stabilisation` merged into `permission-parity`; its tree equals `a014e2b`, its `src/` equals the candidate `1a5ad70` | [CHANGELOG](../CHANGELOG.md), D152, D153 |
 | DCGG-Monitor | `v0.2.0-pilot` | `cd0f9a8` on its `main`, after the merge `1b4dfb4` of `live-monitor` (`2cadadd`) | That repository: `docs/validation/v0.2.0-pilot/README.md`, D34 |
 
@@ -129,14 +129,15 @@ From Phase 3A report section 7 and architecture.md section 12:
   - `docs/test-reports/`: one report per phase;
   - `docs/decisions.md` (D01–D153), `docs/assessments/` and `CHANGELOG.md`.
 - **Local only, never committed or published:**
-  - `.runtime/runs/<date>/<run id>/`: every run's records;
-  - `.runtime/evidence/`: `2026-12-18-h7-h6-fixtures`, `2026-12-20-phase-3a` and `2026-12-20-phase-3b`.
-    The last holds this closure's outputs and both manifests (0.11.0 before the reinstall, 0.11.1
-    after it);
+  - `.runtime/runs/<date>/<run id>/`: every run's records (retrieval: section 10.6);
+  - `.runtime/evidence/`: `2026-12-18-h7-h6-fixtures`, `2026-12-20-phase-3a`, `2026-12-20-phase-3b`
+    and `2026-12-20-post-pilot-cleanup`. The third holds this closure's outputs and both manifests
+    (0.11.0 before the reinstall, 0.11.1 after it); the fourth, the cleanup's inventory and deletion
+    manifest (section 10);
   - `.runtime/policy/`: the governance baseline and reviews;
   - the other `.runtime/` folders;
-  - the frozen pilot `pilot/` and the supplied `DCGG-LP.zip`, whose assessment is the separate
-    post-3B instruction.
+  - what remains of the pilot in `pilot/prototype/` after the cleanup (section 10.3). The supplied
+    `DCGG-LP.zip` is no longer in Agent-Lab; its identical copy is in the backup (section 10.4).
 
 ## 8. Returning to the known-good state
 
@@ -165,5 +166,115 @@ From Phase 3A report section 7 and architecture.md section 12:
   portability claim stays open until then.
 - **Phase 4D:** the private Agent-Lab GitHub checkpoint (`origin/permission-parity` is behind the local
   branch), and the decision on `main`.
-- **After this closure:** the cleanup of Monitor pilot products inside Agent-Lab (a separate
-  instruction and commit), recorded below when done.
+- **After this closure:** the cleanup of Monitor pilot products inside Agent-Lab, a separate
+  instruction and commit. Done on 2026-12-20: section 10.
+
+## 10. Post-pilot cleanup of Monitor products (2026-12-20)
+
+Done after the close, on the user's separate instruction, by Claude, on `permission-parity`, continuing
+from `agent-lab-pilot-baseline` (`cea28e5`). Both baseline tags, the DCGG-Monitor repository and the
+external backup were left unchanged. No model call was made.
+
+### 10.1 Method
+
+1. **Inventory.** Every file under `pilot/` and the supplied `DCGG-LP.zip` (853 files, 167.8 MB) was
+   hashed (SHA-256). Each hash was compared with:
+   - the external backup `%USERPROFILE%\DCGG-Projects\_backups\2026-12-18_monitor-pilot\`, by path
+     and hash, against its `MANIFEST.sha256`;
+   - every blob in the DCGG-Monitor repository's history;
+   - the entries of `DCGG-LP.zip`;
+   - the other files in the inventory.
+2. **Backup re-verified the same day.** 853 manifest entries, no failure, no extra file. Every
+   inventoried file has an identical copy at the same relative path there.
+3. **Dependencies.** Checked before removal:
+   - The two live probes need `pilot/prototype/app/DCGG-LP.html` and some of Claude's review
+     captures: `tests/live/render_monitor_check.py` and `tests/live/render_sandbox_check.py`
+     (`review/claude/final/{night,day}/…`). Both were kept.
+   - The unit tests use pilot-like paths only in temporary folders.
+   - No code, test, installer or record tool reads `DCGG-LP.zip`.
+   - `xagent list` and `show` read only `.runtime/`.
+4. **Removal.** A script re-hashed each file and its backup copy immediately before removing it,
+   and would have stopped on any mismatch. There was none.
+
+### 10.2 Removed: 318 files, 78.9 MB
+
+All of these were untracked (`pilot/` and the ZIP are ignored by Git), so the removal appears in no
+commit.
+
+| Item | Files | Size | Where an identical copy remains |
+|---|---|---|---|
+| `DCGG-LP.zip` | 1 | 14.4 MB | Backup (section 10.4) |
+| `pilot/prototype/baseline/DCGG-LP/` and `pilot/prototype/verify/DCGG-LP/`: unpacked copies of the supplied package | 113 | 30.0 MB | Every package file is in the ZIP and the backup; the 5 `__pycache__` files are in the backup |
+| `pilot/prototype/app/` except `DCGG-LP.html`: the pilot's build of the Monitor (sources, assets, variants, docs, tests, scripts) | 48 | 7.1 MB | Each file is in the DCGG-Monitor history and the backup |
+| `pilot/prototype/app/.preview/`: generated study pages and the agents' working renders | 147 | 27.3 MB | 80 also kept in `pilot/prototype/review/`. 67 only in the backup: 5 generated study pages and 62 working renders by Astra and Neon |
+| `__pycache__` under `app/` and `tools/` | 9 | 0.1 MB | Backup |
+
+The 62 working renders were intermediate products, not cited by any test report. The run records of
+2026-12-17 still name them by path (section 10.6).
+
+### 10.3 Kept in `pilot/prototype/`: 535 files, 88.9 MB
+
+| Item | Files | Why |
+|---|---|---|
+| `DCGG-LP-Implementation-Report.md` | 1 | The pilot's implementation report |
+| `app/DCGG-LP.html` | 1 | Input of both live render probes |
+| `planning/` | 14 | Brief, proposals (English and Chinese), study interface v1, consultations |
+| `records/` | 41 | T5 results, usage ledger, harness observations, idle, replay, pixel-regression and performance checks, portability and render baselines |
+| `review/` | 470 | The cross-review and every author's review captures. The probes need part of `review/claude/final/` |
+| `tools/*.py` | 8 | The pilot's measurement tools, for reproducing `records/` |
+
+**Kept although uncertain.** 126 kept files (15.3 MB) are byte-identical to other kept files, mostly
+the same capture at successive review checkpoints (`review/claude/integration-1`, `integration-2`,
+`final`, `review/astra/snapshot-1`). A repeat shows that a study did not change between checkpoints,
+and each checkpoint folder is cited as a complete set. Removing the repeats would save little and
+break that.
+
+### 10.4 The supplied package
+
+`DCGG-LP.zip` in Agent-Lab (SHA-256 `3e43d4203bc0ddb5d1183be47f7cd91f32ec8b57d31044965b8993213f85a9ba`,
+14,373,995 bytes) was identical to `_backups\2026-12-18_monitor-pilot\DCGG-LP.zip`, outside Agent-Lab.
+The local duplicate was removed. No copy was saved to DCGG-Monitor, because an identical external copy
+exists. The backup's README notes that the package contains third-party reference images without
+publication rights, so it stays local.
+
+### 10.5 Checks after the cleanup
+
+| Check | Result |
+|---|---|
+| Live render probe `render_monitor_check.py` (headless Edge, no model) | Passed: 8 of 8 cases matched, no broker warning |
+| Full offline suite | 549 tests OK, 1 skipped, 331 s, as at the close. The same single `ResourceWarning` as at the close |
+| `src/`, `tools/` and `tests/` | Identical to `agent-lab-pilot-baseline` |
+| Installed skill | Manifest SHA-256 `a0b20e439115…` unchanged; 43 of 43 files equal `b7eb6e7` |
+| `xagent list` (installed copy) | Exit 0; reads the run index as before |
+| DCGG-Monitor | `HEAD` `cd0f9a8`, clean, tags unchanged |
+| Backup | 856 files; `MANIFEST.sha256` unchanged |
+| Agent-Lab tags | `agent-lab-pilot-baseline` and `xagent-v0.11.1` unchanged |
+
+**Evidence** (local): `.runtime/evidence/2026-12-20-post-pilot-cleanup/`. It holds:
+- `pilot-inventory-before.json`;
+- `deletion-manifest.json`: for every removed file, its hash, size, backup path and any other copies;
+- the two scripts used;
+- the suite and render-probe outputs after the cleanup.
+
+**Restoring a removed file.** Copy it from the backup at the same relative path, then compare its hash
+with the deletion manifest.
+
+### 10.6 Where the run history is
+
+Run records stay where xagent keeps them, so the lookup tools work unchanged. Nothing was moved or
+deleted from `.runtime/`.
+
+- **Run records:** `.runtime/runs/<date>/<run id>/`, 98 runs from 2026-12-16 to 2026-12-20, indexed in
+  `.runtime/runs.jsonl`. This covers the Monitor runs too: their workspace was DCGG-Monitor, but the
+  records home is Agent-Lab's (`xagent.pilot.json`).
+- **Reading them** (from Git Bash, in Agent-Lab, no model call):
+  - `py -3.13 -I .claude/skills/external-agents/scripts/xagent.py list --last 20`;
+  - `… show RUN_ID`, or `… show RUN_ID --part response` for the agent's reply.
+- **Elsewhere:**
+  - the earlier mechanics tests (`.runtime/mechanics/`) and Phase 2 outputs (`.runtime/phase2/`);
+  - Claude's own renders (`.runtime/render/`);
+  - the Phase 3A run `20261220-014727-neon-4db9`, which ran through an isolated installation:
+    `.runtime/evidence/2026-12-20-phase-3a/isolated-install/`.
+- **Paths named in older records.** The pilot runs of 2026-12-17 name files under
+  `pilot/prototype/app/` that no longer exist in Agent-Lab. The backup has each one at the same
+  relative path under `_backups\2026-12-18_monitor-pilot\`.

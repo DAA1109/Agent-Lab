@@ -55,7 +55,8 @@ id_rsa*
 id_ed25519*
 
 # --- Software projects built through DCGG ---------------------------------
-# They live in their own repositories (%USERPROFILE%\DCGG-Projects\). The DCGG LP Monitor pilot
-# and its supplied package stay here locally as a frozen reference, never in this repository.
+# They live in their own repositories (%USERPROFILE%\DCGG-Projects\). What remains of the DCGG LP
+# Monitor pilot (its evidence) stays here locally, never in this repository. The supplied package is
+# kept only in the external backup; the rule below stops a copy from being committed.
 /pilot/
 /DCGG-LP.zip
