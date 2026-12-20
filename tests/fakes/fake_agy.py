@@ -29,6 +29,7 @@ Other environment variables:
   FAKE_AGY_PLAN      scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
   FAKE_AGY_RENDER_ARGS  scenario "render": JSON list of arguments for the run's render client
   FAKE_AGY_RENDER_OUT   scenario "render": file that receives the client's output and exit code
+  FAKE_AGY_RESPONSE_FILE  scenario "response_file": a UTF-8 file whose text is the reply
 """
 
 from __future__ import annotations
@@ -374,6 +375,8 @@ def main() -> int:
         steps.insert(1, {"type": "RUN_COMMAND", "source": "MODEL", "status": "DENIED",
                          "content": "python -m unittest"})
         response = "I have finished the task.\n\n" + CHARTER_REPLY
+    elif scenario == "response_file":  # an exact reply text, e.g. a recorded one (0.11.3, D-1)
+        response = Path(os.environ["FAKE_AGY_RESPONSE_FILE"]).read_text(encoding="utf-8")
     elif scenario == "model_mismatch":
         steps[1]["model"] = "gemini-4-neon-low"
     elif scenario == "self_limitations":

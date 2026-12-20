@@ -1,6 +1,51 @@
 # Changelog
 
-## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B, awaiting the Phase 4C verification; tag `xagent-v0.11.2` at `302e95c`)
+## 0.11.3: D-1, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`; candidate, not merged, not tagged, not installed)
+
+Phase 4C follow-up authorised by the user, correcting the reply-parser defect D-1 found in Phase 4C.
+Details: [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md),
+decision D156; the Phase 4C record: [docs/test-reports/2026-12-20-phase-4c.md](docs/test-reports/2026-12-20-phase-4c.md).
+
+- **D-1: a traceback in a code block hid the rest of the reply.** `diagnostics.split_sections` switched
+  its code-block state on every line beginning with ```` ``` ```` or `~~~`, whatever had opened the
+  block. Python 3.11 and later mark error locations with lines such as `~~~~~~^^^^`. Inside a pasted
+  traceback, such a line switched the state off, and the block's own closing fence switched it on for the
+  rest of the reply:
+  - every later section (Status, Requirements, Limitations, Files changed, Commands run) was read as code
+    of the section then open;
+  - the code between the caret line and the closing fence was read as reply text.
+
+  In Phase 4C this lost Neon's Requirements (one handover) and Limitations, with a false warning that
+  both were missing. A blocking requirement in the same place would have been reported as success
+  (exit 0) instead of needs input (11). The parser is shared, so Codex replies are equally exposed.
+- **Correction** (new `diagnostics.fenced_code_lines`, linear in the reply's length):
+  - a block closes only at a line that holds nothing but a run of the opener's character, at least as
+    long as the opener (CommonMark);
+  - a backtick fence's info string holds no backtick;
+  - a tilde run followed directly by `^` is a traceback marker, not a fence;
+  - an opening fence that is never closed is ordinary text, so a stray marker cannot hide the sections
+    after it.
+
+  Indentation stays unlimited, because fences inside list items are indented and the reader does not
+  track Markdown containers.
+- **Unchanged:**
+  - section text, which still includes the code inside it, without the fence lines;
+  - the charter (v8), the registry, the result schema `xagent.result/10`, the record layout, the
+    installer, SKILL.md and every other module;
+  - existing records, which are not re-parsed.
+- **Tests:** `tests/unit/test_reply_fences.py`, 22 tests.
+  - On 0.11.2: 13 fail and 6 error (they call the new function); 3 baseline tests pass on both.
+  - They cover the recorded Phase 4C reply (sanitised fixture), tracebacks inside and outside blocks,
+    requirements and needs input after a traceback, code examples that must not yield requirements,
+    ordinary fences, and both providers through the adapter.
+  - Both fake CLIs gain a `response_file` scenario.
+- **Verified offline:**
+  - the full suite: 580 tests OK, 1 skipped (558 + 22);
+  - Phase 4C's reproduction script: identical to its archived output on 0.11.2, all sections on 0.11.3;
+  - a replay of all 106 recorded replies (61 Neon, 45 Codex) with both parsers: only the Phase 4C
+    reply differs, and no recorded outcome changes.
+
+## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B; Phase 4C: partially verified, defect D-1 corrected in 0.11.3; tag `xagent-v0.11.2` at `302e95c`)
 
 Phase 4A follow-up authorised by the user: resolve gaps G1 and G3 of the Phase 4A report before the
 user-level installation. Details: [docs/test-reports/2026-12-20-xagent-0.11.2.md](docs/test-reports/2026-12-20-xagent-0.11.2.md),

@@ -22,6 +22,7 @@ Other environment variables:
   FAKE_CODEX_PID_FILE   file that receives "<own pid> [<child pid>]" (process scenarios)
   FAKE_CODEX_STARTED_FILE  file written when exec starts (the adapter's "before" snapshot is taken)
   FAKE_CODEX_PLAN       scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
+  FAKE_CODEX_RESPONSE_FILE  scenario "response_file": a UTF-8 file whose text is the reply
 """
 
 from __future__ import annotations
@@ -427,6 +428,8 @@ def main() -> int:
         response = prompt
     elif scenario == "unicode":
         response = "café — 你好世界 — ✓ ½ \U0001F600\n\n" + CHARTER_REPLY
+    elif scenario == "response_file":  # an exact reply text, e.g. a recorded one (0.11.3, D-1)
+        response = Path(os.environ["FAKE_CODEX_RESPONSE_FILE"]).read_text(encoding="utf-8")
     elif scenario == "edit_file":
         Path("feature.py").write_text("def feature():\n    return 1\n", encoding="utf-8")
         s.file_change([(str(Path.cwd() / "feature.py"), "add")])

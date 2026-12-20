@@ -72,21 +72,80 @@ def _canonical_section(name: str) -> str:
     return name
 
 
+FENCE, CODE = "fence", "code"
+
+
+def _fence(line: str) -> tuple[str, int, str] | None:
+    """(character, length, rest of the line) if the line, after its indentation, starts with a run of
+    three or more backticks or tildes; else None."""
+    text = line.lstrip()
+    char = text[:1]
+    if char not in ("`", "~"):
+        return None
+    length = len(text) - len(text.lstrip(char))
+    return (char, length, text[length:]) if length >= 3 else None
+
+
+def fenced_code_lines(lines: list[str]) -> list[str | None]:
+    """Mark each line FENCE (the opening or closing line of a fenced code block), CODE (inside one) or
+    None (outside).
+
+    The rules follow CommonMark's fenced code blocks as far as reading the reply sections needs them
+    (0.11.3, Phase 4C finding D-1):
+    - an opening fence is a run of at least three backticks or tildes; a backtick fence's info string
+      contains no backtick, and a tilde run followed directly by "^" is a Python 3.11+ error-location
+      marker in a traceback (e.g. "~~~~~~^^^^"), not a fence;
+    - the block ends at the first later line that holds only a run of the opener's character, at least
+      as long as the opener, so a line of the other character, a shorter run or a run followed by
+      other text is part of the code.
+    Two deliberate differences, because the reader does not track Markdown containers and must not
+    lose the sections after a stray marker: indentation is not limited (fences inside list items are
+    indented), and an opening fence that is never closed is ordinary text, not a block that runs to
+    the end of the reply.
+    """
+    fences = [_fence(line) for line in lines]
+    # The longest closing fence of each character at or after each line, so that an opening fence
+    # without a closing one is recognised without scanning ahead from it.
+    longest = {"`": [0] * (len(lines) + 1), "~": [0] * (len(lines) + 1)}
+    for i in range(len(lines) - 1, -1, -1):
+        for char in longest:
+            longest[char][i] = longest[char][i + 1]
+        f = fences[i]
+        if f and not f[2].strip():
+            longest[f[0]][i] = max(longest[f[0]][i], f[1])
+    marks: list[str | None] = [None] * len(lines)
+    i = 0
+    while i < len(lines):
+        f = fences[i]
+        opens = bool(f) and (("`" not in f[2]) if f[0] == "`" else not f[2].startswith("^"))
+        if not opens or longest[f[0]][i + 1] < f[1]:
+            i += 1
+            continue
+        marks[i] = FENCE
+        i += 1
+        while not (fences[i] and fences[i][0] == f[0] and fences[i][1] >= f[1] and not fences[i][2].strip()):
+            marks[i] = CODE
+            i += 1
+        marks[i] = FENCE
+        i += 1
+    return marks
+
+
 def split_sections(text: str) -> tuple[dict[str, str], str]:
     """Return the charter report sections and the remaining prose for heuristics.
 
-    The remaining prose excludes fenced code, inline code, and the sections in
-    NOT_PROSE_SECTIONS, which are evaluated separately.
+    The remaining prose excludes fenced code (fenced_code_lines), inline code, and the sections in
+    NOT_PROSE_SECTIONS, which are evaluated separately. A section's text keeps the code inside it,
+    without the fence lines; a heading inside fenced code does not start a section.
     """
     sections: dict[str, list[str]] = {}
     current: str | None = None
     prose: list[str] = []
-    in_code = False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            in_code = not in_code
+    lines = text.splitlines()
+    for line, mark in zip(lines, fenced_code_lines(lines)):
+        if mark == FENCE:
             continue
-        if in_code:
+        if mark == CODE:
             if current:
                 sections[current].append(line)
             continue

@@ -34,7 +34,7 @@ class InstallerTests(unittest.TestCase):
     def test_project_install_copies_the_skill_with_a_manifest(self):
         code, out = install(self.sb, "--project", str(self.project))
         self.assertEqual(code, 0, out)
-        self.assertEqual((out["action"], out["version"]), ("install", "0.11.2"))
+        self.assertEqual((out["action"], out["version"]), ("install", "0.11.3"))
         manifest = json.loads((self.target / ".install-manifest.json").read_text(encoding="utf-8"))
         self.assertIn("SKILL.md", manifest["files"])
         self.assertIn("scripts/xagent_lib/policy.py", manifest["files"])
