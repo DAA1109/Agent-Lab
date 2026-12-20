@@ -12,12 +12,14 @@ infrastructure is the delegation skill, the `xagent` adapter, the operating char
 governance rules. Software built *through* DCGG lives in separate projects with their own
 repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor ([§11](#11-the-monitor-pilot)).
 
-Status on 2026-12-19:
-- **Adapter and charter:** adapter 0.11.0 with charter v8, on branch `permission-parity` (merged from
-  `status-cache-maintenance`, D150). It is installed at project level in this folder only; user-level
-  deployment has not been done.
-- **`main`:** at 0.6.0 (`74c3ece`). It stays there until the next real collaborative task has
-  validated `permission-parity`.
+Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md)):
+- **Adapter and charter:** adapter 0.11.1 with charter v8, on branch `permission-parity` (merged from
+  `phase-3a-stabilisation`, D153; tag `xagent-v0.11.1`). It is installed at project level in this
+  folder only; user-level deployment has not been done (Phase 4B).
+- **Pilot baseline:** local annotated tag `agent-lab-pilot-baseline`. The Monitor's own baseline is
+  `v0.2.0-pilot` in its repository.
+- **`main`:** at 0.6.0 (`74c3ece`). Integration into it and GitHub publication are decided in Phase 4D,
+  after user-level deployment and independent verification.
 
 **Status words used below:**
 - **implemented**: in the code;
@@ -58,7 +60,7 @@ change attribution, provider readers for native subagents, and a per-run render 
 
 Details: [docs/architecture.md](docs/architecture.md). Interface contract:
 [docs/adapter-interface.md](docs/adapter-interface.md). Every design decision with its evidence:
-[docs/decisions.md](docs/decisions.md) (D01–D139).
+[docs/decisions.md](docs/decisions.md) (D01–D153).
 
 ## 2. Roles and governance
 
@@ -148,10 +150,11 @@ Codex Stage 3, the Monitor pilot). Timing tags are provisionally validated.
 
   For each descendant they record the model, effort and usage, but never prompts, replies or account
   data. Subagents' *actions* are not attributed.
-- **Live status.** Not yet seen live: no agent used a subagent in the pilot (provisionally
-  validated).
-- **Claude Code's own subagents** (agent ID, `SubagentHandback` event) are a possible future source for
-  the Monitor; not yet investigated (D114).
+- **Live status.** Validated live for both providers in Monitor Phase 1: discovery was complete, an
+  independent recount agreed exactly, and continuations did not count anything twice. Every subagent
+  there was explicitly requested; spontaneous delegation has not been observed.
+- **Claude Code's own subagents** (D114) are observed by DCGG-Monitor from Claude Code's own records
+  (Monitor Phases 1 and 2B). xagent does not read them.
 
 ## 7. Token accounting and thresholds
 
@@ -218,25 +221,34 @@ side, Codex up to 6000. Element captures give detail at full size.
 - Edge runs with Chromium's sandbox, a throwaway profile, no network (three layers) and a job object.
 
 **Status and limits.** Implemented and tested offline. That includes a real page trying 14 ways to
-read synthetic files outside its root. **Live operation through `codex exec` and agy is not yet
-validated.** Accepted limitations for the current pilot (D136, D139):
+read synthetic files outside its root. It was **used live through `codex exec` and agy** from Monitor
+round 1 on: 33 runs and 2,368 requests, including 176 renders with a side above 2048 pixels.
+0.11.1 retries the heartbeat's file replace when Windows refuses it for a moment (D152). Accepted
+limitations for the current pilot (D136, D139):
 - the ticket sits in the agent CLI's environment while the run lasts;
 - a narrow time-of-check window for links;
 - mapped network drives written directly into a request path are not refused;
 - symbolic links are tested by simulation only.
 
+The render client's own once-a-second read of `broker.json` can still be refused by the same Windows
+race. It was measured under stress only and never seen in use, and is kept as a documented limitation
+(D152 (7), D153).
+
 ## 10. Known limitations and open validation
 
-- **To validate in the next real collaborative task** (no dedicated model calls;
-  [docs/test-plan.md](docs/test-plan.md), Phase 4):
-  - render broker through `codex exec` and agy;
-  - H1 timing tags;
-  - H3 combined accounting;
-  - H5 attribution under concurrent work;
-  - native subagents where used;
-  - agy 1.6.0 and 1.6.1;
-  - 0.11.0: background notifications, cache use with run starts apart (passive, D145, D146), desktop-size
-    rendering (D147).
+- **Validated in real collaborative work by the pilot's close:**
+  - H1 timing tags, H3 combined accounting, H5 attribution under concurrent work and the render broker
+    through both providers;
+  - native subagent accounting (explicitly requested subagents);
+  - 0.11.0's background notifications and desktop-size rendering.
+
+  Status and evidence for each: [docs/pilot-closure.md](docs/pilot-closure.md), section 3. Cache
+  diagnostics are observations only.
+- **Still open:**
+  - **agy 1.6.1:** in use, but the registry still lists only 1.5.32. Five of its six checks pass; agy's
+    own refusal of an action (check 4) is unexercised, an explicit limitation for Phase 4A (D153).
+  - **Spontaneous native subagent delegation** has not been observed.
+  - **Portability:** the harness as a global skill in a fresh session is unverified until Phase 4C.
 - **Provider limits, documented and compensated** (governance.md §2.3–2.4):
   - Codex's read-only sandbox has no network;
   - Neon's plan mode cannot list folders, so briefs name the files (H2);
@@ -311,27 +323,28 @@ project's README is authoritative from then on. The displayed name stays *DCGG L
 ## 12. Installation and deployment
 
 - **Project level, this folder only.** `tools/install.py --project .` copies `src/external-agents` to
-  `.claude/skills/external-agents/`, ignored by Git, with a hash manifest. Installed: 0.11.0, charter
-  v8, every file equal to the source (D150).
+  `.claude/skills/external-agents/`, ignored by Git, with a hash manifest. Installed: 0.11.1, charter
+  v8, every file equal to `xagent-v0.11.1` (D153; manifest in [docs/pilot-closure.md](docs/pilot-closure.md)).
 - **Records stay local.** Runs keep their records, the governance baseline and data authorisations in
   `.runtime/` (pilot marker `xagent.pilot.json`; ignored by Git).
 - **Other projects use this installation.** Claude Code started in Agent-Lab delegates with
   `--workspace <project>`.
-- **User-level deployment** (Phase 5) is planned, not done. Its requirements are in architecture.md
+- **User-level deployment** (Phase 4B) is planned, not done. Its requirements are in architecture.md
   §12: a stable trusted adapter path, exact permission rules, records in `%LOCALAPPDATA%\xagent`, and
-  the user's approval for the settings change.
+  the user's approval for the settings change. The decisions still needed are listed in
+  [docs/pilot-closure.md](docs/pilot-closure.md), section 5.
 
-## 13. Versions (2026-12-19)
+## 13. Versions (2026-12-20)
 
 | Component | Version |
 |---|---|
-| xagent adapter / charter | 0.11.0 / v8 installed |
+| xagent adapter / charter | 0.11.1 / v8 installed |
 | Codex CLI | 0.178.0 (validated) |
-| Antigravity CLI | 1.6.1 (in use since 2026-12-18, unvalidated; validated: 1.5.32) |
-| Claude Code | 2.1.348 (VS Code extension); 2.1.332 (standalone) |
+| Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised) |
+| Claude Code | 2.1.353 (VS Code extension); 2.1.332 (standalone) |
 | Python | 3.13.17, standard library only, run as `py -3.13 -I` |
 | Git / GitHub CLI | 2.56.1 / 2.106.0 |
-| Microsoft Edge (render broker) | 159.0.4402.55 |
+| Microsoft Edge (render broker) | 159.0.4402.72 |
 
 Machine-level installation records are kept outside the repository in
 `C:\Research\Main PC\machine-notes.md`.
@@ -339,7 +352,7 @@ Machine-level installation records are kept outside the repository in
 ## 14. Working with the repository
 
 ```
-py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (545 tests, about 5 min)
+py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (549 tests, about 6 min)
 py -3.13 -I tools/install.py --project .                               # reinstall after changing src/external-agents
 py -3.13 -I src/external-agents/scripts/xagent.py policy status        # governance consistency check
 py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health check, no model call
@@ -347,9 +360,10 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
-- **Branches.** `permission-parity` is the working branch (0.7.0–0.11.0); `main` is at 0.6.0.
-  Feature branches are merged with `--no-ff`. The private GitHub remote receives only what the user
-  authorises.
+- **Branches and tags.** `permission-parity` is the working branch (0.7.0–0.11.1); `main` is at 0.6.0
+  until Phase 4D. Feature branches are merged with `--no-ff`. Local annotated tags:
+  `xagent-v0.11.1` and `agent-lab-pilot-baseline` (D153). The private GitHub remote receives only what
+  the user authorises.
 - **Kept out of Git:** runtime records, installed skill copies, the Monitor pilot and its ZIP,
   credentials and temporary files ([.gitignore](.gitignore)).
 
@@ -357,8 +371,9 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Components, invocation path, detection, records, render broker, deployment |
 | [docs/governance.md](docs/governance.md) | The three dimensions, origins of each limit, consistency reviews |
+| [docs/pilot-closure.md](docs/pilot-closure.md) | The pilot's closure: baselines, validated versions, evidence, limitations, deployment prerequisites, how to return to the known-good state |
 | [docs/decisions.md](docs/decisions.md) | Decision log with evidence |
 | [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
 | [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
 | [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache |
-| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.0 |
+| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.1 |

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.1: Phase 3A stabilisation (2026-12-20, branch `phase-3a-stabilisation`, not merged or installed)
+## 0.11.1: Phase 3A stabilisation (2026-12-20, branch `phase-3a-stabilisation`, merged into `permission-parity` as `b7eb6e7` and installed at project level in Phase 3B; tag `xagent-v0.11.1`)
 
 General-purpose infrastructure maintenance authorised by the user (Phase 3A). Branched from
 `permission-parity` (`a209a95`). Details: [docs/test-reports/2026-12-20-phase-3a.md](docs/test-reports/2026-12-20-phase-3a.md),
