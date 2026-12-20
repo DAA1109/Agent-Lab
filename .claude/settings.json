@@ -1,9 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "permissions": {
-    "allow": [
-      "Skill(external-agents)",
-      "Bash(py -3.13 -I *external-agents/scripts/xagent.py*)"
-    ]
-  }
-}
