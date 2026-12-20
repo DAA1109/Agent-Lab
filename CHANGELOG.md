@@ -70,11 +70,12 @@ decision D156; the Phase 4C record: [docs/test-reports/2026-12-20-phase-4c.md](d
     from the first candidate;
   - D-2's re-pairing within a section equals the whole reply's pairing in 200,000 random replies
     (181,044 requirements sections, 41,936 of them with code);
-  - an isolated rehearsal of the update of the first candidate `09b6483`, 27 of 27 steps: an existing 0.11.2 user-level
+  - an isolated rehearsal of the update of `332a63e`, 35 of 35 steps: an existing 0.11.2 user-level
     deployment, with its governance baseline and run history, updated in place; settings and records
     byte-identical; policy still consistent; D-1 corrected through the installed copy with the
-    archived Phase 4C results; rollback to 0.11.2 and forward again. The rehearsal of this candidate,
-    with D-2 steps, is recorded in the report.
+    archived Phase 4C results; D-2 corrected through the installed copy for both providers; rollback
+    to 0.11.2 and forward again. The first candidate `09b6483` passed the same rehearsal without the
+    D-2 steps, 27 of 27.
 
 ## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B; Phase 4C: partially verified, defect D-1 corrected in 0.11.3; tag `xagent-v0.11.2` at `302e95c`)
 
