@@ -765,8 +765,8 @@ records were unchanged.
   The rule names the installed adapter only (D69; G3 of Phase 4A). It is required because the
   skill's own grant lasts only for the turn that loaded it (M1b). Without the rule, a resumption after
   a background run, or in a later turn, prompts or is refused. The pilot's wildcard rule was removed
-  with Agent-Lab's project settings in Phase 4D (D159). Whether later turns match the rule outside
-  auto mode is still to be observed (G6).
+  with Agent-Lab's project settings in Phase 4D (D159). Later turns match the rule outside auto mode
+  (G6). The user verified this on 2026-12-20 in a fresh VS Code session in Manual mode (D160).
 - **Run and policy records:** `%LOCALAPPDATA%\xagent`. A deployed copy finds no pilot marker, so
   `doctor` reports `no_baseline` until Claude has done the initial consistency review there
   (`policy accept`; done in Phase 4B).

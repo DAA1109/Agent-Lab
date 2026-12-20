@@ -15,7 +15,8 @@ the joint pilot ([§11](#11-pilot-history)).
 
 Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
 **xagent 0.11.3 is installed at user level** and accepted as operationally ready. The Phase 4D
-maintenance review and cleanup are done locally; [docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)):
+maintenance review and cleanup are done, the private GitHub checkpoint is pushed and G6 is verified.
+With that, the user closed the infrastructure development phase (D160; [docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)):
 - **Adapter and charter:** adapter 0.11.3 with charter v8, on branch `permission-parity` (tag
   `xagent-v0.11.3`, `332a63e`; D156–D158).
   - **User level:** 0.11.2 installed on 2026-12-20 (Phase 4B). Independently verified in Phase 4C,
@@ -28,12 +29,13 @@ maintenance review and cleanup are done locally; [docs/test-reports/2026-12-20-p
   - **This folder:** no installed copy since Phase 4D. The 0.11.1 project copy and the pilot's project
     settings were retired (D159), so Agent-Lab uses the user-level copy like any other project. The
     pilot's run records stay in `.runtime/` ([§12](#12-installation-maintenance-and-recovery)).
-- **Pilot baseline:** local annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
+- **Pilot baseline:** annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
   baseline is `v0.2.0-pilot` in its repository. The pilot's intermediate products were then removed
   from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
-- **`main`:** fast-forwarded locally to `permission-parity` in Phase 4D; it was at 0.6.0 (`74c3ece`)
-  until then. The private GitHub remote holds only `permission-parity` at `9be4680`. Publishing both
-  branches and the four tags awaits the user's approval (Phase 4D report).
+- **`main`:** fast-forwarded to `permission-parity` in Phase 4D; it was at 0.6.0 (`74c3ece`) until
+  then.
+- **Private GitHub repository:** holds both branches and the four annotated tags, with `main` as its
+  default branch. They were pushed on 2026-12-20 on the user's approval (D160; Phase 4D report §12).
 
 **Status words used below:**
 - **implemented**: in the code;
@@ -265,8 +267,12 @@ race. It was measured under stress only and never seen in use, and is kept as a 
   - **Spontaneous native subagent delegation** has not been observed.
   - **Portability:** the harness as a global skill in a fresh session was verified in Phase 4C,
     partially: two independent projects, both agents and G1 worked; D-1 is corrected in 0.11.3,
-    installed at user level. Whether later turns match the exact rule outside auto mode is still open
-    (G6); the Phase 4D report gives a two-turn test for a fresh session.
+    installed at user level.
+    - **G6 is verified:** in a later turn outside auto mode, the exact user-level rule allowed the
+      adapter without a prompt. The user ran this test on 2026-12-20 in a fresh VS Code session in
+      Manual mode (Phase 4D report §5).
+    - **Not exercised:** a resumption after a background-run notification, which uses the same
+      later-turn mechanism.
 - **Provider limits, documented and compensated** (governance.md §2.3–2.4):
   - Codex's read-only sandbox has no network;
   - Neon's plan mode cannot list folders, so briefs name the files (H2);
@@ -296,7 +302,8 @@ infrastructure.
 - **2026-12-20, closure** (Phase 3B, D153). It was followed by the cleanup of the pilot's
   intermediate products in this folder ([pilot-closure.md §10](docs/pilot-closure.md)).
 
-**Baselines** (local annotated tags):
+**Baselines** (annotated tags). Agent-Lab's are also in its private GitHub repository since Phase
+4D (D160). The Monitor's is local only.
 
 | Repository | Tag | Commit |
 |---|---|---|
@@ -470,7 +477,7 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
 - **Branches and tags.**
   - `permission-parity` is the working branch (0.7.0–0.11.3).
   - `main` was at 0.6.0 (`74c3ece`) until Phase 4D, when it was fast-forwarded locally to
-    `permission-parity` (D159).
+    `permission-parity` (D159). It is the GitHub repository's default branch (D160).
   - Feature branches are merged with `--no-ff`; `xagent-0.11.2` and `xagent-0.11.3` were fast-forwarded
     on the user's instruction (D155, D158).
   - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155) and

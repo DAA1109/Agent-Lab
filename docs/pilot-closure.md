@@ -183,8 +183,10 @@ settled as follows:
 - **Phase 4C:** the independent CSV verification with the global skill in a fresh session. The
   portability claim stays open until then.
 - **Phase 4D:** the private Agent-Lab GitHub checkpoint (`origin/permission-parity` is behind the local
-  branch), and the decision on `main`. Done locally on 2026-12-20 (D159): `main` was fast-forwarded and
-  the push was prepared for the user's approval.
+  branch), and the decision on `main`. Done on 2026-12-20:
+  - **locally (D159):** `main` was fast-forwarded;
+  - **on the user's approval (D160):** both branches and the four tags were pushed, and `main` was made
+    the default branch.
 - **After this closure:** the cleanup of Monitor pilot products inside Agent-Lab, a separate
   instruction and commit. Done on 2026-12-20: section 10.
 
