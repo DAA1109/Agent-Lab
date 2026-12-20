@@ -1,10 +1,10 @@
 # Changelog
 
-## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`; not merged, not tagged, not installed)
+## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B, awaiting the Phase 4C verification; tag `xagent-v0.11.2` at `302e95c`)
 
 Phase 4A follow-up authorised by the user: resolve gaps G1 and G3 of the Phase 4A report before the
 user-level installation. Details: [docs/test-reports/2026-12-20-xagent-0.11.2.md](docs/test-reports/2026-12-20-xagent-0.11.2.md),
-decision D154.
+decisions D154 and D155; installation record [docs/test-reports/2026-12-20-phase-4b.md](docs/test-reports/2026-12-20-phase-4b.md).
 
 - **G1: a run continues only in its own project.** `continue` and `retry` (foreground, `--background`
   and `--dry-run` alike) now check the caller's project before anything else is launched or written.

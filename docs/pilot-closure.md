@@ -107,6 +107,19 @@ From Phase 3A report section 7 and architecture.md section 12:
    user's approval. D69 prefers an exact rule naming the installed adapter.
 4. **The project copy** in Agent-Lab is uninstalled at deployment
    (`tools/install.py --project . --uninstall`), because a user-level skill overrides it.
+   **Superseded** (Phase 4A §1.5, D154). The 0.11.1 project copy is kept through Phase 4C as the
+   fallback, with the pilot history. Its removal is assessed in Phase 4D.
+
+**Status after Phase 4B (2026-12-20, D155).** xagent 0.11.2 is installed at user level and awaits the
+Phase 4C verification ([Phase 4B record](test-reports/2026-12-20-phase-4b.md)). The items above were
+settled as follows:
+- **Item 1:** the render broker limitations were re-accepted for normal local development projects.
+- **Item 2:** a fresh records home was started.
+- **Item 3:** the exact permission rule was used.
+- **Item 4:** the project copy was kept.
+- **Item 5:** Codex project trust was closed on evidence in Phase 4A.
+- **Item 6:** agy 1.6.1's status is unchanged.
+- **Item 7:** no additional directories were needed.
 5. **Codex project trust:** whether `codex exec` behaves differently in an untrusted project is open.
 6. **agy 1.6.1:** item 1 of section 4.
 7. **Additional working directories:** granted per session, per project or per user.
