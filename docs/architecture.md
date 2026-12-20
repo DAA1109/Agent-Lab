@@ -730,9 +730,11 @@ are checked with `xagent data-auth check`.
 Installed on 2026-12-20 (Phase 4B, D155): xagent 0.11.2 from tag `xagent-v0.11.2` (`302e95c`).
 Record: [test-reports/2026-12-20-phase-4b.md](test-reports/2026-12-20-phase-4b.md). **Phase 4C:
 partially verified** ([test-reports/2026-12-20-phase-4c.md](test-reports/2026-12-20-phase-4c.md)):
-every functional check passed, and the reply-parser defect D-1 is corrected in the 0.11.3 candidate
-([test-reports/2026-12-20-xagent-0.11.3.md](test-reports/2026-12-20-xagent-0.11.3.md)), whose
-installation awaits the user's approval (D156).
+every functional check passed, and the reply-parser defect D-1 is corrected in 0.11.3, with D-2
+([test-reports/2026-12-20-xagent-0.11.3.md](test-reports/2026-12-20-xagent-0.11.3.md)). **0.11.3 replaced
+0.11.2 at user level on 2026-12-20** (tag `xagent-v0.11.3`, `332a63e`, fingerprint `e09ef57d…`; D158,
+that report's section 9), by the installer's update path; the settings, governance baseline and
+records were unchanged.
 
 - **Install:** `py -3.13 -I tools/install.py --user` copies the skill to
   `~/.claude/skills/external-agents/` with a manifest. `--uninstall` removes exactly those files. A dry

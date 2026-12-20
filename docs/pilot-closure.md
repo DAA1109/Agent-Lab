@@ -67,7 +67,7 @@ DCGG-Monitor.
 | Background exit mode (0.11.0) | Validated live | Phase 1 report section 3; Phase 3A section 5 (35 runs) |
 | Cache diagnostics (0.11.0) | Present in every run; observations only | Phase 3A section 5 |
 | Governance consistency check | Runs before every `run`, `continue` and `retry` | Every live phase |
-| Portability (global skill, fresh session) | **Open**; Phase 4C: partially verified (every functional check passed; defect D-1 corrected in the 0.11.3 candidate) | Phase 4C; [Phase 4C report](test-reports/2026-12-20-phase-4c.md) |
+| Portability (global skill, fresh session) | **Open**; Phase 4C: partially verified (every functional check passed; defect D-1 corrected in 0.11.3, installed at user level on 2026-12-20, D158) | Phase 4C; [Phase 4C report](test-reports/2026-12-20-phase-4c.md) |
 
 ## 4. Known limitations (explicit)
 

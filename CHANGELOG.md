@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`; candidate, not merged, not tagged, not installed)
+## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158); tag `xagent-v0.11.3` at `332a63e`)
 
 Phase 4C follow-up authorised by the user, correcting the reply-parser defect D-1 found in Phase 4C,
 and D-2, which the user's review of the first candidate (`09b6483`) asked to be established.
@@ -77,7 +77,7 @@ decision D156; the Phase 4C record: [docs/test-reports/2026-12-20-phase-4c.md](d
     to 0.11.2 and forward again. The first candidate `09b6483` passed the same rehearsal without the
     D-2 steps, 27 of 27.
 
-## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B; Phase 4C: partially verified, defect D-1 corrected in 0.11.3; tag `xagent-v0.11.2` at `302e95c`)
+## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B; Phase 4C: partially verified, defect D-1 corrected in 0.11.3, which replaced it at user level; tag `xagent-v0.11.2` at `302e95c`)
 
 Phase 4A follow-up authorised by the user: resolve gaps G1 and G3 of the Phase 4A report before the
 user-level installation. Details: [docs/test-reports/2026-12-20-xagent-0.11.2.md](docs/test-reports/2026-12-20-xagent-0.11.2.md),
