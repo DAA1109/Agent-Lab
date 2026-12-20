@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.11.3: D-1, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`; candidate, not merged, not tagged, not installed)
+## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`; candidate, not merged, not tagged, not installed)
 
-Phase 4C follow-up authorised by the user, correcting the reply-parser defect D-1 found in Phase 4C.
+Phase 4C follow-up authorised by the user, correcting the reply-parser defect D-1 found in Phase 4C,
+and D-2, which the user's review of the first candidate (`09b6483`) asked to be established.
 Details: [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md),
 decision D156; the Phase 4C record: [docs/test-reports/2026-12-20-phase-4c.md](docs/test-reports/2026-12-20-phase-4c.md).
 
@@ -28,26 +29,52 @@ decision D156; the Phase 4C record: [docs/test-reports/2026-12-20-phase-4c.md](d
 
   Indentation stays unlimited, because fences inside list items are indented and the reader does not
   track Markdown containers.
+- **D-2: a code example inside the Requirements section was read as requirements.** Its code lines were
+  read like the section's other lines, so a list line in an example became a requirement of its own:
+  - `- [blocking] ...` in a template made the run needs input (exit 11) instead of success, and SKILL.md
+    then has Claude resolve the false requirement;
+  - a list in YAML (`- name: x`) became unspecified requirements;
+  - a code example could add a current blocking requirement to a reply whose own requirements are only
+    for a later stage.
+
+  The defect predates 0.11.3: 0.11.2 reads such replies the same way. None of the 106 recorded replies
+  has code inside the Requirements section.
+- **Correction** (`diagnostics.parse_requirements`, with the existing `fenced_code_lines`):
+  - `split_sections` keeps the fence lines in the text of the Requirements and Infrastructure requests
+    sections only;
+  - `parse_requirements` pairs the fences again, and fenced code never starts an item: it continues the
+    item it follows, so a command quoted in a requirement stays in its text;
+  - code before the first item belongs to no requirement;
+  - whether an item says "none", and its tag (importance, timing), are read from the item's own text
+    before its first line of code.
 - **Unchanged:**
-  - section text, which still includes the code inside it, without the fence lines;
+  - section text, which still includes the code inside it, without the fence lines (the requirements
+    sections keep their fence lines, which only `parse_requirements` reads);
   - the charter (v8), the registry, the result schema `xagent.result/10`, the record layout, the
     installer, SKILL.md and every other module;
   - existing records, which are not re-parsed.
-- **Tests:** `tests/unit/test_reply_fences.py`, 22 tests.
-  - On 0.11.2: 13 fail and 6 error (they call the new function); 3 baseline tests pass on both.
+- **Tests:** `tests/unit/test_reply_fences.py`, 34 tests (22 for D-1, 12 for D-2).
+  - On 0.11.2: 22 fail and 6 error (they call the new function); 6 baseline tests pass.
+  - On the first candidate `09b6483`: the 9 D-2 tests that check the defect fail; every other test
+    passes.
   - They cover the recorded Phase 4C reply (sanitised fixture), tracebacks inside and outside blocks,
-    requirements and needs input after a traceback, code examples that must not yield requirements,
-    ordinary fences, and both providers through the adapter.
+    requirements and needs input after a traceback, code examples that must not yield requirements
+    (outside and inside the Requirements section), commands quoted in a real requirement, ordinary
+    fences, and both providers through the adapter.
   - Both fake CLIs gain a `response_file` scenario.
 - **Verified offline:**
-  - the full suite: 580 tests OK, 1 skipped (558 + 22);
+  - the full suite: 592 tests OK, 1 skipped (558 + 34);
   - Phase 4C's reproduction script: identical to its archived output on 0.11.2, all sections on 0.11.3;
   - a replay of all 106 recorded replies (61 Neon, 45 Codex) with both parsers: only the Phase 4C
-    reply differs, and no recorded outcome changes;
-  - an isolated rehearsal of the update of `09b6483`, 27 of 27 steps: an existing 0.11.2 user-level
+    reply differs, and no recorded outcome changes; with the D-2 correction added, no reply differs
+    from the first candidate;
+  - D-2's re-pairing within a section equals the whole reply's pairing in 200,000 random replies
+    (181,044 requirements sections, 41,936 of them with code);
+  - an isolated rehearsal of the update of the first candidate `09b6483`, 27 of 27 steps: an existing 0.11.2 user-level
     deployment, with its governance baseline and run history, updated in place; settings and records
     byte-identical; policy still consistent; D-1 corrected through the installed copy with the
-    archived Phase 4C results; rollback to 0.11.2 and forward again.
+    archived Phase 4C results; rollback to 0.11.2 and forward again. The rehearsal of this candidate,
+    with D-2 steps, is recorded in the report.
 
 ## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B; Phase 4C: partially verified, defect D-1 corrected in 0.11.3; tag `xagent-v0.11.2` at `302e95c`)
 

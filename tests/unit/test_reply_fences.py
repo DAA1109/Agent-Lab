@@ -185,6 +185,92 @@ class CodeExampleTests(unittest.TestCase):
         self.assertEqual(diagnostics.meaningful(a["sections"]["Requirements"]), None)
 
 
+class RequirementsCodeTests(unittest.TestCase):
+    """Fenced code inside the Requirements section (0.11.3, D-2).
+
+    Up to 0.11.3's first candidate, the section's code lines were read like its other lines, so a list
+    line in a code example ("- [blocking] ..." in a template, "- name: x" in YAML) was a requirement of
+    its own: a false blocking requirement made the run needs_input (exit 11), and Claude would set out to
+    resolve it. Code now only continues the requirement it follows.
+    """
+
+    EXAMPLE = "```markdown\n" + BLOCKING + "\n```"
+
+    def outcome(self, requirements: str, status: str = "completed") -> dict:
+        return analyse(reply(requirements=requirements, status=status))
+
+    def test_an_example_after_none_is_no_requirement(self):
+        a = self.outcome("None. For reference, an entry in the new template reads:\n\n" + self.EXAMPLE)
+        self.assertEqual((a["requirements"], a["handovers"], a["outcome"]), ([], [], ("success", 0)))
+        self.assertEqual(a["warnings"], [])
+        b = self.outcome("- none\n  ```\n  [blocking] example\n  ```")      # "none" is read before the code
+        self.assertEqual((b["requirements"], b["outcome"]), ([], ("success", 0)))
+
+    def test_an_example_in_a_handover_is_part_of_the_handover(self):
+        a = self.outcome("- [handover] Review and commit the work. Suggested message:\n"
+                         + indent("```text\n- [blocking] fix: parser\n```", 2))
+        self.assertEqual((a["requirements"], a["outcome"]), ([], ("success", 0)))
+        self.assertEqual([h["text"] for h in a["handovers"]],
+                         ["Review and commit the work. Suggested message: - [blocking] fix: parser"])
+
+    def test_a_yaml_list_is_part_of_its_requirement(self):
+        a = self.outcome("- [quality] Add this to the CI config:\n"
+                         + indent("```yaml\n- name: tests\n- run: py -3.13 -m unittest\n```", 2))
+        self.assertEqual([(r["severity"], r["text"]) for r in a["requirements"]],
+                         [("quality", "Add this to the CI config: - name: tests - run: py -3.13 -m unittest")])
+        self.assertEqual(a["outcome"], ("success_with_limitations", 10))
+
+    def test_code_before_the_first_item_is_no_requirement(self):
+        a = self.outcome(self.EXAMPLE + "\nNone.")
+        self.assertEqual((a["requirements"], a["outcome"]), ([], ("success", 0)))
+        a = self.outcome(self.EXAMPLE + "\n- [quality] add the expected outputs to the repository.")
+        self.assertEqual([r["severity"] for r in a["requirements"]], ["quality"])
+
+    def test_code_cannot_tag_or_retime_a_requirement(self):
+        a = self.outcome("- [quality, future] document the format, e.g.\n  ```\n  - [blocking, current] x\n  ```")
+        self.assertEqual([(r["severity"], r["timing"]) for r in a["requirements"]], [("quality", "future")])
+        self.assertEqual(a["outcome"], ("success", 0))
+        a = self.outcome("- add the header:\n  ```\n  [blocking] not a list line\n  ```")
+        self.assertEqual([r["severity"] for r in a["requirements"]], ["unspecified"])
+
+    def test_a_blocking_requirement_keeps_its_command(self):
+        a = self.outcome("- [blocking] run as administrator:\n  ```powershell\n  icacls C:\\data /grant user:R\n  ```\n"
+                         "- [quality] then rerun the tests.")
+        self.assertEqual([(r["severity"], r["text"]) for r in a["requirements"]],
+                         [("blocking", "run as administrator: icacls C:\\data /grant user:R"),
+                          ("quality", "then rerun the tests.")])
+        self.assertEqual(a["outcome"], ("needs_input", 11))
+        a = self.outcome("- [blocking]\n  ```\n  grant read access to data/golden/\n  ```")    # tag, then the code
+        self.assertEqual([(r["severity"], r["text"]) for r in a["requirements"]],
+                         [("blocking", "grant read access to data/golden/")])
+
+    def test_a_real_blocking_requirement_beside_an_example(self):
+        a = self.outcome("- [blocking] read access to data/golden/, in the form:\n" + indent(self.EXAMPLE, 2)
+                         + "- [optional] a sample of the larger file.", status="paused")
+        self.assertEqual([r["severity"] for r in a["requirements"]], ["blocking", "optional"])
+        self.assertEqual(a["outcome"], ("needs_input", 11))
+
+    def test_the_v1_section_name_is_read_the_same_way(self):
+        text = reply().replace("## Requirements\nnone", "## Infrastructure requests\nNone. Example:\n" + self.EXAMPLE)
+        a = analyse(text)
+        self.assertEqual((a["requirements"], a["outcome"]), ([], ("success", 0)))
+
+    def test_traceback_and_unclosed_fence_inside_requirements(self):
+        # A traceback quoted in a requirement stays in its text; an unclosed fence is ordinary text.
+        a = self.outcome("- [blocking] the data module is missing:\n" + fenced(TRACEBACK))
+        self.assertEqual([r["severity"] for r in a["requirements"]], ["blocking"])
+        self.assertIn("ModuleNotFoundError", a["requirements"][0]["text"])
+        a = self.outcome("- the output:\n  ```text\n- [blocking] read access to data/golden/.")
+        self.assertEqual([r["severity"] for r in a["requirements"]], ["unspecified", "blocking"])
+
+    def test_other_sections_keep_their_text_without_fence_lines(self):
+        text = reply("- built it:\n  ```\n  py -3.13 build.py\n  ```",
+                     requirements="- [quality] x:\n  ```\n  y\n  ```", limitations="- z:\n  ```\n  w\n  ```")
+        sections, _ = diagnostics.split_sections(text)
+        self.assertEqual(sections["Commands run"], "- built it:\n  py -3.13 build.py")
+        self.assertEqual(sections["Limitations"], "- z:\n  w")
+
+
 class FenceRuleTests(unittest.TestCase):
     """Ordinary Markdown code blocks are read as before."""
 
@@ -255,6 +341,24 @@ class EndToEndTests(unittest.TestCase):
         sb = Sandbox(self, codex=True)
         path = self.reply_file(sb, reply(traceback_command(), requirements=BLOCKING))
         self.check_needs_input(sb.run_codex(scenario="response_file", env_extra={"FAKE_CODEX_RESPONSE_FILE": path}))
+
+    def check_example_is_no_requirement(self, r) -> None:
+        self.assertEqual(r.code, 0, r.stdout)
+        d = r.data
+        self.assertEqual((d["outcome"], d["requirements"], d["handovers"]), ("success", [], []))
+        self.assertFalse([w for w in d["warnings"] if "blocking requirement" in w], d["warnings"])
+
+    def test_neon_example_inside_requirements(self):
+        sb = Sandbox(self)
+        path = self.reply_file(sb, reply(requirements="None. The template reads:\n" + RequirementsCodeTests.EXAMPLE))
+        self.check_example_is_no_requirement(
+            sb.run(scenario="response_file", env_extra={"FAKE_AGY_RESPONSE_FILE": path}))
+
+    def test_codex_example_inside_requirements(self):
+        sb = Sandbox(self, codex=True)
+        path = self.reply_file(sb, reply(requirements="None. The template reads:\n" + RequirementsCodeTests.EXAMPLE))
+        self.check_example_is_no_requirement(
+            sb.run_codex(scenario="response_file", env_extra={"FAKE_CODEX_RESPONSE_FILE": path}))
 
     def test_recorded_phase_4c_reply_through_the_adapter(self):
         sb = Sandbox(self)

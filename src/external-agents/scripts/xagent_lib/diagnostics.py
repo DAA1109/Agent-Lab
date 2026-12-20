@@ -35,6 +35,8 @@ CHARTER_SECTIONS = ("Status", "Summary", "Files changed", "Commands run", "Requi
                     "Limitations", "Infrastructure requests", "Open questions")
 REQUIRED_SECTIONS = ("Status", "Requirements", "Limitations")
 NOT_PROSE_SECTIONS = ("Status", "Requirements", "Limitations", "Infrastructure requests")
+# Read item by item (parse_requirements); their text keeps its fence lines, so that code is told apart.
+REQUIREMENT_SECTIONS = ("Requirements", "Infrastructure requests")
 _NAMES = "|".join(re.escape(s) for s in CHARTER_SECTIONS)
 # "Status:" is common in ordinary prose, so the plain "Name: text" form is not
 # accepted for it; it needs a heading or bold text.
@@ -136,7 +138,8 @@ def split_sections(text: str) -> tuple[dict[str, str], str]:
 
     The remaining prose excludes fenced code (fenced_code_lines), inline code, and the sections in
     NOT_PROSE_SECTIONS, which are evaluated separately. A section's text keeps the code inside it,
-    without the fence lines; a heading inside fenced code does not start a section.
+    without the fence lines, except in REQUIREMENT_SECTIONS, which keep them for parse_requirements;
+    a heading inside fenced code does not start a section.
     """
     sections: dict[str, list[str]] = {}
     current: str | None = None
@@ -144,6 +147,8 @@ def split_sections(text: str) -> tuple[dict[str, str], str]:
     lines = text.splitlines()
     for line, mark in zip(lines, fenced_code_lines(lines)):
         if mark == FENCE:
+            if current in REQUIREMENT_SECTIONS:
+                sections[current].append(line)
             continue
         if mark == CODE:
             if current:
@@ -274,25 +279,36 @@ def parse_requirements(body: str | None, section: str) -> list[dict]:
     item has no tag. Timing is "current" (needed for the task the agent was given) or "future"
     (needed for a later stage or task); an item without a timing in its tag is current
     (timing_basis "default"), never inferred from its wording.
+
+    Fenced code (the body keeps its fence lines, split_sections) is quoted material, such as an
+    example of a requirement or a command for Claude to run: it never starts an item, it continues
+    the item it follows, and code before the first item belongs to no requirement. Whether an item
+    says "none", and its tag, are read from the item's own text before its first line of code.
     """
     if meaningful(body) is None:
         return []
-    items: list[str] = []
-    for line in body.splitlines():
-        m = _ITEM_RE.match(line)
+    lines = body.splitlines()
+    items: list[list] = []   # per item: [its text, the length of its own text before any code, or None]
+    for line, mark in zip(lines, fenced_code_lines(lines)):
+        text = line.strip()
+        m = _ITEM_RE.match(line) if mark is None else None
         if m:
-            items.append(m.group(1).strip())
-        elif line.strip():
-            if items:
-                items[-1] += " " + line.strip()   # continuation of the previous item
-            else:
-                items.append(line.strip())
+            items.append([m.group(1).strip(), None])
+        elif text and mark != FENCE and items:
+            if mark == CODE and items[-1][1] is None:
+                items[-1][1] = len(items[-1][0])
+            items[-1][0] += " " + text            # continuation of the previous item
+        elif text and mark is None:
+            items.append([text, None])
     out = []
-    for item in items:
-        if _NONE_RE.match(item):
+    for item, own in items:
+        head = item[:own]
+        if _NONE_RE.match(head):
             continue
-        tag = parse_tag(item)
-        if tag is None:
+        tag = parse_tag(head)
+        if tag is not None:
+            tag["text"] = item[len(head) - len(tag["text"]):]   # the item's text after its tag, code included
+        else:
             tag = {"severity": "unspecified", "timing": "current", "timing_basis": "default", "text": item}
         entry = {"severity": tag["severity"], "timing": tag["timing"], "timing_basis": tag["timing_basis"],
                  "text": tag["text"].strip()[:1000], "section": section}
