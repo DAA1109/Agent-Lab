@@ -43,7 +43,11 @@ decision D156; the Phase 4C record: [docs/test-reports/2026-12-20-phase-4c.md](d
   - the full suite: 580 tests OK, 1 skipped (558 + 22);
   - Phase 4C's reproduction script: identical to its archived output on 0.11.2, all sections on 0.11.3;
   - a replay of all 106 recorded replies (61 Neon, 45 Codex) with both parsers: only the Phase 4C
-    reply differs, and no recorded outcome changes.
+    reply differs, and no recorded outcome changes;
+  - an isolated rehearsal of the update of `09b6483`, 27 of 27 steps: an existing 0.11.2 user-level
+    deployment, with its governance baseline and run history, updated in place; settings and records
+    byte-identical; policy still consistent; D-1 corrected through the installed copy with the
+    archived Phase 4C results; rollback to 0.11.2 and forward again.
 
 ## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`, fast-forwarded into `permission-parity` (`afc59aa`) and installed at user level in Phase 4B; Phase 4C: partially verified, defect D-1 corrected in 0.11.3; tag `xagent-v0.11.2` at `302e95c`)
 

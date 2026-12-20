@@ -727,9 +727,12 @@ are checked with `xagent data-auth check`.
 
 ## 12. Deployment (user level, Phase 4B)
 
-Installed on 2026-12-20 (Phase 4B, D155): xagent 0.11.2 from tag `xagent-v0.11.2` (`302e95c`),
-**awaiting independent verification in Phase 4C**. Record:
-[test-reports/2026-12-20-phase-4b.md](test-reports/2026-12-20-phase-4b.md).
+Installed on 2026-12-20 (Phase 4B, D155): xagent 0.11.2 from tag `xagent-v0.11.2` (`302e95c`).
+Record: [test-reports/2026-12-20-phase-4b.md](test-reports/2026-12-20-phase-4b.md). **Phase 4C:
+partially verified** ([test-reports/2026-12-20-phase-4c.md](test-reports/2026-12-20-phase-4c.md)):
+every functional check passed, and the reply-parser defect D-1 is corrected in the 0.11.3 candidate
+([test-reports/2026-12-20-xagent-0.11.3.md](test-reports/2026-12-20-xagent-0.11.3.md)), whose
+installation awaits the user's approval (D156).
 
 - **Install:** `py -3.13 -I tools/install.py --user` copies the skill to
   `~/.claude/skills/external-agents/` with a manifest. `--uninstall` removes exactly those files. A dry
@@ -772,8 +775,10 @@ Installed on 2026-12-20 (Phase 4B, D155): xagent 0.11.2 from tag `xagent-v0.11.2
     G1.
   - **Its removal** is assessed in Phase 4D. This replaces the earlier plan to uninstall it at
     deployment.
-- **Version changes:** run the target version's own installer, from a worktree of its tag, with
-  `--user`, while no xagent run is active.
+- **Version changes:** while no xagent run is active, run the target version's own installer with
+  `--user`. A forward update is installed from Agent-Lab's main checkout of the maintained branch, so
+  that the manifest's `source` stays `Agent-Lab\src\external-agents`. A rollback to an earlier
+  version runs from a worktree of its tag, which must then be kept while that version is installed.
 - **Not included in v1:** MCP, ACP, plugins, hooks and external orchestration frameworks.
 
 **Production deployment requirements (user's decision, 2026-12-16; implemented by the Phase 4B

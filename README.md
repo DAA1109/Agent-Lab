@@ -14,12 +14,17 @@ repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Mon
 the joint pilot ([§11](#11-pilot-history)).
 
 Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
-**xagent 0.11.2 is installed at user level**, Phase 4B, awaiting independent verification in 4C):
+**xagent 0.11.2 is installed at user level**, Phase 4B; **Phase 4C: partially verified**, with defect
+D-1 corrected in the 0.11.3 candidate):
 - **Adapter and charter:** adapter 0.11.2 with charter v8, on branch `permission-parity` (tag
   `xagent-v0.11.2`, `302e95c`; D154, D155).
-  - **User level:** installed on 2026-12-20 (Phase 4B), **awaiting independent verification in
-    Phase 4C** ([docs/test-reports/2026-12-20-phase-4b.md](docs/test-reports/2026-12-20-phase-4b.md)).
-  - **This folder:** the 0.11.1 project copy stays through Phase 4C as the fallback.
+  - **User level:** installed on 2026-12-20 (Phase 4B). Independently verified in Phase 4C, partially:
+    every functional check passed, and one infrastructure defect (D-1, the reply parser) must be
+    corrected before final acceptance ([docs/test-reports/2026-12-20-phase-4c.md](docs/test-reports/2026-12-20-phase-4c.md)).
+  - **Candidate 0.11.3:** the D-1 correction, on branch `xagent-0.11.3`. Verified offline and in an
+    isolated update rehearsal; **its installation awaits the user's approval** (D156,
+    [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md)).
+  - **This folder:** the 0.11.1 project copy is still kept; its removal is assessed in Phase 4D.
 - **Pilot baseline:** local annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
   baseline is `v0.2.0-pilot` in its repository. The pilot's intermediate products were then removed
   from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
@@ -253,7 +258,9 @@ race. It was measured under stress only and never seen in use, and is kept as a 
   - **agy 1.6.1:** in use, but the registry still lists only 1.5.32. Five of its six checks pass; agy's
     own refusal of an action (check 4) is unexercised, an explicit limitation for Phase 4A (D153).
   - **Spontaneous native subagent delegation** has not been observed.
-  - **Portability:** the harness as a global skill in a fresh session is unverified until Phase 4C.
+  - **Portability:** the harness as a global skill in a fresh session was verified in Phase 4C,
+    partially: two independent projects, both agents and G1 worked; D-1 is corrected in 0.11.3 (not
+    yet installed). Later-turn matching of the permission rule without auto mode is still open (4D).
 - **Provider limits, documented and compensated** (governance.md §2.3–2.4):
   - Codex's read-only sandbox has no network;
   - Neon's plan mode cannot list folders, so briefs name the files (H2);
@@ -322,7 +329,7 @@ infrastructure.
 
 ## 12. Installation and deployment
 
-- **User level (Phase 4B, 2026-12-20; awaiting independent verification in Phase 4C).**
+- **User level (Phase 4B, 2026-12-20; Phase 4C: partially verified; the 0.11.3 update awaits approval).**
   - `tools/install.py --user` installed 0.11.2 (tag `xagent-v0.11.2`) in
     `~/.claude/skills/external-agents/`, with a hash manifest.
   - The settings allow `Skill(external-agents)` and the exact adapter rule.
@@ -335,8 +342,8 @@ infrastructure.
   `.claude/skills/external-agents/`, ignored by Git, with a hash manifest.
   - **Installed:** 0.11.1, charter v8, every file equal to `xagent-v0.11.1` (D153; manifest in
     [docs/pilot-closure.md](docs/pilot-closure.md)).
-  - **Kept through Phase 4C** as the fallback (D154). It is inactive while the user-level copy exists.
-    Its removal is assessed in Phase 4D.
+  - **Kept** after Phase 4C (D154, D156). It is inactive while the user-level copy exists, and lacks G1
+    and the D-1 correction. Its removal is assessed in Phase 4D.
 - **Pilot records stay local.** The pilot's runs, its governance baseline and its data authorisations
   are in `.runtime/` (pilot marker `xagent.pilot.json`; ignored by Git). Read them through the project
   copy: `py -3.13 -I .claude/skills/external-agents/scripts/xagent.py list`.
@@ -345,7 +352,7 @@ infrastructure.
 
 | Component | Version |
 |---|---|
-| xagent adapter / charter | 0.11.2 / v8 at user level (Phase 4B; awaiting 4C verification); 0.11.1 / v8 at project level in Agent-Lab |
+| xagent adapter / charter | 0.11.2 / v8 at user level (Phase 4B; 4C partially verified); 0.11.3 / v8 candidate (branch `xagent-0.11.3`, not installed); 0.11.1 / v8 at project level in Agent-Lab |
 | Codex CLI | 0.178.0 (validated) |
 | Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised) |
 | Claude Code | 2.1.353 (VS Code extension); 2.1.332 (standalone) |
@@ -359,7 +366,7 @@ Machine-level installation records are kept outside the repository in
 ## 14. Working with the repository
 
 ```
-py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (549 tests, about 6 min)
+py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (580 tests, about 9 min)
 py -3.13 -I tools/install.py --project .                               # reinstall after changing src/external-agents
 py -3.13 -I src/external-agents/scripts/xagent.py policy status        # governance consistency check
 py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health check, no model call
@@ -367,7 +374,8 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
-- **Branches and tags.** `permission-parity` is the working branch (0.7.0–0.11.2); `main` is at 0.6.0
+- **Branches and tags.** `permission-parity` is the working branch (0.7.0–0.11.2), and
+  `xagent-0.11.3` holds the unmerged 0.11.3 candidate (D156); `main` is at 0.6.0
   until Phase 4D. Feature branches are merged with `--no-ff`; `xagent-0.11.2` was fast-forwarded on
   the user's instruction (D155). Local annotated tags: `xagent-v0.11.1`, `agent-lab-pilot-baseline`
   (D153) and `xagent-v0.11.2` (D155). The private GitHub remote receives only what the user
@@ -388,4 +396,4 @@ py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health 
 | [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
 | [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
 | [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache |
-| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.2 |
+| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.3 |
