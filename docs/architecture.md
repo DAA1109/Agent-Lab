@@ -756,7 +756,9 @@ records were unchanged.
   is backed up first), in `~/.claude/settings.json` `permissions.allow`:
   - `Skill(external-agents)`, so invoking the skill needs no prompt;
   - the exact adapter rule
-    `Bash(py -3.13 -I "C:/Users/Daniel Xianzhao Xia/.claude/skills/external-agents/scripts/xagent.py" *)`.
+    `Bash(py -3.13 -I "C:/Users/<you>/.claude/skills/external-agents/scripts/xagent.py" *)`.
+    `<you>` stands for the Windows account folder. The rule is compared with the command text, so
+    the path is written out in full, with an upper-case `C:` and forward slashes.
 
   The rule names the installed adapter only (D69; G3 of Phase 4A). It is required because the
   skill's own grant lasts only for the turn that loaded it (M1b). Without the rule, a resumption after

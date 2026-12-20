@@ -159,7 +159,7 @@ settled as follows:
 - **Reinstall the baseline's adapter at project level, without changing branches** (from Git Bash):
   ```
   git worktree add <scratch>/pilot agent-lab-pilot-baseline
-  py -3.13 -I <scratch>/pilot/tools/install.py --project "C:/Users/Daniel Xianzhao Xia/Agent-Lab"
+  py -3.13 -I <scratch>/pilot/tools/install.py --project "$HOME/Agent-Lab"
   git worktree remove <scratch>/pilot
   ```
   Then check that the manifest's version is 0.11.1, and run `policy status`, `doctor neon` and
