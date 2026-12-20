@@ -17,7 +17,7 @@ Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pil
 **xagent 0.11.3 is installed at user level** and accepted as operationally ready. The Phase 4D
 maintenance review and cleanup are done, the private GitHub checkpoint is pushed and G6 is verified.
 With that, the user closed the infrastructure development phase (D160; [docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)):
-- **Adapter and charter:** adapter 0.11.3 with charter v8, on branch `permission-parity` (tag
+- **Adapter and charter:** adapter 0.11.3 with charter v8, on branch `main` (tag
   `xagent-v0.11.3`, `332a63e`; D156–D158).
   - **User level:** 0.11.2 installed on 2026-12-20 (Phase 4B). Independently verified in Phase 4C,
     partially: every functional check passed, and one infrastructure defect, D-1 in the reply parser,
@@ -32,10 +32,10 @@ With that, the user closed the infrastructure development phase (D160; [docs/tes
 - **Pilot baseline:** annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
   baseline is `v0.2.0-pilot` in its repository. The pilot's intermediate products were then removed
   from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
-- **`main`:** fast-forwarded to `permission-parity` in Phase 4D; it was at 0.6.0 (`74c3ece`) until
-  then.
-- **Private GitHub repository:** holds both branches and the four annotated tags, with `main` as its
-  default branch. They were pushed on 2026-12-20 on the user's approval (D160; Phase 4D report §12).
+- **`main`:** the working branch. It was at 0.6.0 (`74c3ece`) until Phase 4D, when it was
+  fast-forwarded to `permission-parity`. `permission-parity` was then retired (D161).
+- **Private GitHub repository:** holds `main`, its default and only branch, and the four annotated
+  tags. Pushed on 2026-12-20 on the user's approval (D160, D161; Phase 4D report §12).
 
 **Status words used below:**
 - **implemented**: in the code;
@@ -475,9 +475,13 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
 - **Branches and tags.**
-  - `permission-parity` is the working branch (0.7.0–0.11.3).
-  - `main` was at 0.6.0 (`74c3ece`) until Phase 4D, when it was fast-forwarded locally to
-    `permission-parity` (D159). It is the GitHub repository's default branch (D160).
+  - `main` is the working branch. It is the only branch in the private GitHub repository and its
+    default, and it tracks `origin/main` (D161).
+  - **History:** `permission-parity` was the working branch for 0.7.0–0.11.3. In Phase 4D, `main`,
+    which was then at 0.6.0 (`74c3ece`), was fast-forwarded to it (D159).
+  - **Retirement:** `permission-parity` was deleted locally and on GitHub on 2026-12-20, with no
+    commit outside `main` (D161). Its whole history is in `main`. Earlier records keep its name as
+    written.
   - Feature branches are merged with `--no-ff`; `xagent-0.11.2` and `xagent-0.11.3` were fast-forwarded
     on the user's instruction (D155, D158).
   - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155) and
