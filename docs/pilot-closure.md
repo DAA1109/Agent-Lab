@@ -108,7 +108,8 @@ From Phase 3A report section 7 and architecture.md section 12:
 4. **The project copy** in Agent-Lab is uninstalled at deployment
    (`tools/install.py --project . --uninstall`), because a user-level skill overrides it.
    **Superseded** (Phase 4A §1.5, D154). The 0.11.1 project copy is kept through Phase 4C as the
-   fallback, with the pilot history. Its removal is assessed in Phase 4D.
+   fallback, with the pilot history. **Retired in Phase 4D** (D159): uninstalled with the project
+   settings; the pilot history stays in `.runtime/` (section 10.6).
 
 **Status after Phase 4B (2026-12-20, D155).** xagent 0.11.2 is installed at user level and awaits the
 Phase 4C verification ([Phase 4B record](test-reports/2026-12-20-phase-4b.md)). The items above were
@@ -164,6 +165,10 @@ settled as follows:
   ```
   Then check that the manifest's version is 0.11.1, and run `policy status`, `doctor neon` and
   `doctor codex` with the installed copy.
+
+  **Since Phase 4B**, a project copy is inactive while the user-level copy exists ("personal over
+  project"). **Since Phase 4D** Agent-Lab has none (D159). README §12 gives the current procedures:
+  restoring the retired copy, verifying it against its tag, and rolling the user-level copy back.
 - **The state before the close:** `a209a95`, with xagent 0.11.0 (manifest `e5ccf8f7968b…`), installed
   the same way from a worktree of `a209a95`.
 - **`main`:** unchanged at `74c3ece`.
@@ -178,7 +183,8 @@ settled as follows:
 - **Phase 4C:** the independent CSV verification with the global skill in a fresh session. The
   portability claim stays open until then.
 - **Phase 4D:** the private Agent-Lab GitHub checkpoint (`origin/permission-parity` is behind the local
-  branch), and the decision on `main`.
+  branch), and the decision on `main`. Done locally on 2026-12-20 (D159): `main` was fast-forwarded and
+  the push was prepared for the user's approval.
 - **After this closure:** the cleanup of Monitor pilot products inside Agent-Lab, a separate
   instruction and commit. Done on 2026-12-20: section 10.
 
@@ -280,9 +286,13 @@ deleted from `.runtime/`.
 - **Run records:** `.runtime/runs/<date>/<run id>/`, 98 runs from 2026-12-16 to 2026-12-20, indexed in
   `.runtime/runs.jsonl`. This covers the Monitor runs too: their workspace was DCGG-Monitor, but the
   records home is Agent-Lab's (`xagent.pilot.json`).
-- **Reading them** (from Git Bash, in Agent-Lab, no model call):
-  - `py -3.13 -I .claude/skills/external-agents/scripts/xagent.py list --last 20`;
-  - `… show RUN_ID`, or `… show RUN_ID --part response` for the agent's reply.
+- **Reading them** (from Git Bash, in Agent-Lab, no model call). Until Phase 4D this went through the
+  project copy; it now uses either of two routes (README §12):
+  - the source adapter, which finds the pilot marker:
+    `py -3.13 -I src/external-agents/scripts/xagent.py list --last 20`;
+  - the installed adapter, with the records home set for that command only:
+    `XAGENT_HOME="$PWD/.runtime" py -3.13 -I "$HOME/.claude/skills/external-agents/scripts/xagent.py" show RUN_ID`;
+  - then `… show RUN_ID`, or `… show RUN_ID --part response` for the agent's reply.
 - **Elsewhere:**
   - the earlier mechanics tests (`.runtime/mechanics/`) and Phase 2 outputs (`.runtime/phase2/`);
   - Claude's own renders (`.runtime/render/`);

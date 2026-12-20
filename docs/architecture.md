@@ -1,7 +1,8 @@
 # Architecture: Claude Code with external agents
 
-Status: adapter 0.10.0 (H7, H3 subagent usage, H6 render broker), merged into `permission-parity`
-(`ddcb449`) and installed at project level in Agent-Lab with charter v8 (2026-12-18); `main` unchanged.
+Status: adapter 0.11.3 with charter v8 (tag `xagent-v0.11.3`), installed at user level (section 12,
+D158); no copy installed in Agent-Lab since Phase 4D (D159). The sections below describe the design as
+introduced; the render broker and H7 arrived in 0.10.0 (`ddcb449`).
 History: Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0,
 2026-12-17; change attribution 2 in 0.8.0; requirement timing and token accounting in 0.9.0. Governance policy: [governance.md](governance.md). Decisions and their evidence:
 [decisions.md](decisions.md). Command-line contract: the skill's
@@ -713,13 +714,14 @@ One peer-review round is the default, not a limit.
   the skill**, so later turns need the settings rule below.
 - **The command must stand alone.** A compound command (`... ; echo $?`) was refused, because every
   part needs permission. The skill therefore says to run the command on its own.
-- **Pilot settings.** `Agent-Lab/.claude/settings.json` allows `Skill(external-agents)` and, for
-  later turns (for example resuming after a background run's notification, or the user's next
-  message), the adapter command `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`.
-  There is no space before the last `*`: Claude writes the adapter path in quotes because the
-  profile path contains spaces, so the command continues `xagent.py" run ...`, which a rule ending
-  in `xagent.py *` does not match (T-perm4 and T-perm5, D67). The user-level installation uses the
-  exact rule instead (section 12).
+- **Pilot settings (retired in Phase 4D, D159).** During the pilot, `Agent-Lab/.claude/settings.json`
+  allowed `Skill(external-agents)` and, for later turns (for example resuming after a background
+  run's notification, or the user's next message), the adapter command
+  `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`. There was no space before the last `*`:
+  Claude writes the adapter path in quotes because the profile path contains spaces, so the command
+  continues `xagent.py" run ...`, which a rule ending in `xagent.py *` does not match (T-perm4 and
+  T-perm5, D67). The user-level installation uses the exact rule instead (section 12), in every
+  project including Agent-Lab.
 - **No other rules.** There are no `ask` rules and no deny rules on direct `agy` use.
 
 **Research data.** This follows the provider-neutral rule in governance §5. Standing authorisations
@@ -762,8 +764,9 @@ records were unchanged.
 
   The rule names the installed adapter only (D69; G3 of Phase 4A). It is required because the
   skill's own grant lasts only for the turn that loaded it (M1b). Without the rule, a resumption after
-  a background run, or in a later turn, prompts or is refused. The pilot's wildcard rule stays only in
-  Agent-Lab's project settings.
+  a background run, or in a later turn, prompts or is refused. The pilot's wildcard rule was removed
+  with Agent-Lab's project settings in Phase 4D (D159). Whether later turns match the rule outside
+  auto mode is still to be observed (G6).
 - **Run and policy records:** `%LOCALAPPDATA%\xagent`. A deployed copy finds no pilot marker, so
   `doctor` reports `no_baseline` until Claude has done the initial consistency review there
   (`policy accept`; done in Phase 4B).
@@ -774,19 +777,21 @@ records were unchanged.
 - **Agent-Lab afterwards:** it stays the development source.
   - **Precedence:** a user-level skill overrides a project skill with the same name ("personal over
     project"), so the user-level copy is active in Agent-Lab sessions too.
-  - **The 0.11.1 project copy is kept** through Phase 4C as the fallback, with the pilot history in
-    `.runtime/` (D154). It becomes active again only if the user-level copy is removed, and it lacks
-    G1.
-  - **Its removal** is assessed in Phase 4D. This replaces the earlier plan to uninstall it at
-    deployment.
+  - **The 0.11.1 project copy** was kept through Phase 4C as the fallback (D154), then uninstalled in
+    Phase 4D with the project settings (D159). The pilot history stays in `.runtime/` and is read
+    through the source adapter, or through the installed adapter with `XAGENT_HOME` set for that one
+    command.
 - **Version changes:** while no xagent run is active, run the target version's own installer with
   `--user`. A forward update is installed from Agent-Lab's main checkout of the maintained branch, so
   that the manifest's `source` stays `Agent-Lab\src\external-agents`. A rollback to an earlier
   version runs from a worktree of its tag, which must then be kept while that version is installed.
+  The installed files are checked against the tag with `tools/verify_install.py`. The step-by-step
+  procedures (update, verification, rollback, restoring the retired project copy, reading history)
+  are in README §12.
 - **Not included in v1:** MCP, ACP, plugins, hooks and external orchestration frameworks.
 
 **Production deployment requirements (user's decision, 2026-12-16; implemented by the Phase 4B
-installation above, pending the Phase 4C verification).**
+installation above, partially verified in Phase 4C, updated to 0.11.3).**
 
 - Agent-Lab stays the permanent development, testing and maintenance environment of the
   orchestration infrastructure. Development, experiments and upgrades happen there, independently

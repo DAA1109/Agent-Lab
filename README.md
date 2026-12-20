@@ -14,8 +14,8 @@ repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Mon
 the joint pilot ([§11](#11-pilot-history)).
 
 Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
-**xagent 0.11.3 is installed at user level** and accepted as operationally ready, with the Phase 4D
-items outstanding):
+**xagent 0.11.3 is installed at user level** and accepted as operationally ready. The Phase 4D
+maintenance review and cleanup are done locally; [docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)):
 - **Adapter and charter:** adapter 0.11.3 with charter v8, on branch `permission-parity` (tag
   `xagent-v0.11.3`, `332a63e`; D156–D158).
   - **User level:** 0.11.2 installed on 2026-12-20 (Phase 4B). Independently verified in Phase 4C,
@@ -25,12 +25,15 @@ items outstanding):
     offline and in an isolated update rehearsal, then installed at user level on 2026-12-20 and
     verified (D158, [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md)
     section 9).
-  - **This folder:** the 0.11.1 project copy is still kept; its removal is assessed in Phase 4D.
+  - **This folder:** no installed copy since Phase 4D. The 0.11.1 project copy and the pilot's project
+    settings were retired (D159), so Agent-Lab uses the user-level copy like any other project. The
+    pilot's run records stay in `.runtime/` ([§12](#12-installation-maintenance-and-recovery)).
 - **Pilot baseline:** local annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
   baseline is `v0.2.0-pilot` in its repository. The pilot's intermediate products were then removed
   from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
-- **`main`:** at 0.6.0 (`74c3ece`). Integration into it and GitHub publication are decided in Phase 4D,
-  after user-level deployment and independent verification.
+- **`main`:** fast-forwarded locally to `permission-parity` in Phase 4D; it was at 0.6.0 (`74c3ece`)
+  until then. The private GitHub remote holds only `permission-parity` at `9be4680`. Publishing both
+  branches and the four tags awaits the user's approval (Phase 4D report).
 
 **Status words used below:**
 - **implemented**: in the code;
@@ -125,8 +128,9 @@ no commands. The agent reports a *requirement*, Claude does the step, and the co
 - **Directories granted on a continuation (H7, agy).** The driver adds session-only write rules for
   exactly the workspace and the run's directories (0.10.0, validated live).
 - **Never passed:** any flag that disables a sandbox or skips approvals, whatever the registry says.
-- **Pilot permission rule.** The project's [.claude/settings.json](.claude/settings.json) allows the
-  skill and the adapter command, so a background run can be resumed in a later turn.
+- **Permission rules (user level).** `~/.claude/settings.json` allows the skill and the exact adapter
+  command (architecture.md §12), so a background run can be resumed in a later turn. Agent-Lab has had
+  no project settings since Phase 4D (D159).
 
 ## 5. Requirements, results and continuation
 
@@ -261,7 +265,8 @@ race. It was measured under stress only and never seen in use, and is kept as a 
   - **Spontaneous native subagent delegation** has not been observed.
   - **Portability:** the harness as a global skill in a fresh session was verified in Phase 4C,
     partially: two independent projects, both agents and G1 worked; D-1 is corrected in 0.11.3,
-    installed at user level. Later-turn matching of the permission rule without auto mode is still open (4D).
+    installed at user level. Whether later turns match the exact rule outside auto mode is still open
+    (G6); the Phase 4D report gives a two-turn test for a fresh session.
 - **Provider limits, documented and compensated** (governance.md §2.3–2.4):
   - Codex's read-only sandbox has no network;
   - Neon's plan mode cannot list folders, so briefs name the files (H2);
@@ -328,34 +333,114 @@ infrastructure.
   - the complete pilot as it was, with the supplied package, in
     `%USERPROFILE%\DCGG-Projects\_backups\2026-12-18_monitor-pilot\`.
 
-## 12. Installation and deployment
+## 12. Installation, maintenance and recovery
 
-- **User level (Phase 4B, 2026-12-20; Phase 4C: partially verified; updated to 0.11.3 the same day).**
+The current procedures are kept here. The phase reports record how each was first carried out.
+Commands are for Git Bash, run from Agent-Lab, and make no model call. The installer and the
+verifier also run in PowerShell, with `$env:USERPROFILE` in place of `$HOME`. Call the adapter from
+Git Bash only ([§14](#14-working-with-the-repository)).
+
+**Installed state (2026-12-20).**
+- **User level** (Phase 4B; Phase 4C: partially verified; updated to 0.11.3 the same day).
   - `tools/install.py --user` installed 0.11.2 (tag `xagent-v0.11.2`) in
-    `~/.claude/skills/external-agents/`, with a hash manifest. It updated that copy in place to 0.11.3
-    (tag `xagent-v0.11.3`, fingerprint `e09ef57d…`; D158).
-  - The settings allow `Skill(external-agents)` and the exact adapter rule.
+    `~/.claude/skills/external-agents/`, with a hash manifest. It then updated that copy in place to
+    0.11.3: tag `xagent-v0.11.3`, 43 files, package fingerprint `e09ef57d…` (D158).
+  - The user settings allow `Skill(external-agents)` and the exact adapter rule (architecture.md §12).
   - Records and the governance baseline are in `%LOCALAPPDATA%\xagent`.
-  - It is available in every project, and takes precedence over this folder's project copy.
+  - The copy is available in every project.
+- **Agent-Lab** has had no installed copy and no project settings since Phase 4D (D159). It is the
+  development source: `src/external-agents`, `tools/`, `tests/`. Its `.runtime/` (ignored by Git) keeps
+  the pilot's runs, governance baseline and data authorisations. The tracked pilot marker
+  `xagent.pilot.json` makes the source adapter use that folder.
 
-  Details: architecture.md §12 and
-  [docs/test-reports/2026-12-20-phase-4b.md](docs/test-reports/2026-12-20-phase-4b.md); the update:
-  [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md) section 9.
-- **Project level, this folder only.** `tools/install.py --project .` copies `src/external-agents` to
-  `.claude/skills/external-agents/`, ignored by Git, with a hash manifest.
-  - **Installed:** 0.11.1, charter v8, every file equal to `xagent-v0.11.1` (D153; manifest in
-    [docs/pilot-closure.md](docs/pilot-closure.md)).
-  - **Kept** after Phase 4C (D154, D156). It is inactive while the user-level copy exists, and lacks G1
-    and the D-1 and D-2 corrections. Its removal is assessed in Phase 4D.
-- **Pilot records stay local.** The pilot's runs, its governance baseline and its data authorisations
-  are in `.runtime/` (pilot marker `xagent.pilot.json`; ignored by Git). Read them through the project
-  copy: `py -3.13 -I .claude/skills/external-agents/scripts/xagent.py list`.
+Details: architecture.md §12, and the reports for
+[Phase 4B](docs/test-reports/2026-12-20-phase-4b.md), the
+[0.11.3 update](docs/test-reports/2026-12-20-xagent-0.11.3.md) (section 9) and
+[Phase 4D](docs/test-reports/2026-12-20-phase-4d.md).
+
+**Update the user-level copy** (with the user's approval):
+1. Check that no xagent run, and no agy or Codex CLI process, is active. The tree must be clean, with
+   the commit to be installed checked out.
+2. `py -3.13 -I tools/install.py --user --dry-run`, then the same without `--dry-run`.
+3. `py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref <tag>`.
+   Expect `"ok": true` and the release's fingerprint.
+4. With the installed adapter, run `policy status` (expect `consistent`), `doctor codex` and
+   `doctor neon`.
+5. Record the update in the machine notes, then commit the deployment record separately from the
+   source change, as `991021d` did for 0.11.3.
+
+The manifest's `source` names the folder the installer ran from, so install from Agent-Lab's own
+checkout. Keep the installed version checked out there: SKILL.md §6 sends governance changes to that
+folder.
+
+**Verify an installed copy** against any commit or tag, without `.runtime`:
+
+```
+py -3.13 -I -B tools/verify_install.py --target <installed skill folder> --ref <commit or tag>
+```
+
+The verifier compares every managed file with the commit, reports changed, missing and unmanaged
+files, and prints the package fingerprint. It exits 0 only when everything matches. `--repo` names
+another checkout.
+
+**Roll back.**
+1. `git worktree add <folder> xagent-v0.11.2`.
+2. Run that worktree's `tools/install.py --user`, dry run first.
+3. Verify with `--ref xagent-v0.11.2`. Expect fingerprint `947c335f…`.
+4. Keep the worktree folder while that version is installed, since the manifest's `source` names it.
+
+Return with the update above; the settings and records need no change. To remove the user-level copy
+entirely, run `tools/install.py --user --uninstall`, then restore the settings (Phase 4B report,
+section 4).
+
+**Restore the retired project copy** (rarely needed). While the user-level copy exists it takes
+precedence ("personal over project"), so a project copy would be inactive.
+1. `git worktree add <folder> xagent-v0.11.1`.
+2. `py -3.13 -I <folder>/tools/install.py --project "$HOME/Agent-Lab"`, dry run first.
+3. Verify with `--target "$HOME/Agent-Lab/.claude/skills/external-agents" --ref xagent-v0.11.1`.
+   Expect fingerprint `da662be9…`.
+
+The retired project settings are in Git at `991021d:.claude/settings.json`.
+
+**Read the run history.**
+- **Runs since Phase 4B** are in `%LOCALAPPDATA%\xagent`. Use
+  `py -3.13 -I "$HOME/.claude/skills/external-agents/scripts/xagent.py" list --last 20`, then `show RUN_ID`
+  or `show RUN_ID --part response`.
+- **Pilot runs** (2026-12-16 to 2026-12-20) are in Agent-Lab's `.runtime/`. There are two routes:
+  - **the source adapter,** which finds the pilot marker:
+    `py -3.13 -I src/external-agents/scripts/xagent.py list --last 20`;
+  - **the installed adapter,** with the records home set for that one command:
+    `XAGENT_HOME="$PWD/.runtime" py -3.13 -I "$HOME/.claude/skills/external-agents/scripts/xagent.py" show RUN_ID`.
+
+  Neither route changes where new runs are recorded. Paths named in older records:
+  [docs/pilot-closure.md](docs/pilot-closure.md) §10.6.
+
+**Reproduce defect D-1 from Git alone.** This needs no `.runtime`. The fixture
+`tests/fixtures/d1-phase4c-neon-reply.md` is Neon's recorded Phase 4C reply, with the user name
+removed:
+
+```
+py -3.13 -I -B -m unittest discover -s tests -t . -p test_reply_fences.py -k Phase4CReplyTests -k test_recorded_phase_4c_reply_through_the_adapter
+```
+
+From 0.11.3 on, 4 tests pass. To see the defect, run the same command in a worktree of
+`xagent-v0.11.2` into which this test file and the fixture have been copied: 3 tests fail and 1 has
+an error. The Phase 4D report traces the run behind the fixture and lists what needs local evidence.
+
+**Check for personal paths** before committing or sharing. This is a local check, with no hook or
+service:
+- Git Bash: `n="$(basename "$HOME")"; git grep -n -I -i -F -e "$n" -e "${n// /-}"`
+- PowerShell: `$n = Split-Path $env:USERPROFILE -Leaf; git grep -n -I -i -F -e $n -e ($n -replace ' ','-')`
+
+For a staged change, replace `git grep` with `git diff --cached | grep` (Git Bash). The check finds
+the account name as it appears in paths. The Phase 4D report lists the known remaining occurrences,
+including one that a quoted line break splits.
 
 ## 13. Versions (2026-12-20)
 
 | Component | Version |
 |---|---|
-| xagent adapter / charter | 0.11.3 / v8 at user level (updated 2026-12-20, D158; 0.11.2 from Phase 4B before it); 0.11.1 / v8 at project level in Agent-Lab |
+| xagent adapter / charter | 0.11.3 / v8 at user level (updated 2026-12-20, D158; 0.11.2 from Phase 4B before it); no copy installed in Agent-Lab since Phase 4D (D159) |
 | Codex CLI | 0.178.0 (validated) |
 | Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised) |
 | Claude Code | 2.1.353 (VS Code extension); 2.1.332 (standalone) |
@@ -369,25 +454,34 @@ Machine-level installation records are kept outside the repository in
 ## 14. Working with the repository
 
 ```
+X="$HOME/.claude/skills/external-agents/scripts/xagent.py"             # the installed adapter
 py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (592 tests, about 9 min)
-py -3.13 -I tools/install.py --project .                               # reinstall after changing src/external-agents
-py -3.13 -I src/external-agents/scripts/xagent.py policy status        # governance consistency check
-py -3.13 -I src/external-agents/scripts/xagent.py doctor codex         # health check, no model call
+py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref xagent-v0.11.3
+py -3.13 -I "$X" policy status                                         # governance consistency check
+py -3.13 -I "$X" doctor codex                                          # health check, no model call
 ```
+
+A change to `src/external-agents` reaches the installed copy only through the update procedure of
+[§12](#12-installation-maintenance-and-recovery). There is no project-level reinstall any more. The
+source adapter in Agent-Lab reads the pilot's records home, not the deployment's.
 
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
-- **Branches and tags.** `permission-parity` is the working branch (0.7.0–0.11.3); `main` is at 0.6.0
-  until Phase 4D. Feature branches are merged with `--no-ff`; `xagent-0.11.2` and `xagent-0.11.3` were
-  fast-forwarded on the user's instruction (D155, D158). Local annotated tags: `xagent-v0.11.1`,
-  `agent-lab-pilot-baseline` (D153), `xagent-v0.11.2` (D155) and `xagent-v0.11.3` (D158). The private GitHub remote receives only what the user
-  authorises.
+- **Branches and tags.**
+  - `permission-parity` is the working branch (0.7.0–0.11.3).
+  - `main` was at 0.6.0 (`74c3ece`) until Phase 4D, when it was fast-forwarded locally to
+    `permission-parity` (D159).
+  - Feature branches are merged with `--no-ff`; `xagent-0.11.2` and `xagent-0.11.3` were fast-forwarded
+    on the user's instruction (D155, D158).
+  - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155) and
+    `xagent-v0.11.3` (D158). History is never rewritten and tags are never moved.
+  - The private GitHub remote receives only what the user authorises, by explicit refs.
 - **Kept out of Git:** runtime records, installed skill copies, the pilot's remaining evidence in
   `pilot/`, credentials and temporary files ([.gitignore](.gitignore)).
-- **Run history.** Every run's records are in `.runtime/runs/<date>/<run id>/`, indexed in
-  `.runtime/runs.jsonl`. To read them (no model call): `xagent.py list --last 20`, `xagent.py show
-  RUN_ID` or `show RUN_ID --part response`. Other locations, and how to resolve paths that older
-  records name: [docs/pilot-closure.md](docs/pilot-closure.md) §10.6.
+- **Run history.** Each run's records are in `runs/<date>/<run id>/` under its records home, indexed
+  in `runs.jsonl`: `%LOCALAPPDATA%\xagent` for runs since Phase 4B, and Agent-Lab's `.runtime/` for the
+  pilot. [§12](#12-installation-maintenance-and-recovery) explains how to read both. Other locations,
+  and paths that older records name: [docs/pilot-closure.md](docs/pilot-closure.md) §10.6.
 
 | Document | Contents |
 |---|---|
