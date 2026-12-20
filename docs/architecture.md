@@ -506,6 +506,11 @@ agent CLI (sandbox)                       xagent process (outside the sandbox)
   carry the request's SHA-256 and the broker's instance id; the client checks them and each image's
   hash, and deletes earlier images at its `--out` before submitting. A missing, stopped or silent
   broker (heartbeat older than 6 s) is reported at once (`no_broker`).
+- **Heartbeat on Windows (0.11.1).** The broker rewrites `broker.json` every second by replacing it.
+  Windows refuses that replace ("Access is denied") while another process has the file open, as the
+  agent's client does once a second while it waits for a result. Only that replace is tried again,
+  after pauses of 0.02, 0.05, 0.1 and 0.2 s; a render is never repeated. If every attempt fails, the
+  temporary file is removed and the run's `render.warnings` says so (at most 20 warnings a run).
 - **Records and attribution.** `render.jsonl` in the run folder; the result's `render` summary. The
   spool is ignored by Git (its own `.gitignore`) and by change attribution; previews the agent asks for
   are its files (`possible`).

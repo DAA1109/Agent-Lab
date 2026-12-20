@@ -45,6 +45,11 @@ GITIGNORE = ("# Temporary files of DCGG's render broker (xagent): never part of 
              "# Created and deleted by xagent for runs started with --render.\n*\n")
 CLIENT_SOURCE = Path(__file__).resolve().parent / "client.py"
 STALE_SPOOL_S = 3600.0
+# Pauses between attempts to replace broker.json (0.37 s in all, well inside HEARTBEAT_S). On Windows
+# the replace fails with "Access is denied" while another process has the file open: the agent's
+# client reads it once a second while it waits for a result (Phase 3A, reproduced). Only that one file
+# operation is repeated, never a render.
+REPLACE_PAUSES_S = (0.02, 0.05, 0.1, 0.2)
 
 
 def now_iso() -> str:
@@ -52,10 +57,26 @@ def now_iso() -> str:
     return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def write_atomic(path: Path, data: bytes) -> None:
+def write_atomic(path: Path, data: bytes, pauses: tuple[float, ...] = ()) -> None:
+    """Write data to a temporary file beside path, then replace path with it. With pauses, a replace
+    refused for a moment (PermissionError) is tried again after each pause; if the last attempt fails
+    too, the temporary file is removed and the error raised."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     tmp.write_bytes(data)
-    os.replace(tmp, path)
+    try:
+        for pause in pauses:
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                time.sleep(pause)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def ensure_spool_root(workspace: Path) -> Path:
@@ -184,7 +205,7 @@ class Broker:
                            "max_images": MAX_IMAGES, "viewport": [VIEWPORT_MIN, VIEWPORT_MAX],
                            "max_viewport_area": MAX_VIEWPORT_AREA, "max_image_side": MAX_IMAGE_SIDE,
                            "max_image_pixels": MAX_IMAGE_PIXELS}}
-        write_atomic(self.spool / "broker.json", json.dumps(beat, indent=1).encode("utf-8"))
+        write_atomic(self.spool / "broker.json", json.dumps(beat, indent=1).encode("utf-8"), REPLACE_PAUSES_S)
 
     def _heartbeat(self) -> None:
         while not self._stop.wait(HEARTBEAT_S):
@@ -193,7 +214,8 @@ class Broker:
             except OSError as exc:
                 with self._lock:
                     if len(self.warnings) < 20:
-                        self.warnings.append(f"the render broker could not write its heartbeat ({exc})")
+                        self.warnings.append(f"the render broker could not write its heartbeat after "
+                                             f"{len(REPLACE_PAUSES_S) + 1} attempts ({exc})")
 
     def _pending(self) -> list[Path]:
         try:
