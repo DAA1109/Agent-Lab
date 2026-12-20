@@ -1,4 +1,4 @@
-# xagent command-line interface (version 0.11.1)
+# xagent command-line interface (version 0.11.2)
 
 Run it as `py -3.13 -I <skill folder>/scripts/xagent.py <command> …`, from the Bash tool (Git Bash).
 Every command prints JSON on stdout in UTF-8 with `\n` line endings, except `show`, which prints the
@@ -35,9 +35,15 @@ run <agent> --brief-file PATH   Start a task in a new agent conversation.
 
 continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout S] [--label TEXT]
          [--usage-alert TOKENS] [--usage-limit TOKENS] [--usage-review TEXT] [--usage-approved TEXT]
-         [--render] [--background] [--dry-run]
+         [--workspace DIR] [--render] [--background] [--dry-run]
     Follow-up in the same agent conversation. Model, effort, access, workspace and extra directories
     are inherited (and checked again against the registry). --add-dir grants further directories from now on; the follow-up announces them.
+    Caller's project (0.11.2): the call must come from the run's workspace (its folder or a subfolder,
+    the same Git top level), or name that workspace with --workspace DIR, taken from the authorised
+    task, never copied from the run record. Otherwise, and when the current project cannot be
+    established, it is refused with workspace_mismatch (exit 2) before anything is launched or
+    written; a dry run is refused the same way. --workspace never moves a run to another workspace:
+    one that differs from the recorded workspace is refused too.
     Directories that Claude's settings (permissions.additionalDirectories) authorise now but did not
     when the task started are added and announced too, unless the task began with --no-inherit-dirs.
     --purpose tells the agent why the conversation continues:
@@ -57,9 +63,10 @@ continue <run-id> --brief-file PATH [--purpose P] [--add-dir DIR]... [--timeout 
     --render as for run; a continuation of a run that had a render broker gets one too (a new one).
 
 retry <run-id> [--timeout S] [--force] [--add-dir DIR]... [--usage-alert TOKENS] [--usage-limit TOKENS]
-      [--usage-review TEXT] [--usage-approved TEXT] [--render] [--background] [--dry-run]
+      [--usage-review TEXT] [--usage-approved TEXT] [--workspace DIR] [--render] [--background] [--dry-run]
     Run a failed invocation again with its original brief: in the same conversation if it has one
-    (purpose "retry", with the usage gate of continue), else as a fresh run. Directories as for continue: the run's own, --add-dir
+    (purpose "retry", with the usage gate of continue), else as a fresh run. The caller's project is
+    checked as for continue (--workspace likewise). Directories as for continue: the run's own, --add-dir
     (for example one granted to another agent of the task meanwhile) and new ones from Claude's settings. Refused when the run did not fail, when the failure is
     not marked retryable, or after a repeated_failure alert, unless --force (justify it).
 
@@ -208,7 +215,7 @@ Chosen in this order: `XAGENT_HOME`; a pilot marker `xagent.pilot.json` in a fol
 | 11 | needs input (paused, or a current blocking requirement) | 6 | agent CLI error (non-zero exit) |
 | 12 | policy review required, or a policy file unavailable | 7 | output unreadable (not the CLI's JSON or event stream) |
 | 13 | incomplete (task partial or not completed, or an empty reply) | 8 | agent reported failure; `render_failed` (`xagent render`) |
-| 1 | internal error | 2 | usage error |
+| 1 | internal error | 2 | usage error; `workspace_mismatch` (`continue` or `retry` from outside the run's project, 0.11.2) |
 | 3 | refused by the adapter's policy (including the usage gate: `usage_review_required`, `usage_approval_required`, and `xagent render` paths outside the authorised folders), or invalid registry or configuration | 130 | interrupted (Ctrl+C or Ctrl+Break) |
 
 Outcome precedence: failed > needs_input > incomplete > success_with_limitations > success.

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.11.2: deployment preparation, G1 and G3 (2026-12-20, branch `xagent-0.11.2` from `permission-parity` `06f16e7`; not merged, not tagged, not installed)
+
+Phase 4A follow-up authorised by the user: resolve gaps G1 and G3 of the Phase 4A report before the
+user-level installation. Details: [docs/test-reports/2026-12-20-xagent-0.11.2.md](docs/test-reports/2026-12-20-xagent-0.11.2.md),
+decision D154.
+
+- **G1: a run continues only in its own project.** `continue` and `retry` (foreground, `--background`
+  and `--dry-run` alike) now check the caller's project before anything else is launched or written.
+  A call from the run's workspace or a subfolder of it (the same Git top level) works as before. From
+  another project, a nested repository, a folder outside any repository, or when the current folder
+  cannot be established, the call is refused with `workspace_mismatch` (exit 2): nothing is launched,
+  and the run, its conversation and `runs.jsonl` are unchanged. The message names both places and how
+  to correct the request. A new `--workspace DIR` on both commands permits intentional cross-project
+  work: it must name the run's recorded workspace (compared case-insensitively on Windows, after
+  resolving), and a conflicting one is refused even from the run's own project, so a run never moves.
+  The check reuses the workspace resolution of `run` (now split into `git_top` and
+  `resolve_workspace`).
+- **G3: the permission guidance.** SKILL.md §3 no longer names the pilot's wildcard rule. When a
+  persistent Bash rule is needed, Claude asks for exactly
+  `Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)`, the skill's own `allowed-tools`
+  form, with the installed folder written out as Claude Code substitutes it, and never suggests a
+  wildcard path or another copy's rule. SKILL.md §3 also tells Claude how to handle
+  `workspace_mismatch`: work out the intended project, never copy the recorded path into
+  `--workspace`.
+- **Unchanged:** the charter (v8), the registry, the result schema `xagent.result/10`, the record
+  layout, `run`, `list` (G2: all projects, kept), the installer and Agent-Lab's settings.
+- **Verified:** 9 new offline tests (`tests/unit/test_workspace_guard.py`; 7 fail on 0.11.1), the full
+  offline suite, and an isolated user-level rehearsal of the candidate: install, integrity,
+  governance, G1 through the installed copy, rollback to 0.11.1 and forward again.
+
 ## 0.11.1: Phase 3A stabilisation (2026-12-20, branch `phase-3a-stabilisation`, merged into `permission-parity` as `b7eb6e7` and installed at project level in Phase 3B; tag `xagent-v0.11.1`)
 
 General-purpose infrastructure maintenance authorised by the user (Phase 3A). Branched from

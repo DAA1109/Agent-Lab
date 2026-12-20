@@ -145,6 +145,13 @@ def read_brief(path: Path) -> str:
     return text
 
 
+def git_top(folder: Path) -> Path | None:
+    """The Git top level of a folder, or None outside a repository (or without Git)."""
+    git = find_git()
+    top = git.run(["rev-parse", "--show-toplevel"], folder) if git else None
+    return Path(top.strip()).resolve() if top else None
+
+
 def resolve_workspace(arg: str | None) -> Path:
     if arg:
         path = Path(arg).expanduser()
@@ -152,9 +159,46 @@ def resolve_workspace(arg: str | None) -> Path:
             raise XagentError("usage_error", f"workspace is not a directory: {arg}")
         return path.resolve()
     cwd = Path.cwd()
-    git = find_git()
-    top = git.run(["rev-parse", "--show-toplevel"], cwd) if git else None
-    return Path(top.strip()).resolve() if top else cwd.resolve()
+    return git_top(cwd) or cwd.resolve()
+
+
+def same_folder(a: Path | None, b: Path | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
+def inside(child: Path, folder: Path) -> bool:
+    c, f = os.path.normcase(str(child)), os.path.normcase(str(folder)).rstrip("\\/")
+    return c == f or c.startswith(f + os.sep)
+
+
+def check_caller_workspace(recorded: Path, workspace_arg: str | None, run_id: str) -> None:
+    """G1 (0.11.2): continue and retry work only from the run's own project, or with --workspace naming
+    exactly the run's workspace. Checked before anything is launched or recorded, so a refusal leaves the
+    run and its conversation as they were. The workspace is never taken from the record to clear a
+    mismatch: an intentional call from elsewhere names it, from the task."""
+    fix = ("Run the command from that project (a subfolder is fine), or, if the task is authorised to work "
+           "there from here, pass --workspace with the project folder as the task names it, never copied "
+           "from the run record or from this message. For work in the current project, start a new run.")
+    if workspace_arg:
+        explicit = resolve_workspace(workspace_arg)
+        if not same_folder(explicit, recorded):
+            raise XagentError("workspace_mismatch", f"--workspace {explicit} is not the workspace of run {run_id} "
+                              f"({recorded}): a run continues only in its own workspace. Nothing was launched "
+                              "and the run is unchanged. " + fix)
+        return
+    try:
+        cwd = Path.cwd().resolve()
+        here, there = git_top(cwd), git_top(recorded)
+    except OSError as exc:
+        raise XagentError("workspace_mismatch", f"the current project could not be established ({exc}), so run "
+                          f"{run_id} ({recorded}) was not continued. Nothing was launched. " + fix) from None
+    if inside(cwd, recorded) and same_folder(here, there):
+        return
+    project = f"project {here}" if here else "a folder outside any Git repository"
+    raise XagentError("workspace_mismatch", f"run {run_id} belongs to {recorded}, but this call comes from {cwd} "
+                      f"({project}). Nothing was launched and the run is unchanged. " + fix)
 
 
 def resolve_dirs(dirs: list[str] | None) -> list[str]:

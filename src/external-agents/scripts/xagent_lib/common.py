@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.11.1"
+XAGENT_VERSION = "0.11.2"
 RESULT_SCHEMA = "xagent.result/10"
 
 IS_WINDOWS = os.name == "nt"
@@ -52,6 +52,7 @@ def process_exit(exit_code: int, mode: str) -> dict:
 ERROR_EXIT = {
     "internal_error": EXIT_INTERNAL,
     "usage_error": EXIT_USAGE,
+    "workspace_mismatch": EXIT_USAGE,         # continue/retry from outside the run's project (G1, 0.11.2)
     "policy_refused": EXIT_POLICY,
     "registry_invalid": EXIT_POLICY,
     "usage_review_required": EXIT_POLICY,     # past the review threshold without --usage-review

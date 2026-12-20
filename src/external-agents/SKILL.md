@@ -98,8 +98,8 @@ command line.
 | Command | Use |
 |---|---|
 | `run AGENT --brief-file B [--access read-only] [--model M] [--effort E] [--add-dir D] [--timeout S] [--label L] [--usage-alert TOKENS] [--usage-limit TOKENS] [--render] [--background]` | Start a task (new conversation); `AGENT` is `neon` or `codex` |
-| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-review "..."] [--usage-approved "..."] [--background]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved`. The two usage notes: section 5 |
-| `retry RUN_ID [--force] [--add-dir D] [--usage-review "..."] [--usage-approved "..."] [--background]` | Only after a failed run marked retryable; refused after a repeated failure |
+| `continue RUN_ID --brief-file B [--purpose P] [--add-dir D] [--usage-review "..."] [--usage-approved "..."] [--workspace W] [--background]` | Same conversation: `follow-up` (default), `requirement-resolved`, `permission-resolved`. The two usage notes: section 5. `--workspace`: below |
+| `retry RUN_ID [--force] [--add-dir D] [--usage-review "..."] [--usage-approved "..."] [--workspace W] [--background]` | Only after a failed run marked retryable; refused after a repeated failure |
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
 | `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
@@ -141,11 +141,22 @@ is at most 4096 pixels a side, scale included. A rendered image may reach a mode
 rendered (agy: at most 2000 pixels a side; Codex: 4K unreduced): for detail, capture the element to
 inspect. Details: [reference/adapter.md](reference/adapter.md), "Rendering".
 
+**A run continues in its own project.** `continue` and `retry` work only from the run's workspace
+(its project folder or a subfolder). From anywhere else the adapter refuses with exit `2`
+(`workspace_mismatch`) before launching anything, and the run stays unchanged. If the task you were
+given is authorised to continue that run from here, pass `--workspace` with that project's folder as
+the task names it. Never copy the recorded path from the run record or the refusal into
+`--workspace` to clear it: work out which project the task concerns, and for work in the current
+project start a new run.
+
 **Permission after a pause.** This skill's own permission for the adapter command lasts for the turn
 in which the skill was loaded. A background run that ends after that turn is handled in a new turn,
-where the command needs the settings rule `Bash(py -3.13 -I *external-agents/scripts/xagent.py*)`.
-If the command is refused there, do not work around it with another shell or command form: tell the
-user that the rule is missing and what is waiting.
+where the command needs a persistent settings rule. If the user wants one, ask for exactly this rule,
+for this installed adapter: `Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)`, the
+command form above with this skill's folder written out as shown (the same as `allowed-tools`). Never
+suggest a wildcard path or a rule for another copy of the skill. If the command is refused, do not
+work around it with another shell or command form: tell the user that the rule is missing and what
+is waiting.
 
 ## 4. Procedure
 

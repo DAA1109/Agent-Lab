@@ -23,7 +23,8 @@ from .config import ACCESS_LEVELS, checked_effort, coordination_limits, load_cha
 from .governance import find_git
 from .process import child_environment, resolve_executable
 from .runner import (
-    CONTINUE_PURPOSES, RunSpec, compatibility, execute, read_brief, resolve_dirs, resolve_workspace,
+    CONTINUE_PURPOSES, RunSpec, check_caller_workspace, compatibility, execute, read_brief, resolve_dirs,
+    resolve_workspace,
 )
 from .storage import (conversation_figure, labelled_conversations, load_result, run_dir_for, xagent_home,
                       xagent_home_with_source)
@@ -126,9 +127,11 @@ def merge_dirs(first: list[str], second: list[str]) -> list[str]:
     return out
 
 
-def parent_context(registry: dict, parent: dict, run_id: str) -> tuple[str, dict, Path, str | None]:
+def parent_context(registry: dict, parent: dict, run_id: str,
+                   workspace_arg: str | None = None) -> tuple[str, dict, Path, str | None]:
     """(agent, registry entry, workspace, reasoning effort) of a run to continue or retry: the
-    same model, effort and access, if they are still allowed."""
+    same model, effort and access, if they are still allowed, called from the run's own project
+    or with --workspace naming it (check_caller_workspace)."""
     agent = parent.get("agent")
     cfg = registry["agents"].get(agent)
     if cfg is None:
@@ -142,6 +145,7 @@ def parent_context(registry: dict, parent: dict, run_id: str) -> tuple[str, dict
     workspace = Path(parent["workspace"])
     if not workspace.is_dir():
         raise XagentError("usage_error", f"the parent run's workspace no longer exists: {workspace}")
+    check_caller_workspace(workspace.resolve(), workspace_arg, run_id)
     return agent, cfg, workspace, effort
 
 
@@ -274,8 +278,8 @@ def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_di
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool,
                       alert_tokens: int | None = None, limit_tokens: int | None = None,
                       review: str | None = None, approved: str | None = None, render: bool = False,
-                      mode: str = "standard") -> RunSpec:
-    agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"])
+                      mode: str = "standard", workspace_arg: str | None = None) -> RunSpec:
+    agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"], workspace_arg)
     alert, limit = usage_alert(alert_tokens, parent), usage_limit(limit_tokens, parent)
     gate = usage_gate(cfg, parent["conversation_id"], parent, alert, limit, review, approved, dry_run)
     add_dirs, new_dirs, inherited, setup_warnings = directories_now(parent, workspace, extra_dirs)
@@ -301,7 +305,7 @@ def cmd_continue(args: argparse.Namespace) -> int:
                              label=args.label, purpose=args.purpose, dry_run=args.dry_run,
                              alert_tokens=args.usage_alert, limit_tokens=args.usage_limit,
                              review=args.usage_review, approved=args.usage_approved, render=args.render,
-                             mode=exit_mode(args))
+                             mode=exit_mode(args), workspace_arg=args.workspace)
     return execute(spec, args.dry_run)
 
 
@@ -325,9 +329,10 @@ def cmd_retry(args: argparse.Namespace) -> int:
         spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                                  label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert,
                                  limit_tokens=args.usage_limit, review=args.usage_review,
-                                 approved=args.usage_approved, render=args.render, mode=exit_mode(args))
+                                 approved=args.usage_approved, render=args.render, mode=exit_mode(args),
+                                 workspace_arg=args.workspace)
     else:
-        agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id)
+        agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id, args.workspace)
         add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
         spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
                        timeout_s=checked_timeout(args.timeout, cfg), workspace=workspace, add_dirs=add_dirs,
@@ -626,6 +631,8 @@ BACKGROUND_HELP = ("background mode, for Claude Code's background tasks: the pro
                    "valid result and the agent's turn ended (success, success with limitations, needs input); "
                    "incomplete work, refusals and failures keep their non-zero codes. The result's exit_code, "
                    "outcome, requirements and limitations are unchanged: act on them")
+CALLER_WORKSPACE_HELP = ("only when calling from outside the run's project: that project's folder, as the authorised "
+                         "task names it. It must be the run's own workspace; a run never moves to another one")
 USAGE_ALERT_HELP = ("review threshold in threshold tokens (uncached input + output, native subagents included) for "
                     "this task's conversation, instead of the registry's conversation_threshold_tokens; kept by its "
                     "continuations and retries")
@@ -677,6 +684,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--purpose", choices=CONTINUE_PURPOSES, default="follow-up",
                    help="why the conversation continues; the agent is told (default: follow-up)")
     p.add_argument("--render", action="store_true", help=RENDER_HELP + " (kept from the parent run when it had one)")
+    p.add_argument("--workspace", help=CALLER_WORKSPACE_HELP)
     p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_continue)
@@ -693,6 +701,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--add-dir", action="append",
                    help="give the agent another directory as well, e.g. one granted to another agent in the "
                         "same task meanwhile (repeatable)")
+    p.add_argument("--workspace", help=CALLER_WORKSPACE_HELP)
     p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_retry)
