@@ -326,17 +326,25 @@ def device_size(width: int, height: int, scale: int) -> tuple[int, int]:
     return width * scale, height * scale
 
 
-def check_size(width: int, height: int, scale: int) -> None:
+def check_size(width: int, height: int, scale: int, capture: object = "viewport") -> None:
     """The viewport's bounds (D147): CSS sides and area, then the device pixels its image would have,
-    so that no scale or combination of sides exceeds MAX_IMAGE_SIDE or MAX_IMAGE_PIXELS."""
+    so that no scale or combination of sides exceeds MAX_IMAGE_SIDE or MAX_IMAGE_PIXELS. The bound
+    applies to the viewport whatever the capture; `capture` only words the hint (an element or canvas
+    capture is taken within the viewport, so it is no way round the bound)."""
     if width * height > MAX_VIEWPORT_AREA:
         raise RequestError("limit_exceeded", f"viewport {width}x{height} is {width * height:,} CSS pixels: at most "
                                              f"{MAX_VIEWPORT_AREA:,} (3840x2160 in either orientation)")
     dw, dh = device_size(width, height, scale)
     if dw > MAX_IMAGE_SIDE or dh > MAX_IMAGE_SIDE or dw * dh > MAX_IMAGE_PIXELS:
+        side = MAX_IMAGE_SIDE // scale
+        fit = f"use scale 1, or a viewport of at most {side}x{side} at scale {scale}"
+        if capture in ("element", "canvas"):
+            hint = f"{fit}: the {capture} is captured within the viewport, so the viewport must fit too"
+        else:
+            hint = f"{fit}; for detail at scale {scale}, capture an element within such a viewport"
         raise RequestError("limit_exceeded", f"viewport {width}x{height} at scale {scale} gives a {dw}x{dh} image: at "
                                              f"most {MAX_IMAGE_SIDE} pixels a side and {MAX_IMAGE_PIXELS:,} in all "
-                                             "(use scale 1, a smaller viewport, or an element capture)")
+                                             f"({hint})")
 
 
 def _int(value: object, what: str, low: int, high: int) -> int:
@@ -382,7 +390,7 @@ def validate(raw: object, *, workspace: Path, allowed_roots: list[Path], expecte
     scale = raw.get("scale", 1)
     if isinstance(scale, bool) or scale not in SCALES:
         raise RequestError("limit_exceeded", f"scale must be one of {', '.join(map(str, SCALES))}")
-    check_size(width, height, scale)
+    check_size(width, height, scale, raw.get("capture", "viewport"))
     wait_ms = _int(raw.get("wait_ms", DEFAULT_WAIT_MS), "wait_ms", 0, MAX_WAIT_MS)
     timeout_s = _int(raw.get("timeout_s", DEFAULT_TIMEOUT_S), "timeout_s", MIN_TIMEOUT_S, MAX_TIMEOUT_S)
     if wait_ms / 1000 >= timeout_s:

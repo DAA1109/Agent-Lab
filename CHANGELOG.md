@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.11.1: Phase 3A stabilisation (2026-12-20, branch `phase-3a-stabilisation`, not merged or installed)
+
+General-purpose infrastructure maintenance authorised by the user (Phase 3A). Branched from
+`permission-parity` (`a209a95`). Details: [docs/test-reports/2026-12-20-phase-3a.md](docs/test-reports/2026-12-20-phase-3a.md),
+decision D152.
+
+- **Render broker heartbeat on Windows** (R2-1; 19 warnings in round 5): the cause is reproduced.
+  Windows refuses to replace `broker.json` ("Access is denied") while another process has it open, and
+  the agent's client reads it once a second while it waits. Only that replace is now tried again,
+  after pauses of 0.02, 0.05, 0.1 and 0.2 s; a render is never repeated. A failure of every attempt
+  still appears in `render.warnings`, and the temporary file is removed. Limits, checks, isolation,
+  time limits and cleanup are unchanged.
+- **Refusal hint for an image above the ceiling** (R5-4): worded by capture type. An element or canvas
+  capture is taken within the viewport, so it is no longer offered as a way round the bound; the hint
+  names the largest viewport at the requested scale (2048 x 2048 at scale 2).
+- **Documented, not changed:** xagent never reads agy's per-invocation logs, so two agy processes
+  sharing one log (DCGG-Monitor Phase 2B) cannot affect a run's conversation, figures or attribution
+  (`reference/agents/neon.md`).
+- **Verified** (candidate commit `1a5ad70`): 549 offline tests; the broker browser probe; a heartbeat
+  stress against 0.11.0; an isolated project-level installation checked file by file against the
+  commit; and one live Neon call through it, which settled agy 1.6.1's checks 1 and 6. Check 4 stays
+  open and the registry is unchanged. Result schema `xagent.result/10` and the record layout are
+  unchanged.
+
 ## 0.11.0: background exit mode, read-only cache diagnostics (2026-12-19, branch `status-cache-maintenance`, merged into `permission-parity` and installed)
 
 Harness maintenance authorised by the user after the round 4 follow-up investigation (D140). Branched

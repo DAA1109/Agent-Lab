@@ -266,6 +266,24 @@ class RequestValidationTests(unittest.TestCase):
                     self.assertLessEqual(dw * dh, render_pkg.MAX_IMAGE_PIXELS, (w, h, scale))
                     self.assertLessEqual(w * h, render_pkg.MAX_VIEWPORT_AREA, (w, h, scale))
 
+    def test_the_hint_for_an_image_above_the_ceiling_fits_the_capture(self):
+        # R5-4: the bound applies to the viewport whatever the capture, so an element or canvas
+        # capture is never offered as a way round it; a viewport capture may be told to use one.
+        for capture, selector in (("element", "#office"), ("canvas", "canvas")):
+            e = self.refused("limit_exceeded", viewport=[2560, 1440], scale=2, capture=capture, selector=selector)
+            self.assertIn("5120x2880", e.message)
+            self.assertIn("at most 2048x2048 at scale 2", e.message)
+            self.assertIn(f"the {capture} is captured within the viewport", e.message)
+            self.assertNotIn("capture an element", e.message)
+        e = self.refused("limit_exceeded", viewport=[2560, 1440], scale=2)
+        self.assertIn("at most 2048x2048 at scale 2", e.message)
+        self.assertIn("capture an element within such a viewport", e.message)
+        # the suggested viewport is accepted at that scale, for every capture
+        for capture, selector in (("viewport", None), ("element", "#office"), ("canvas", "canvas")):
+            kw = {"selector": selector} if selector else {}
+            req = self.w.validate(base_request(viewport=[2048, 2048], scale=2, capture=capture, **kw))
+            self.assertEqual(req.viewport, (2048, 2048))
+
     def test_numbers_are_refused_before_any_path_is_resolved(self):
         with unittest.mock.patch.object(request, "real", side_effect=AssertionError("a path was resolved")):
             for kw in ({"viewport": [5000, 100]}, {"viewport": [3840, 2160], "scale": 2}, {"wait_ms": 99_999},
@@ -685,6 +703,85 @@ class SpoolTests(unittest.TestCase):
         self.assertFalse(profile.exists())
         b.stop()
         remove_tree(young)
+
+    # Heartbeat (Phase 3A, R2-1): on Windows, replacing broker.json is refused ("Access is denied")
+    # while another process has it open, as the agent's client does once a second while it waits.
+
+    def _hold_open(self, path: Path, seconds: float) -> threading.Thread:
+        handle = open(path, "rb")   # Python's own open: no delete sharing on Windows, like the client's read
+        def release():
+            time.sleep(seconds)
+            handle.close()
+        thread = threading.Thread(target=release)
+        thread.start()
+        self.addCleanup(lambda: (thread.join(10), handle.close()))
+        return thread
+
+    def _leftovers(self, b) -> list[str]:
+        return [p.name for p in b.spool.iterdir() if p.name.endswith(".tmp")]
+
+    @unittest.skipUnless(os.name == "nt", "the refused replace is Windows behaviour")
+    def test_a_heartbeat_refused_for_a_moment_is_written_on_a_later_attempt(self):
+        b = self.broker()
+        beat_file = b.spool / "broker.json"
+        with self.assertRaises(PermissionError):   # the condition itself, as seen in rounds 2 to 5
+            probe = beat_file.with_name("probe.tmp")
+            probe.write_bytes(b"{}")
+            holder = open(beat_file, "rb")
+            try:
+                os.replace(probe, beat_file)
+            finally:
+                holder.close()
+                probe.unlink(missing_ok=True)
+        before = json.loads(beat_file.read_text(encoding="utf-8"))["heartbeat_unix"]
+        self._hold_open(beat_file, 0.1)
+        time.sleep(0.01)
+        b._beat()                                   # no error: written once the reader has let go
+        self.assertGreater(json.loads(beat_file.read_text(encoding="utf-8"))["heartbeat_unix"], before)
+        self.assertEqual(self._leftovers(b), [])
+        self.assertEqual([w for w in b.warnings if "heartbeat" in w], [])
+
+    @unittest.skipUnless(os.name == "nt", "the refused replace is Windows behaviour")
+    def test_a_heartbeat_refused_throughout_stays_visible(self):
+        b = self.broker()
+        beat_file = b.spool / "broker.json"
+        total = sum(broker_mod.REPLACE_PAUSES_S)
+        holder = self._hold_open(beat_file, total + 2.5)
+        started = time.monotonic()
+        with self.assertRaises(PermissionError):
+            b._beat()
+        self.assertGreaterEqual(time.monotonic() - started, total * 0.9)   # bounded: the pauses, then up
+        self.assertLess(time.monotonic() - started, total + 1.0)
+        self.assertEqual(self._leftovers(b), [])
+        # the heartbeat thread reports it, and goes on once the file is free
+        self.assertTrue(wait_until(lambda: any("could not write its heartbeat after 5 attempts" in w
+                                               for w in b.warnings), 10), b.warnings)
+        holder.join(10)
+        mark = time.time()
+        self.assertTrue(wait_until(lambda: json.loads(beat_file.read_text(encoding="utf-8"))["heartbeat_unix"] > mark,
+                                   5))
+        self.assertEqual(self._leftovers(b), [])
+
+    def test_only_the_heartbeat_replace_is_repeated(self):
+        # Platform-independent: a refused replace is tried again after each pause, then raised; the
+        # render's own files (results, images) are written once, without pauses.
+        calls, slept = [], []
+        real_replace = os.replace
+        def refusing(src, dst):
+            calls.append(Path(dst).name)
+            if Path(dst).name == "broker.json" and len(calls) <= 2:
+                raise PermissionError(13, "Access is denied")
+            return real_replace(src, dst)
+        d = Path(tempfile.mkdtemp(dir=self.w.dir))
+        with unittest.mock.patch.object(broker_mod.os, "replace", refusing), \
+                unittest.mock.patch.object(broker_mod.time, "sleep", slept.append):
+            broker_mod.write_atomic(d / "broker.json", b"{}", broker_mod.REPLACE_PAUSES_S)
+            self.assertEqual((calls, slept), (["broker.json"] * 3, list(broker_mod.REPLACE_PAUSES_S[:2])))
+            calls.clear()
+            with self.assertRaises(PermissionError):
+                broker_mod.write_atomic(d / "broker.json", b"{}")   # no pauses given: one attempt
+            self.assertEqual(calls, ["broker.json"])
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["broker.json"])   # no temporary file left
 
 
 def set_created(path: Path, unix_time: float) -> None:

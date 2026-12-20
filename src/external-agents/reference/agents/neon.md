@@ -32,6 +32,12 @@ live tests, **documented** by agy, **assumed** (not verified).
   tools; if a command really is needed, run it yourself and pass on the result.
 - Each run is one turn; conversations continue with `continue` (observed). Usage is reported for the
   whole conversation; the adapter computes each run's own share (observed).
+- **Which conversation a run belongs to** comes from that agy process's own JSON envelope on its
+  stdout, which agy also writes at its own print timeout (observed: both timed-out runs of DCGG-Monitor
+  Phase 2B). Transcripts are then read by conversation id. The adapter never reads agy's
+  per-invocation logs (`log/*.log`, `cli.log`). Two agy processes started in the same second share one
+  such log and overwrite parts of each other's lines (observed twice in DCGG-Monitor Phase 2B); the
+  four runs concerned each recorded their own conversation (Phase 3A).
 - Threshold tokens (`token_accounting`, 0.9.0): `input_tokens` already excludes `cache_read_tokens`, so
   nothing is subtracted; `thinking_tokens` is taken to be part of `output_tokens` (agy documents
   neither; observed in 47 usage objects of 1.5.30–1.5.32: `total_tokens = input + output`, cache reads
