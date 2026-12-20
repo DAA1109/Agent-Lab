@@ -18,6 +18,11 @@ decision D152.
 - **Documented, not changed:** xagent never reads agy's per-invocation logs, so two agy processes
   sharing one log (DCGG-Monitor Phase 2B) cannot affect a run's conversation, figures or attribution
   (`reference/agents/neon.md`).
+- **Verified** (candidate commit `1a5ad70`): 549 offline tests; the broker browser probe; a heartbeat
+  stress against 0.11.0; an isolated project-level installation checked file by file against the
+  commit; and one live Neon call through it, which settled agy 1.6.1's checks 1 and 6. Check 4 stays
+  open and the registry is unchanged. Result schema `xagent.result/10` and the record layout are
+  unchanged.
 
 ## 0.11.0: background exit mode, read-only cache diagnostics (2026-12-19, branch `status-cache-maintenance`, merged into `permission-parity` and installed)
 
