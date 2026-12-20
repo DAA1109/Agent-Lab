@@ -1098,7 +1098,7 @@ alert('a dialog');
                   "from xagent_lib.render.browser import Browser; b = Browser((200, 200)); b.start(); "
                   "time.sleep(1.5); print(json.dumps({'pids': [p['pid'] for p in b.processes()], "
                   "'profile': str(b.profile)}), flush=True); time.sleep(120)")
-        owner = subprocess.Popen([sys.executable, "-I", "-c", script, str(Path(browser_mod.__file__).parents[2])],
+        owner = subprocess.Popen([sys.executable, "-I", "-B", "-c", script, str(Path(browser_mod.__file__).parents[2])],
                                  stdout=subprocess.PIPE)
         self.addCleanup(lambda: owner.poll() is None and owner.kill())
         state = json.loads(owner.stdout.readline())
