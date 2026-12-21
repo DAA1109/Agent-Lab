@@ -1,7 +1,7 @@
 # Architecture: Claude Code with external agents
 
-Status: adapter 0.11.3 with charter v8 (tag `xagent-v0.11.3`), installed at user level (section 12,
-D158); no copy installed in Agent-Lab since Phase 4D (D159). The sections below describe the design as
+Status: adapter 0.11.4 with charter v8 (tag `xagent-v0.11.4`), installed at user level (section 12,
+D166); no copy installed in Agent-Lab since Phase 4D (D159). The sections below describe the design as
 introduced; the render broker and H7 arrived in 0.10.0 (`ddcb449`).
 History: Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0,
 2026-12-17; change attribution 2 in 0.8.0; requirement timing and token accounting in 0.9.0. Governance policy: [governance.md](governance.md). Decisions and their evidence:
@@ -738,7 +738,10 @@ every functional check passed, and the reply-parser defect D-1 is corrected in 0
 ([test-reports/2026-12-20-xagent-0.11.3.md](test-reports/2026-12-20-xagent-0.11.3.md)). **0.11.3 replaced
 0.11.2 at user level on 2026-12-20** (tag `xagent-v0.11.3`, `332a63e`, fingerprint `e09ef57d…`; D158,
 that report's section 9), by the installer's update path; the settings, governance baseline and
-records were unchanged.
+records were unchanged. **0.11.4 replaced 0.11.3 on 2026-12-21** (tag `xagent-v0.11.4`, `e9d3705`,
+fingerprint `c1d3580f…`; D166, [test-reports/2026-12-21-xagent-0.11.4-deployment.md](test-reports/2026-12-21-xagent-0.11.4-deployment.md))
+by the same path, after a verified backup of the installed copy (R-INS-01); the settings, governance
+baseline and records were again unchanged.
 
 - **Install:** `py -3.13 -I tools/install.py --user` copies the skill to
   `~/.claude/skills/external-agents/` with a manifest. `--uninstall` removes exactly those files. A dry
@@ -787,13 +790,15 @@ records were unchanged.
   `--user`. A forward update is installed from Agent-Lab's main checkout of the maintained branch, so
   that the manifest's `source` stays `Agent-Lab\src\external-agents`. A rollback to an earlier
   version runs from a worktree of its tag, which must then be kept while that version is installed.
-  The installed files are checked against the tag with `tools/verify_install.py`. The step-by-step
-  procedures (update, verification, rollback, restoring the retired project copy, reading history)
-  are in README §12.
+  The installed files are checked against the tag with `tools/verify_install.py`. Until R-INS-01 is
+  corrected, the installed copy is first backed up outside `~/.claude/skills/` and the backup verified,
+  because the update path removes the installed copy before it moves the new one into place (0.11.4,
+  D166). The step-by-step procedures (update, verification, rollback, restoring the retired project
+  copy, reading history) are in README §12.
 - **Not included in v1:** MCP, ACP, plugins, hooks and external orchestration frameworks.
 
 **Production deployment requirements (user's decision, 2026-12-16; implemented by the Phase 4B
-installation above, partially verified in Phase 4C, updated to 0.11.3).**
+installation above, partially verified in Phase 4C, updated to 0.11.3 and then 0.11.4).**
 
 - Agent-Lab stays the permanent development, testing and maintenance environment of the
   orchestration infrastructure. Development, experiments and upgrades happen there, independently

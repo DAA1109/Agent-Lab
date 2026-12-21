@@ -13,19 +13,30 @@ governance rules. Software built *through* DCGG lives in separate projects with 
 repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor, built during
 the joint pilot ([§11](#11-pilot-history)).
 
-Status on 2026-12-20 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
-**xagent 0.11.3 is installed at user level** and accepted as operationally ready. The Phase 4D
-maintenance review and cleanup are done, the private GitHub checkpoint is pushed and G6 is verified.
-With that, the user closed the infrastructure development phase (D160; [docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)):
-- **Adapter and charter:** adapter 0.11.3 with charter v8, on branch `main` (tag
-  `xagent-v0.11.3`, `332a63e`; D156–D158).
+Status on 2026-12-21 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
+The Phase 4D maintenance review and cleanup are done, the private GitHub checkpoint is pushed and G6 is
+verified. With that, the user closed the infrastructure development phase on 2026-12-20 (D160;
+[docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)). **xagent 0.11.4
+is installed at user level** since 2026-12-21, after the first maintenance cycle that followed the
+Razer V0–V4 validation (D166)):
+- **Adapter and charter:** adapter 0.11.4 with charter v8, on branch `main` (tag
+  `xagent-v0.11.4`, `e9d3705`; D162–D166).
   - **User level:** 0.11.2 installed on 2026-12-20 (Phase 4B). Independently verified in Phase 4C,
     partially: every functional check passed, and one infrastructure defect, D-1 in the reply parser,
     needed correcting ([docs/test-reports/2026-12-20-phase-4c.md](docs/test-reports/2026-12-20-phase-4c.md)).
   - **0.11.3:** corrects D-1 and D-2 (code examples inside the Requirements section). Verified
     offline and in an isolated update rehearsal, then installed at user level on 2026-12-20 and
     verified (D158, [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md)
-    section 9).
+    section 9). The user accepted it as operationally ready.
+  - **0.11.4:** corrects R-RUN-01 (requirement tags in inline code) and R-RUN-02 (the text of the
+    denial warning), and makes the live render check pass only on positive evidence (R-TST-01, a test
+    only). The findings came from the Razer V0–V4 validation of 0.11.3
+    ([record](docs/test-reports/2026-12-20-razer-v0-v4.md)) and the Main PC engineering review
+    ([assessment](docs/assessments/2026-12-21-main-pc-engineering-review.md)), whose other findings
+    remain open. Released locally and installed at user level on 2026-12-21, after a verified backup of
+    0.11.3, and verified offline (D166,
+    [docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md)).
+    Not yet used in a live delegation; its Razer regression is pending.
   - **This folder:** no installed copy since Phase 4D. The 0.11.1 project copy and the pilot's project
     settings were retired (D159), so Agent-Lab uses the user-level copy like any other project. The
     pilot's run records stay in `.runtime/` ([§12](#12-installation-maintenance-and-recovery)).
@@ -35,7 +46,8 @@ With that, the user closed the infrastructure development phase (D160; [docs/tes
 - **`main`:** the working branch. It was at 0.6.0 (`74c3ece`) until Phase 4D, when it was
   fast-forwarded to `permission-parity`. `permission-parity` was then retired (D161).
 - **Private GitHub repository:** holds `main`, its default and only branch, and the four annotated
-  tags. Pushed on 2026-12-20 on the user's approval (D160, D161; Phase 4D report §12).
+  tags. Pushed on 2026-12-20 on the user's approval (D160, D161; Phase 4D report §12). The 0.11.4
+  commits, its deployment record and the tag `xagent-v0.11.4` are local and not yet pushed.
 
 **Status words used below:**
 - **implemented**: in the code;
@@ -347,11 +359,13 @@ Commands are for Git Bash, run from Agent-Lab, and make no model call. The insta
 verifier also run in PowerShell, with `$env:USERPROFILE` in place of `$HOME`. Call the adapter from
 Git Bash only ([§14](#14-working-with-the-repository)).
 
-**Installed state (2026-12-20).**
-- **User level** (Phase 4B; Phase 4C: partially verified; updated to 0.11.3 the same day).
+**Installed state (2026-12-21).**
+- **User level** (Phase 4B; Phase 4C: partially verified; updated to 0.11.3 the same day, and to
+  0.11.4 on 2026-12-21).
   - `tools/install.py --user` installed 0.11.2 (tag `xagent-v0.11.2`) in
     `~/.claude/skills/external-agents/`, with a hash manifest. It then updated that copy in place to
-    0.11.3: tag `xagent-v0.11.3`, 43 files, package fingerprint `e09ef57d…` (D158).
+    0.11.3: tag `xagent-v0.11.3`, 43 files, package fingerprint `e09ef57d…` (D158). On 2026-12-21 it
+    updated it to 0.11.4: tag `xagent-v0.11.4`, 43 files, package fingerprint `c1d3580f…` (D166).
   - The user settings allow `Skill(external-agents)` and the exact adapter rule (architecture.md §12).
   - Records and the governance baseline are in `%LOCALAPPDATA%\xagent`.
   - The copy is available in every project.
@@ -362,18 +376,25 @@ Git Bash only ([§14](#14-working-with-the-repository)).
 
 Details: architecture.md §12, and the reports for
 [Phase 4B](docs/test-reports/2026-12-20-phase-4b.md), the
-[0.11.3 update](docs/test-reports/2026-12-20-xagent-0.11.3.md) (section 9) and
-[Phase 4D](docs/test-reports/2026-12-20-phase-4d.md).
+[0.11.3 update](docs/test-reports/2026-12-20-xagent-0.11.3.md) (section 9),
+[Phase 4D](docs/test-reports/2026-12-20-phase-4d.md) and the
+[0.11.4 deployment](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md).
 
 **Update the user-level copy** (with the user's approval):
-1. Check that no xagent run, and no agy or Codex CLI process, is active. The tree must be clean, with
+1. **Back up the installed copy first**, until R-INS-01 is corrected: an update removes the installed
+   copy before it moves the new one into place, and a failure between the two leaves no skill
+   installed. Copy `~/.claude/skills/external-agents/` to a new dated folder outside
+   `~/.claude/skills/` (where Claude Code could load the copy as a second skill) and outside the
+   repository. Then verify it with `tools/verify_install.py --target <backup> --ref <installed tag>`.
+   Done for 0.11.4 (D166).
+2. Check that no xagent run, and no agy or Codex CLI process, is active. The tree must be clean, with
    the commit to be installed checked out.
-2. `py -3.13 -I tools/install.py --user --dry-run`, then the same without `--dry-run`.
-3. `py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref <tag>`.
+3. `py -3.13 -I tools/install.py --user --dry-run`, then the same without `--dry-run`.
+4. `py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref <tag>`.
    Expect `"ok": true` and the release's fingerprint.
-4. With the installed adapter, run `policy status` (expect `consistent`), `doctor codex` and
+5. With the installed adapter, run `policy status` (expect `consistent`), `doctor codex` and
    `doctor neon`.
-5. Record the update in the machine notes, then commit the deployment record separately from the
+6. Record the update in the machine notes, then commit the deployment record separately from the
    source change, as `991021d` did for 0.11.3.
 
 The manifest's `source` names the folder the installer ran from, so install from Agent-Lab's own
@@ -390,10 +411,13 @@ The verifier compares every managed file with the commit, reports changed, missi
 files, and prints the package fingerprint. It exits 0 only when everything matches. `--repo` names
 another checkout.
 
-**Roll back.**
-1. `git worktree add <folder> xagent-v0.11.2`.
-2. Run that worktree's `tools/install.py --user`, dry run first.
-3. Verify with `--ref xagent-v0.11.2`. Expect fingerprint `947c335f…`.
+**Roll back.** The previous version is 0.11.3 (fingerprint `e09ef57d…`); 0.11.2 before it was
+`947c335f…`. Either restore the verified 0.11.3 backup made before the 0.11.4 update, following its
+`README.txt` (D166; the 0.11.4 deployment record, section 5), or reinstall from the tag:
+1. `git worktree add <folder> xagent-v0.11.3`.
+2. Back up the installed copy (update step 1), then run that worktree's `tools/install.py --user`, dry
+   run first.
+3. Verify with `--ref xagent-v0.11.3`. Expect fingerprint `e09ef57d…`.
 4. Keep the worktree folder while that version is installed, since the manifest's `source` names it.
 
 Return with the update above; the settings and records need no change. To remove the user-level copy
@@ -447,7 +471,7 @@ including one that a quoted line break splits.
 
 | Component | Version |
 |---|---|
-| xagent adapter / charter | 0.11.3 / v8 at user level (updated 2026-12-20, D158; 0.11.2 from Phase 4B before it); no copy installed in Agent-Lab since Phase 4D (D159) |
+| xagent adapter / charter | 0.11.4 / v8 at user level (updated 2026-12-21, D166; 0.11.3 from 2026-12-20 before it, D158; 0.11.2 from Phase 4B); no copy installed in Agent-Lab since Phase 4D (D159) |
 | Codex CLI | 0.178.0 (validated) |
 | Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised) |
 | Claude Code | 2.1.353 (VS Code extension); 2.1.332 (standalone) |
@@ -462,8 +486,8 @@ Machine-level installation records are kept outside the repository in
 
 ```
 X="$HOME/.claude/skills/external-agents/scripts/xagent.py"             # the installed adapter
-py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (592 tests, about 9 min)
-py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref xagent-v0.11.3
+py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (662 tests, about 9 min)
+py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref xagent-v0.11.4
 py -3.13 -I "$X" policy status                                         # governance consistency check
 py -3.13 -I "$X" doctor codex                                          # health check, no model call
 ```
@@ -482,10 +506,11 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
   - **Retirement:** `permission-parity` was deleted locally and on GitHub on 2026-12-20, with no
     commit outside `main` (D161). Its whole history is in `main`. Earlier records keep its name as
     written.
-  - Feature branches are merged with `--no-ff`; `xagent-0.11.2` and `xagent-0.11.3` were fast-forwarded
-    on the user's instruction (D155, D158).
-  - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155) and
-    `xagent-v0.11.3` (D158). History is never rewritten and tags are never moved.
+  - Feature branches are merged with `--no-ff`; `xagent-0.11.2`, `xagent-0.11.3` and `xagent-0.11.4`
+    were fast-forwarded on the user's instruction (D155, D158, D166). `xagent-0.11.4` is kept locally.
+  - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155),
+    `xagent-v0.11.3` (D158) and `xagent-v0.11.4` (D166, local). History is never rewritten and tags are
+    never moved.
   - The private GitHub remote receives only what the user authorises, by explicit refs.
 - **Kept out of Git:** runtime records, installed skill copies, the pilot's remaining evidence in
   `pilot/`, credentials and temporary files ([.gitignore](.gitignore)).
@@ -503,4 +528,4 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
 | [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
 | [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
 | [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache |
-| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.3 |
+| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.4 |

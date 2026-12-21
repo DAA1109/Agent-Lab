@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (candidate, 2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`; not installed, tagged, merged or pushed)
+## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`; not pushed)
 
 The three planned items of the maintenance cycle that followed the Razer V0–V4 validation, each
 authorised by the user: findings R-RUN-01 (D162; Razer CI-7, N5), R-RUN-02 (D163; Razer X2, N3) and
@@ -10,6 +10,8 @@ The Razer evidence (which tested 0.11.3):
 [docs/test-reports/2026-12-20-razer-v0-v4.md](docs/test-reports/2026-12-20-razer-v0-v4.md).
 R-TST-01 and its live validation on the Main PC:
 [docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md](docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md).
+The local release and the user-level deployment, with a verified backup first (R-INS-01):
+[docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md).
 
 - **R-RUN-01: a requirement tag in inline code was not read.** The requirement parser accepted a tag
   bare or in bold (`**[blocking]**`, `__[blocking]__`), but not in inline code. Charter v8 itself writes
@@ -161,7 +163,7 @@ R-TST-01 and its live validation on the Main PC:
     Nothing in the default `.codex` and no process was left behind, and the spool and render folders
     were cleaned up.
 
-## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158); tag `xagent-v0.11.3` at `332a63e`)
+## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158), where 0.11.4 replaced it (D166); tag `xagent-v0.11.3` at `332a63e`)
 
 Phase 4C follow-up authorised by the user, correcting the reply-parser defect D-1 found in Phase 4C,
 and D-2, which the user's review of the first candidate (`09b6483`) asked to be established.

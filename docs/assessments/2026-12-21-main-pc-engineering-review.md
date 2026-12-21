@@ -14,6 +14,9 @@ setting.
 >   assessment, the Razer record and local evidence, and the folder was then to be removed (D165).
 > - **Open:** every other finding, the development programme (section 8) and decisions UD-1 to UD-10
 >   and UD-12 (section 10). UD-1 is settled only as far as the 0.11.4 items came first.
+> - **Later the same day (D166):** 0.11.4 was released locally (tag `xagent-v0.11.4`, `e9d3705`) and
+>   installed at user level on the Main PC, with a verified backup first (R-INS-01, still open). Its Razer
+>   regression (M1-E) is pending. R-DOC-01 stays open, deferred by the user.
 >
 > This is a consolidated, sanitised version of the review as written. The original is kept locally in
 > `.runtime/evidence/2026-12-21-main-pc-engineering-review/original/`. Changes from it: references to the
@@ -531,17 +534,17 @@ elsewhere; Low).
 | R-DEP-02 | No first-install governance procedure | Deployment gap / documentation | **P0** | Blocker | — | Open |
 | R-DEP-03 | Dedicated `.codex-cli`: no template, no verification | Deployment gap + diagnostic deficiency | **P0** | Blocker | Medium | Open |
 | R-DEP-04 | `codex-lab` outside the repository; xagent points to it | Deployment gap / architectural | **P0** | Blocker | Low | Open |
-| R-RUN-01 | Backticked requirement tags lose their meaning, including the pause | Confirmed defect | **P1** | — | High | **Corrected in the 0.11.4 candidate** (D162) |
-| R-TST-01 | Live render check passes without its reference data | Confirmed defect (test) | **P1** | — | (release integrity) | **Corrected in the 0.11.4 candidate** (D164); Razer regression pending |
+| R-RUN-01 | Backticked requirement tags lose their meaning, including the pause | Confirmed defect | **P1** | — | High | **Corrected in the 0.11.4 candidate** (D162); released and installed on the Main PC (D166) |
+| R-TST-01 | Live render check passes without its reference data | Confirmed defect (test) | **P1** | — | (release integrity) | **Corrected in the 0.11.4 candidate** (D164); released in 0.11.4 (D166); Razer regression pending |
 | R-DEP-05 | Codex install side effects and package-store layout undocumented | Deployment gap / governance | **P1** | Degrades | Low | Open |
-| R-RUN-02 | "No requirement" warning when only future requirements exist | Confirmed defect (wording) | P2 | — | Medium | **Corrected in the 0.11.4 candidate** (D163) |
+| R-RUN-02 | "No requirement" warning when only future requirements exist | Confirmed defect (wording) | P2 | — | Medium | **Corrected in the 0.11.4 candidate** (D163); released and installed on the Main PC (D166) |
 | R-RUN-03 | A refused Codex file change looks like `change_failed` | Provider-native + diagnostic | P2 | — | Medium | Open |
 | R-RUN-04 | Exit 10 routine; reasons not categorised; recurring interpreter warning unexplained | Observability / suspected defect | P2 | — | Low | Open |
 | R-GOV-01 | Writes outside the approved roots are not reported | Governance / observability | P2 | — | Medium | Open |
 | R-GOV-02 | Claude analyst outside xagent's controls in peer assignments | Governance | P2 | — | Medium | Open |
 | R-VER-01 | Registry baselines lag installed CLIs; no promotion procedure | Validation gap | P2 | Degrades | Low | Open |
 | R-VER-02 | No binary identity check or record | Observability | P2 | — | Low | Open |
-| R-INS-01 | Installer update can leave no installed skill | Confirmed defect | P2 | Degrades | — | Open |
+| R-INS-01 | Installer update can leave no installed skill | Confirmed defect | P2 | Degrades | — | Open; the 0.11.4 update worked around it with a verified backup (D166) |
 | R-ACC-02 | Claude cache creation and coordination overhead: no convention | Accounting design | P2 | — | Low | Open (user decision) |
 | R-VAL-01 | Safety paths untested on Razer | Validation coverage gap | P2 | — | — | Open |
 | R-ACC-01 | Known accounting exclusions not discoverable | Documentation | P3 | — | Low | Open (D144, D149 stand) |
@@ -734,7 +737,7 @@ regression after the next release (section 8.5). Depends on R-RUN-01 (done in th
 
 | Group | Resolves | Note |
 |---|---|---|
-| G-Signals (one release) | R-RUN-01, R-RUN-02, R-TST-01, part of R-DOC-01 | Offline only. **Done as the 0.11.4 candidate, except R-DOC-01** |
+| G-Signals (one release) | R-RUN-01, R-RUN-02, R-TST-01, part of R-DOC-01 | Offline only. **Done as the 0.11.4 candidate, except R-DOC-01**; released and installed on the Main PC (D166) |
 | G-Deploy (guide, examples, launcher source) | R-DEP-01 to R-DEP-05, R-INS-01, R-OPS-02 | Mostly documentation and tools |
 | G-Doctor (driver health) | R-DEP-03 (verification), R-VER-02 | One change to the Codex health check, with agy parity for identity |
 | G-Observe | R-GOV-01, R-RUN-03, R-RUN-04, R-GOV-04 | Result-schema additions; shared replay fixtures |
@@ -793,7 +796,7 @@ mid-run usage readings, general version management (D103), G2 and O-1 (D160).
 | Phase | Content | Version | Testing | Closure | Status |
 |---|---|---|---|---|---|
 | M1-0 Decisions | Section 10; relocate the review folder (R-REPO-01) | — | — | Decisions recorded | UD-11 settled (D165); others open |
-| M1-A Signal and test correctness | R-RUN-01, R-RUN-02, R-TST-01, R-DOC-01 | 0.11.4 | Offline suite and new tests; the live render check once on the Main PC | New tests and the full suite pass; installed on the Main PC and verified by fingerprint; `policy status` `consistent` with the charter unchanged | **Candidate committed** without R-DOC-01 (D162–D164); live render check done; installation and release pending |
+| M1-A Signal and test correctness | R-RUN-01, R-RUN-02, R-TST-01, R-DOC-01 | 0.11.4 | Offline suite and new tests; the live render check once on the Main PC | New tests and the full suite pass; installed on the Main PC and verified by fingerprint; `policy status` `consistent` with the charter unchanged | **Candidate committed** without R-DOC-01 (D162–D164); live render check done. **Released and installed on the Main PC** (D166): fingerprint verified, `policy status` consistent, charter unchanged. R-DOC-01 deferred by the user |
 | M1-B Deployment contract | Guide; `examples/codex-cli/`; `tools/codex-lab/`; driver health checks; remediation text; R-INS-01; R-OPS-02; README §12/§13; `architecture.md` §12 | 0.12.0 | Offline fixtures; launcher argument matrix; live `doctor` on the Main PC (no model call) | All four P0s pass the fresh-profile rehearsal; Main PC upgraded with a working backup | Not started |
 | M1-C Observability | R-GOV-01, R-RUN-03, R-RUN-04, R-GOV-04 | 0.13.0 or 0.12.x | Replay fixtures; one authorised live disposable test per provider | Out-of-scope writes reported; reasons grouped | Not started |
 | M1-D Compatibility baselines | R-VER-01: agy 1.6.1 (Main PC), Codex 0.179.0 if adopted | Registry commit only | The registry's checks, live with authorisation | A test report per version; registry diff limited to the version lists | Not started |
