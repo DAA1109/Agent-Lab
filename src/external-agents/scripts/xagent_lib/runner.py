@@ -24,7 +24,8 @@ from .common import (
 )
 from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
 from .diagnostics import (
-    REQUIRED_SECTIONS, heuristic_findings, is_current, meaningful, parse_requirements, parse_status,
+    REQUIREMENT_SECTIONS, REQUIRED_SECTIONS, heuristic_findings, is_current, meaningful, parse_requirements,
+    parse_status,
     requirement_summary, split_sections, suspect_cause,
 )
 from . import cache, concurrency, tokens
@@ -299,6 +300,26 @@ def reply_warnings(sections: dict, task_status: str | None, status_detail: str |
                         "them in a later stage, they are future requirements: confirm with the agent when "
                         "unclear. xagent does not reclassify them")
     return warnings
+
+
+def denial_warning(response: str | None, sections: dict, requirements: list[dict]) -> str:
+    """The warning for denied or blocked actions that no current requirement answers.
+
+    The caller decides when it applies (no error, a permission limitation, no current requirement).
+    It says what xagent found and claims no more (0.11.4, R-RUN-02): without a reply, or without a
+    Requirements (or Infrastructure requests) section, xagent could read no requirement, which does
+    not show that the agent has none. Requirements for a later stage are counted, not suppressed:
+    a current need may be mis-tagged as future.
+    """
+    if response is None or not response.strip():
+        found = "the agent returned no reply, so xagent could read no requirement"
+    elif not any(s in sections for s in REQUIREMENT_SECTIONS):
+        found = "the reply has no Requirements section, so xagent could read no requirement"
+    elif requirements:   # none is current (the caller's condition), so all are for a later stage
+        found = f"the agent reported {len(requirements)} requirement(s) for a later stage and none for the current task"
+    else:
+        found = "the agent reported no requirement"
+    return f"denied or blocked actions were detected but {found}; check whether the result relies on a workaround"
 
 
 def denial_stop_requirement(denied: list[str], limitations: list[dict]) -> dict:
@@ -794,6 +815,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
                                 "(for example, stopped by a timeout)")
 
     task_status, requirements, handovers, report_files, report_commands = None, [], [], "", ""
+    sections: dict = {}
     if response is not None:
         sections, prose = split_sections(response)
         self_reported = meaningful(sections.get("Limitations"))
@@ -842,8 +864,7 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
 
     if error is None and not any(is_current(r) for r in requirements) \
             and any(l["kind"] == "permission" for l in limitations):
-        warnings.append("denied or blocked actions were detected but the agent reported no requirement; "
-                        "check whether the result relies on a workaround")
+        warnings.append(denial_warning(response, sections, requirements))
     outcome, exit_code, reasons = decide_outcome(error, task_status, requirements, limitations)
     error_dict = None
     if error is not None:

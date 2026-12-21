@@ -403,8 +403,10 @@ A denial by an explicit deny rule does not end the turn (H9).
 | `workspace_evidence` | The Git snapshots in section 5 | Structured |
 
 If the transcript can't be found, the result carries a warning saying that denied steps and the model
-could not be verified. If denied or blocked actions are found but Neon reported no requirement, a
-warning says to check whether the result relies on a workaround.
+could not be verified. If denied or blocked actions are found but there is no requirement for the
+current task, a warning says to check whether the result relies on a workaround. It says what xagent
+found: no reply, no Requirements section, only requirements for a later stage (with their number), or
+none reported (0.11.4).
 
 **Outcome precedence:** `failed` > `needs_input` (exit 11) > `success_with_limitations` (exit 10) >
 `success` (exit 0). `outcome_reasons` explains every outcome other than `success`.

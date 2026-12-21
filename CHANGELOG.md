@@ -1,12 +1,14 @@
 # Changelog
 
-## 0.11.4: requirement tags in inline code (candidate, 2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`; not installed, tagged, merged or pushed)
+## 0.11.4: requirement tags in inline code; what the denial warning says (candidate, 2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`; not installed, tagged, merged or pushed)
 
-First item of the maintenance cycle that followed the Razer V0–V4 validation, authorised by the user
-(D162): finding R-RUN-01 of the Main PC independent engineering review (Razer CI-7, N5).
+The first two items of the maintenance cycle that followed the Razer V0–V4 validation, each authorised
+by the user: findings R-RUN-01 (D162; Razer CI-7, N5) and R-RUN-02 (D163; Razer X2, N3) of the Main PC
+independent engineering review.
 
-- **Defect.** The requirement parser accepted a tag bare or in bold (`**[blocking]**`, `__[blocking]__`),
-  but not in inline code. Charter v8 itself writes the formats as inline code, and agents copy it.
+- **R-RUN-01: a requirement tag in inline code was not read.** The requirement parser accepted a tag
+  bare or in bold (`**[blocking]**`, `__[blocking]__`), but not in inline code. Charter v8 itself writes
+  the formats as inline code, and agents copy it.
   - An item such as ``- `[blocking, current]` the source PDF is unreadable`` therefore had no tag. It
     was recorded as an unspecified, current requirement, which gives exit 10 (success with limitations).
   - A genuine current blocker in that form gave exit 10 instead of 11 (needs input), unless the agent
@@ -27,7 +29,7 @@ First item of the maintenance cycle that followed the Razer V0–V4 validation, 
   - where a tag is read: only at the start of a list item's own text, never from fenced code, a
     continuation line or the middle of a sentence (0.11.3, D-2);
   - the charter (v8), the requirement semantics, the exit codes, the result schema `xagent.result/10`,
-    the registry, SKILL.md, the installer and every other module;
+    the registry, SKILL.md, the installer and every other module of this item;
   - existing records, which are not re-parsed.
 - **Tests:** `tests/unit/test_code_tags.py`, 23 tests.
   - On 0.11.3: 15 fail (54 failing assertions, counting sub-cases) and 8 pass. The 8 are the
@@ -36,11 +38,54 @@ First item of the maintenance cycle that followed the Razer V0–V4 validation, 
   - Reproduced through the adapter for both providers: a backticked current blocker exited 10, and
     the N5 form exited 10 instead of 0.
   - On the candidate: all 23 pass.
-  - Full offline suite on the candidate: 615 tests OK, 1 skipped. The skip is the symbolic-link
-    test, which needs a Windows privilege. There is one `ResourceWarning`, an unclosed file in an Edge
-    render test.
+  - Full offline suite on the R-RUN-01 commit (`db465e6`): 615 tests OK, 1 skipped. The skip is the
+    symbolic-link test, which needs a Windows privilege. There is one `ResourceWarning`, an unclosed
+    file in an Edge render test.
   - The same suite on `3ef2e96`, with the new file added: 54 failures, all in the new file, and the
     same skip and warning.
+- **R-RUN-02: the denial warning claimed more than xagent had found.** When the adapter finds a denied
+  or blocked action (a `permission` limitation) and the reply gives no requirement for the current task,
+  the result carries a warning to check whether the result relies on a workaround. Its text always said
+  "the agent reported no requirement", which was not what xagent had found when:
+  - the agent listed requirements, but only for a later stage (Razer X2, N3). Claude could suspect that
+    a denial had been silently worked around, although the agent had recorded what it needs;
+  - the reply had no Requirements section (for example, in a run without the charter), or there was no
+    reply text at all. xagent could then read no requirement, which does not show that the agent has none.
+- **Correction** (new `runner.denial_warning`, called where the warning was built). The text says what
+  xagent found:
+  - no reply text: "… but the agent returned no reply, so xagent could read no requirement; …";
+  - no Requirements or Infrastructure requests section: "… but the reply has no Requirements section, so
+    xagent could read no requirement; …";
+  - only requirements for a later stage: "… but the agent reported 2 requirement(s) for a later stage and
+    none for the current task; …". They are counted, and the warning is not suppressed, because a current
+    need may be mis-tagged as future;
+  - otherwise (the section says none, or lists only handovers or a fenced example): the 0.11.3 text,
+    "… but the agent reported no requirement; …".
+
+  Every form ends "check whether the result relies on a workaround".
+- **Unchanged:**
+  - when the warning appears: no error, a permission limitation and no current requirement. So there is
+    none when a current requirement exists (current only, or current and future), and none without a
+    denial;
+  - the requirement records, handovers, limitations, outcome and exit code;
+  - an agy turn ended by a denial without a reply, which still records a current blocking requirement
+    (exit 11) instead of the warning;
+  - the charter (v8), the requirement semantics, the exit codes, the result schema `xagent.result/10`, the
+    registry, SKILL.md and the installer.
+- **Tests:** `tests/unit/test_denial_warning.py`, 22 tests. For them, the fake CLIs' denial scenarios
+  (`declined`, `transcript_denied`) take an exact reply when `FAKE_CODEX_RESPONSE_FILE` or
+  `FAKE_AGY_RESPONSE_FILE` is set.
+  - On `db465e6`: 4 end-to-end tests fail, with 7 failing assertions counting both providers: only future
+    requirements; no Requirements section, with and without the charter; Codex with no reply. Each shows
+    the old text. The 8 tests of the new function fail with an error, because it does not exist yet. The
+    other 10 pass: the records and outcomes; current, mixed and untagged requirements; handovers; agy's
+    turn ended by a denial; no denial.
+  - On the candidate: all 22 pass.
+  - Full offline suite on the candidate: 637 tests OK, 1 skipped (the same symbolic-link test), and the
+    same `ResourceWarning` in the same Edge render test. The 23 R-RUN-01 tests pass.
+  - The same suite on `db465e6`, with the new file and the two fake changes added: 7 failures and
+    8 errors, all in the new file, and the same skip and warning. Every other test passes, including
+    those that use the changed fakes.
 
 ## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158); tag `xagent-v0.11.3` at `332a63e`)
 

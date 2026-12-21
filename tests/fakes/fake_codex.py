@@ -22,7 +22,8 @@ Other environment variables:
   FAKE_CODEX_PID_FILE   file that receives "<own pid> [<child pid>]" (process scenarios)
   FAKE_CODEX_STARTED_FILE  file written when exec starts (the adapter's "before" snapshot is taken)
   FAKE_CODEX_PLAN       scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
-  FAKE_CODEX_RESPONSE_FILE  scenario "response_file": a UTF-8 file whose text is the reply
+  FAKE_CODEX_RESPONSE_FILE  scenario "response_file": a UTF-8 file whose text is the reply; also
+                        scenario "declined", if set (a declined action and an exact reply, 0.11.4)
 """
 
 from __future__ import annotations
@@ -446,6 +447,8 @@ def main() -> int:
         if scenario == "declined_with_requirement":
             response = reply(status="paused: the task needs a commit.",
                              requirements="- [blocking] Commit the work: my commit was declined.")
+        elif os.environ.get("FAKE_CODEX_RESPONSE_FILE"):  # R-RUN-02 tests (0.11.4)
+            response = Path(os.environ["FAKE_CODEX_RESPONSE_FILE"]).read_text(encoding="utf-8")
     elif scenario == "sandbox_blocked":
         s.command(ps("Set-Content C:\\outside\\x.txt 1"), status="failed",
                   output="Set-Content: Access to the path 'C:\\outside\\x.txt' is denied.\n", exit_code=1)
