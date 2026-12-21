@@ -197,8 +197,16 @@ _SEVERITY_RE = re.compile(r"^(?:\*\*|__)?[\[(]?[ \t]*(blocking|quality(?:[- ]imp
                           r"(?:\*\*|__)?[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$", re.I | re.S)
 # A bracketed tag with an importance and a timing, in either order, e.g. "[blocking, future]",
 # "[future blocking]", "[quality: current]", "[blocking:next-stage]" (charter v8).
-_TAG_RE = re.compile(r"^(?:\*\*|__)?[\[(][ \t]*([A-Za-z][A-Za-z \t,/:;+-]*?)[ \t]*[\])](?:\*\*|__)?"
-                     r"[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$", re.S)
+# The tag may be bare, in bold (** or __), or in inline code: one pair of single backticks around
+# exactly the bracketed tag, as charter v8 itself writes the formats ("`[blocking, current]`";
+# 0.11.4, engineering review R-RUN-01, Razer N5). A tag opened with a backtick must close with a
+# backtick that no other follows, so a lone, doubled or mismatched backtick, or a code span that also
+# holds the item's text, leaves the item untagged, which counts as current. The bare form without
+# brackets (_SEVERITY_RE) is not accepted in backticks: `blocking` is also an ordinary identifier.
+_TAG_RE = re.compile(r"^(?:(?P<code>`)|\*\*|__)?"
+                     r"[\[(][ \t]*(?P<words>[A-Za-z][A-Za-z \t,/:;+-]*?)[ \t]*[\])]"
+                     r"(?(code)`(?!`)|(?:\*\*|__)?)"
+                     r"[ \t]*[:\-\u2013\u2014]?[ \t]*(?P<text>.*)$", re.S)
 _TAG_PHRASES = [(re.compile(r"quality[- ]impacting"), "quality"),
                 (re.compile(r"(?:next|later|subsequent)[- ]?(?:stage|phase|task)s?"), "future")]
 IMPORTANCE_WORDS = {"blocking": "blocking", "quality": "quality", "optional": "optional", "handover": "handover"}
@@ -234,7 +242,7 @@ def parse_tag(item: str) -> dict | None:
     """
     m = _TAG_RE.match(item)
     if m:
-        words_text = m.group(1).lower()
+        words_text = m.group("words").lower()
         for rx, word in _TAG_PHRASES:
             words_text = rx.sub(word, words_text)
         words = [w for w in re.split(r"[^a-z]+", words_text) if w]
@@ -244,7 +252,7 @@ def parse_tag(item: str) -> dict | None:
             timings = {TIMING_WORDS[w] for w in words if w in TIMING_WORDS}
             out = {"severity": importances[0] if importances else "unspecified",
                    "timing": "current" if "current" in timings or not timings else "future",
-                   "timing_basis": "tag" if timings else "default", "text": m.group(2)}
+                   "timing_basis": "tag" if timings else "default", "text": m.group("text")}
             notes = []
             if len(importances) > 1:
                 notes.append(f"the tag names {' and '.join(importances)}: counted as {importances[0]}")
@@ -260,7 +268,7 @@ def parse_tag(item: str) -> dict | None:
                                  key=IMPORTANCE_ORDER.index)
             unknown = sorted({w for w in words if w not in IMPORTANCE_WORDS and w not in TIMING_WORDS})
             return {"severity": importances[0], "timing": "current", "timing_basis": "default",
-                    "text": m.group(2),
+                    "text": m.group("text"),
                     "tag_note": f"unrecognised word(s) in the tag ({', '.join(unknown)}): counted as "
                                 f"{importances[0]}, current"}
     m = _SEVERITY_RE.match(item)

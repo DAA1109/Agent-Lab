@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.11.4: requirement tags in inline code (candidate, 2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`; not installed, tagged, merged or pushed)
+
+First item of the maintenance cycle that followed the Razer V0–V4 validation, authorised by the user
+(D162): finding R-RUN-01 of the Main PC independent engineering review (Razer CI-7, N5).
+
+- **Defect.** The requirement parser accepted a tag bare or in bold (`**[blocking]**`, `__[blocking]__`),
+  but not in inline code. Charter v8 itself writes the formats as inline code, and agents copy it.
+  - An item such as ``- `[blocking, current]` the source PDF is unreadable`` therefore had no tag. It
+    was recorded as an unspecified, current requirement, which gives exit 10 (success with limitations).
+  - A genuine current blocker in that form gave exit 10 instead of 11 (needs input), unless the agent
+    also reported its task as paused.
+  - Razer N5: four `` `[blocking, future]` `` items were read as unspecified and current, so the run
+    ended with exit 10 instead of 0. The V4 briefs had to tell every agent not to put backticks around
+    the tag.
+  - Both providers were exposed, because the parser is shared. The defect predates 0.11.3.
+- **Correction** (`diagnostics._TAG_RE`, read by `parse_tag`):
+  - a tag may also be wrapped in one pair of single backticks around exactly the bracketed tag, for
+    every importance, timing and spelling the parser already accepted;
+  - a tag opened with a backtick must close with a backtick that no other follows, so a lone, doubled
+    or mismatched backtick, spaces inside the code span, or a code span that also holds the item's
+    text, leaves the item untagged. An untagged item counts as current, as before.
+- **Unchanged:**
+  - the bare form without brackets (`_SEVERITY_RE`, e.g. `blocking: ...`), which is not accepted in
+    backticks, because `blocking` is also an ordinary identifier;
+  - where a tag is read: only at the start of a list item's own text, never from fenced code, a
+    continuation line or the middle of a sentence (0.11.3, D-2);
+  - the charter (v8), the requirement semantics, the exit codes, the result schema `xagent.result/10`,
+    the registry, SKILL.md, the installer and every other module;
+  - existing records, which are not re-parsed.
+- **Tests:** `tests/unit/test_code_tags.py`, 23 tests.
+  - On 0.11.3: 15 fail (54 failing assertions, counting sub-cases) and 8 pass. The 8 are the
+    safeguards (malformed backticks, fenced and quoted examples, explanatory text), which must hold
+    both before and after.
+  - Reproduced through the adapter for both providers: a backticked current blocker exited 10, and
+    the N5 form exited 10 instead of 0.
+  - On the candidate: all 23 pass.
+  - Full offline suite on the candidate: 615 tests OK, 1 skipped. The skip is the symbolic-link
+    test, which needs a Windows privilege. There is one `ResourceWarning`, an unclosed file in an Edge
+    render test.
+  - The same suite on `3ef2e96`, with the new file added: 54 failures, all in the new file, and the
+    same skip and warning.
+
 ## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158); tag `xagent-v0.11.3` at `332a63e`)
 
 Phase 4C follow-up authorised by the user, correcting the reply-parser defect D-1 found in Phase 4C,
