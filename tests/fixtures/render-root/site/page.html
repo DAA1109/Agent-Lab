@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>xagent render-check fixture</title>
+<!-- The render-check fixture (xagent 0.11.4, R-TST-01): served through --root from this folder. The
+     drawing is in swatches.js, a second file served from the same root; its expected output is in
+     ../expected.json. The decoy canvas is outside the selector #swatches canvas, so it is never captured. -->
+<script src="swatches.js" defer></script>
+</head>
+<body>
+<div id="swatches">
+<canvas id="swatch-a" width="16" height="8"></canvas>
+<canvas id="swatch-b" width="12" height="12"></canvas>
+<canvas id="swatch-c" width="9" height="5"></canvas>
+</div>
+<canvas id="decoy" width="6" height="6"></canvas>
+</body>
+</html>

@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.11.4: requirement tags in inline code; what the denial warning says (candidate, 2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`; not installed, tagged, merged or pushed)
+## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (candidate, 2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`; not installed, tagged, merged or pushed)
 
-The first two items of the maintenance cycle that followed the Razer V0–V4 validation, each authorised
-by the user: findings R-RUN-01 (D162; Razer CI-7, N5) and R-RUN-02 (D163; Razer X2, N3) of the Main PC
-independent engineering review.
+The three planned items of the maintenance cycle that followed the Razer V0–V4 validation, each
+authorised by the user: findings R-RUN-01 (D162; Razer CI-7, N5), R-RUN-02 (D163; Razer X2, N3) and
+R-TST-01 (D164; Razer V0 Case 2) of the Main PC independent engineering review.
+R-TST-01 and its live validation on the Main PC:
+[docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md](docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md).
 
 - **R-RUN-01: a requirement tag in inline code was not read.** The requirement parser accepted a tag
   bare or in bold (`**[blocking]**`, `__[blocking]__`), but not in inline code. Charter v8 itself writes
@@ -86,6 +88,75 @@ independent engineering review.
   - The same suite on `db465e6`, with the new file and the two fake changes added: 7 failures and
     8 errors, all in the new file, and the same skip and warning. Every other test passes, including
     those that use the changed fakes.
+- **R-TST-01: the live render check could pass without its authorised-root case**
+  (`tests/live/render_sandbox_check.py`; Razer V0 Case 2). The check runs the render client inside Codex's
+  sandbox. Its second case rendered the DCGG LP Monitor through `--root`, an authorised directory outside
+  the workspace, and compared the captures with reference images. Both came from `pilot/`, which Git
+  ignores. On Razer, `pilot/` was missing: the render failed (`not_found`), and the check still passed,
+  because:
+  - the comparison accepted empty sets: zero references, zero images and zero matches (`0 == 0 == 0`);
+  - the overall result required that comparison, but not the case's own `ok`.
+
+  It is a defect of the test. The render client, broker and core behaved as designed: the client
+  reported the failure.
+- **Correction** (test code and a fixture only):
+  - a tracked fixture, `tests/fixtures/render-root`. `site/page.html` and `site/swatches.js`, a second
+    file served from the same root, draw three canvases, and a fourth outside the selector.
+    `expected.json` defines the expected images (size, fill and rectangles, in opaque colours whose
+    channels are 0 or 255). They are computed, never captured from a render. Their colours appear only
+    with the check's query, so a pass also shows that the query arrived;
+  - the mandatory authorised-root case renders the fixture through `--root` (outside the check's
+    workspace, as before) and compares the three canvases exactly, in order: label, size and every RGBA
+    pixel;
+  - the pass rules are in a new pure module, `tests/render_acceptance.py`. A render case passes only with
+    a present, non-empty expected set, a successful render (`ok` and client exit code 0), exactly as many
+    images as expected, each a readable file that exists, and an exact match. Image paths are read
+    relative to the client's working directory;
+  - each case records its own `passed`. The check passes only if every mandatory case passed: the canvas
+    page, the authorised-root fixture, the missing ticket, the forged ticket and the removed spool. A
+    missing or skipped mandatory case fails it;
+  - the Monitor case is optional. Without `pilot/` it is reported as skipped, with the reason, and never
+    counts as a pass. If it runs, it must pass, by the same rules (one to one, in any order). It never
+    stands in for the fixture.
+- **Unchanged:**
+  - the runtime: no file under `src/`;
+  - the canvas, ticket and spool checks and their rules;
+  - the Codex executable and `CODEX_HOME` that the check uses (see "Not done");
+  - `tests/live/render_monitor_check.py`, which checks the Monitor only and fails, not passes, without
+    `pilot/`;
+  - the charter, the registry, the installer and the version.
+- **Not done:**
+  - the Razer regression: the same check on a machine without `pilot/`, where the Monitor case must be
+    reported as skipped. It needs Edge and `codex sandbox`, but no model call, and the user's approval;
+  - the check's hard-coded Codex path (the review's third recommendation for R-TST-01, related to
+    R-DEP-05) is unchanged.
+- **Tests:** `tests/unit/test_render_check.py`, 25 tests. They run the check's own `main()` offline, with
+  the real broker, client, request validation and ticket checks. A stand-in renderer replaces Edge, and
+  an ordinary subprocess replaces Codex's sandbox.
+  - On `6ecb034`, the three reproductions fail because the old check passes (exit 0, `passed: true`):
+    - V0 Case 2: `not_found`, no reference match, and `all_references_matched` true;
+    - a client that failed (`stale_result`) after writing two matching images;
+    - empty reference and output sets. This one is synthetic: a successful render without images,
+      which the real core reports as `nothing_matched`.
+
+    Two further end-to-end tests fail the same way. The other 20 fail with an error, because the
+    fixture and the pass rules do not exist yet.
+  - On the candidate: all 25 pass.
+  - Full offline suite on the candidate: 662 tests OK, 1 skipped (the same symbolic-link test), and the
+    same `ResourceWarning` in the same Edge render test. The R-RUN-01 and R-RUN-02 tests pass.
+  - The same suite on `6ecb034`, with the new test file added: 5 failures and 20 errors, all in the new
+    file, and the same skip and warning.
+- **Live validation on the Main PC** (2026-12-21, on the user's authorisation; Edge and `codex sandbox`,
+  no model call, outputs in scratch locations):
+  - Edge alone rendered the fixture exactly as `expected.json` defines it: 3 images, 317 pixels,
+    0 differing, by an independent script and by the check's pass rules;
+  - the check inside Codex's sandbox (Codex 0.178.0, the dedicated `.codex-cli`): exit 0,
+    `passed: true`, `failed_cases: []`. The five mandatory cases passed, and the optional Monitor case
+    ran and passed (5 of 5);
+  - no discrepancy from the offline results;
+  - persistent side effects: Codex's daily sandbox log and its start-up helper folder in `.codex-cli`.
+    Nothing in the default `.codex` and no process was left behind, and the spool and render folders
+    were cleaned up.
 
 ## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158); tag `xagent-v0.11.3` at `332a63e`)
 

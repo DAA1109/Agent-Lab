@@ -1,0 +1,15 @@
+{
+ "about": ["The expected output of the render-check fixture (tests/live/render_sandbox_check.py; xagent 0.11.4,",
+           "engineering review R-TST-01). Defined here, never captured from a render. The check renders site/page.html",
+           "through --root site, an authorised directory outside its workspace, with the query and selector below.",
+           "Each image is one canvas, in document order: width x height pixels of fill, then each rect",
+           "[x, y, width, height, rgba] drawn over it in order. Opaque colours whose channels are 0 or 255 only."],
+ "page": "page.html",
+ "query": "set=reference",
+ "selector": "#swatches canvas",
+ "images": [
+  {"label": "swatch-a", "width": 16, "height": 8, "fill": [255, 0, 0, 255], "rects": [[2, 2, 4, 3, [0, 0, 255, 255]], [10, 4, 3, 2, [255, 255, 255, 255]]]},
+  {"label": "swatch-b", "width": 12, "height": 12, "fill": [0, 255, 0, 255], "rects": [[6, 0, 6, 6, [255, 0, 255, 255]], [0, 9, 12, 1, [0, 0, 0, 255]]]},
+  {"label": "swatch-c", "width": 9, "height": 5, "fill": [0, 0, 255, 255], "rects": [[0, 0, 1, 5, [255, 255, 0, 255]], [4, 2, 1, 1, [0, 255, 255, 255]]]}
+ ]
+}
