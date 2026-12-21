@@ -4,7 +4,10 @@
 
 The three planned items of the maintenance cycle that followed the Razer V0–V4 validation, each
 authorised by the user: findings R-RUN-01 (D162; Razer CI-7, N5), R-RUN-02 (D163; Razer X2, N3) and
-R-TST-01 (D164; Razer V0 Case 2) of the Main PC independent engineering review.
+R-TST-01 (D164; Razer V0 Case 2) of the Main PC independent engineering review:
+[docs/assessments/2026-12-21-main-pc-engineering-review.md](docs/assessments/2026-12-21-main-pc-engineering-review.md).
+The Razer evidence (which tested 0.11.3):
+[docs/test-reports/2026-12-20-razer-v0-v4.md](docs/test-reports/2026-12-20-razer-v0-v4.md).
 R-TST-01 and its live validation on the Main PC:
 [docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md](docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md).
 
