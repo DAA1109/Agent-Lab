@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`; not pushed)
+## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`, pushed with `main` on 2026-12-21; installed and regression-tested on Razer on 2026-12-22 (D167))
 
 The three planned items of the maintenance cycle that followed the Razer V0–V4 validation, each
 authorised by the user: findings R-RUN-01 (D162; Razer CI-7, N5), R-RUN-02 (D163; Razer X2, N3) and
@@ -12,6 +12,8 @@ R-TST-01 and its live validation on the Main PC:
 [docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md](docs/test-reports/2026-12-21-xagent-0.11.4-render-check.md).
 The local release and the user-level deployment, with a verified backup first (R-INS-01):
 [docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md).
+The Razer regression (D167):
+[docs/test-reports/2026-12-22-xagent-0.11.4-razer-regression.md](docs/test-reports/2026-12-22-xagent-0.11.4-razer-regression.md).
 
 - **R-RUN-01: a requirement tag in inline code was not read.** The requirement parser accepted a tag
   bare or in bold (`**[blocking]**`, `__[blocking]__`), but not in inline code. Charter v8 itself writes
@@ -23,6 +25,10 @@ The local release and the user-level deployment, with a verified backup first (R
   - Razer N5: four `` `[blocking, future]` `` items were read as unspecified and current, so the run
     ended with exit 10 instead of 0. The V4 briefs had to tell every agent not to put backticks around
     the tag.
+    *Corrected 2026-12-22 (D167), from Razer's primary records:* N5 had two `` `[blocking, future]` ``
+    and two `` `[optional, future]` `` items, all read as unspecified and current. N5 had two limitations
+    as well, so it would have ended with exit 10 even if parsed correctly. The reproduction below, with
+    only backticked future items, does go from 10 to 0.
   - Both providers were exposed, because the parser is shared. The defect predates 0.11.3.
 - **Correction** (`diagnostics._TAG_RE`, read by `parse_tag`):
   - a tag may also be wrapped in one pair of single backticks around exactly the bracketed tag, for
@@ -132,7 +138,8 @@ The local release and the user-level deployment, with a verified backup first (R
   - the charter, the registry, the installer and the version.
 - **Not done:**
   - the Razer regression: the same check on a machine without `pilot/`, where the Monitor case must be
-    reported as skipped. It needs Edge and `codex sandbox`, but no model call, and the user's approval;
+    reported as skipped. It needs Edge and `codex sandbox`, but no model call, and the user's approval
+    (done on 2026-12-22: below);
   - the check's hard-coded Codex path (the review's third recommendation for R-TST-01, related to
     R-DEP-05) is unchanged.
 - **Tests:** `tests/unit/test_render_check.py`, 25 tests. They run the check's own `main()` offline, with
@@ -162,6 +169,21 @@ The local release and the user-level deployment, with a verified backup first (R
   - persistent side effects: Codex's daily sandbox log and its start-up helper folder in `.codex-cli`.
     Nothing in the default `.codex` and no process was left behind, and the spool and render folders
     were cleaned up.
+- **Razer regression** (2026-12-22, D167, on the user's authorisations; reported from Razer's closing
+  report):
+  - the release verified, `main` fast-forwarded to `edb36ec`, and the offline suite: 662 tests, 661
+    passed, 1 skipped, the same `ResourceWarning`, as on the Main PC;
+  - a verified backup of 0.11.3, then the user-level update. The installed copy verifies against the
+    tag, with the same four package files changed;
+  - the live render check: exit 0, `passed: true`, `failed_cases: []`. The five mandatory cases passed
+    (317 fixture pixels, 0 differing), and the Monitor case was reported as skipped, without `pilot/`;
+  - four live read-only runs, two per provider (Codex CLI 0.179.0, agy 1.6.1). A backticked
+    `[blocking, current]` was recorded blocking and current (exit 11). After Claude supplied the
+    requested file, a continuation recorded a backticked `[blocking, future]` as future (exit 0) and
+    gave the correct sum;
+  - status: R-RUN-01 verified offline and live on both providers; R-RUN-02 verified offline, its live
+    triggering condition not observed; R-TST-01 verified live on both machines. Not a CLI compatibility
+    certification: both CLI versions stay unvalidated in the registry.
 
 ## 0.11.3: D-1 and D-2, fenced code in the agent's reply (2026-12-20, branch `xagent-0.11.3` from `permission-parity` `d4ff0ab`, fast-forwarded into `permission-parity` (`504b486`) and installed at user level (D158), where 0.11.4 replaced it (D166); tag `xagent-v0.11.3` at `332a63e`)
 

@@ -13,7 +13,7 @@ governance rules. Software built *through* DCGG lives in separate projects with 
 repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor, built during
 the joint pilot ([§11](#11-pilot-history)).
 
-Status on 2026-12-21 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
+Status on 2026-12-22 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
 The Phase 4D maintenance review and cleanup are done, the private GitHub checkpoint is pushed and G6 is
 verified. With that, the user closed the infrastructure development phase on 2026-12-20 (D160;
 [docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)). **xagent 0.11.4
@@ -36,7 +36,11 @@ Razer V0–V4 validation (D166)):
     remain open. Released locally and installed at user level on 2026-12-21, after a verified backup of
     0.11.3, and verified offline (D166,
     [docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md)).
-    Not yet used in a live delegation; its Razer regression is pending.
+    Published with its tag on 2026-12-21. Not yet used in a live delegation on the Main PC.
+  - **Razer**, the independent validation machine: 0.11.4 installed at user level on 2026-12-22, after a
+    verified backup, and regression-tested there. The offline suite, the live render check and four live
+    runs passed; R-RUN-01 is verified live on both providers, R-RUN-02 offline only (D167,
+    [docs/test-reports/2026-12-22-xagent-0.11.4-razer-regression.md](docs/test-reports/2026-12-22-xagent-0.11.4-razer-regression.md)).
   - **This folder:** no installed copy since Phase 4D. The 0.11.1 project copy and the pilot's project
     settings were retired (D159), so Agent-Lab uses the user-level copy like any other project. The
     pilot's run records stay in `.runtime/` ([§12](#12-installation-maintenance-and-recovery)).
@@ -45,9 +49,11 @@ Razer V0–V4 validation (D166)):
   from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
 - **`main`:** the working branch. It was at 0.6.0 (`74c3ece`) until Phase 4D, when it was
   fast-forwarded to `permission-parity`. `permission-parity` was then retired (D161).
-- **Private GitHub repository:** holds `main`, its default and only branch, and the four annotated
-  tags. Pushed on 2026-12-20 on the user's approval (D160, D161; Phase 4D report §12). The 0.11.4
-  commits, its deployment record and the tag `xagent-v0.11.4` are local and not yet pushed.
+- **GitHub repository** `DAA1109/Agent-Lab`: **public**, by the owner's decision, so that other machines
+  can read it without signing in (D167). It was private when first pushed on 2026-12-20 (D160, D161;
+  Phase 4D report §12). It holds `main`, its default and only branch, and five annotated tags. `main`
+  and `xagent-v0.11.4` were pushed on 2026-12-21, on the user's approval, after a public-repository
+  privacy review (D167). Later commits stay local until the user approves a push.
 
 **Status words used below:**
 - **implemented**: in the code;
@@ -88,7 +94,7 @@ change attribution, provider readers for native subagents, and a per-run render 
 
 Details: [docs/architecture.md](docs/architecture.md). Interface contract:
 [docs/adapter-interface.md](docs/adapter-interface.md). Every design decision with its evidence:
-[docs/decisions.md](docs/decisions.md) (D01–D153).
+[docs/decisions.md](docs/decisions.md) (D01–D167).
 
 ## 2. Roles and governance
 
@@ -276,6 +282,8 @@ race. It was measured under stress only and never seen in use, and is kept as a 
 - **Still open:**
   - **agy 1.6.1:** in use, but the registry still lists only 1.5.32. Five of its six checks pass; agy's
     own refusal of an action (check 4) is unexercised, an explicit limitation for Phase 4A (D153).
+    *2026-12-22:* check 4 was exercised once on Razer, on 2026-12-20 (a soft denial, exit 11), but not
+    on the Main PC. The registry is unchanged; promotion is the user's decision (D167, R-VER-01).
   - **Spontaneous native subagent delegation** has not been observed.
   - **Portability:** the harness as a global skill in a fresh session was verified in Phase 4C,
     partially: two independent projects, both agents and G1 worked; D-1 is corrected in 0.11.3,
@@ -314,8 +322,8 @@ infrastructure.
 - **2026-12-20, closure** (Phase 3B, D153). It was followed by the cleanup of the pilot's
   intermediate products in this folder ([pilot-closure.md §10](docs/pilot-closure.md)).
 
-**Baselines** (annotated tags). Agent-Lab's are also in its private GitHub repository since Phase
-4D (D160). The Monitor's is local only.
+**Baselines** (annotated tags). Agent-Lab's are also in its GitHub repository since Phase 4D (D160;
+public by the owner's decision, D167). The Monitor's is local only.
 
 | Repository | Tag | Commit |
 |---|---|---|
@@ -342,8 +350,9 @@ infrastructure.
   limitations, deployment prerequisites, how to return to the known-good state, the cleanup (§10) and
   where the run history is (§10.6).
 - **Test reports:** one per stage in [docs/test-reports/](docs/test-reports/), from the T5 tests to
-  Phase 3A.
-- **Decisions and assessments:** [docs/decisions.md](docs/decisions.md) (D01–D153) and
+  Phase 3A, and after the pilot up to the Razer regression of 0.11.4 (Phases 4A–4D, the 0.11.2 to 0.11.4
+  releases and deployments, the Razer V0–V4 validation).
+- **Decisions and assessments:** [docs/decisions.md](docs/decisions.md) (D01–D167) and
   [docs/assessments/](docs/assessments/).
 - **Local only, never in Git:**
   - the run records in `.runtime/`;
@@ -473,7 +482,7 @@ including one that a quoted line break splits.
 |---|---|
 | xagent adapter / charter | 0.11.4 / v8 at user level (updated 2026-12-21, D166; 0.11.3 from 2026-12-20 before it, D158; 0.11.2 from Phase 4B); no copy installed in Agent-Lab since Phase 4D (D159) |
 | Codex CLI | 0.178.0 (validated) |
-| Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised) |
+| Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised here, exercised once on Razer, D167) |
 | Claude Code | 2.1.353 (VS Code extension); 2.1.332 (standalone) |
 | Python | 3.13.17, standard library only, run as `py -3.13 -I` |
 | Git / GitHub CLI | 2.56.1 / 2.106.0 |
@@ -499,7 +508,7 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
 - **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
   arguments. A real `run` sends the brief to the provider and uses quota.
 - **Branches and tags.**
-  - `main` is the working branch. It is the only branch in the private GitHub repository and its
+  - `main` is the working branch. It is the only branch in the GitHub repository (public, D167) and its
     default, and it tracks `origin/main` (D161).
   - **History:** `permission-parity` was the working branch for 0.7.0–0.11.3. In Phase 4D, `main`,
     which was then at 0.6.0 (`74c3ece`), was fast-forwarded to it (D159).
@@ -509,9 +518,10 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
   - Feature branches are merged with `--no-ff`; `xagent-0.11.2`, `xagent-0.11.3` and `xagent-0.11.4`
     were fast-forwarded on the user's instruction (D155, D158, D166). `xagent-0.11.4` is kept locally.
   - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155),
-    `xagent-v0.11.3` (D158) and `xagent-v0.11.4` (D166, local). History is never rewritten and tags are
-    never moved.
-  - The private GitHub remote receives only what the user authorises, by explicit refs.
+    `xagent-v0.11.3` (D158) and `xagent-v0.11.4` (D166; pushed on 2026-12-21, D167). History is never
+    rewritten and tags are never moved.
+  - The GitHub remote receives only what the user authorises, by explicit refs. It is public, so a
+    push publishes: check for personal paths first (§12).
 - **Kept out of Git:** runtime records, installed skill copies, the pilot's remaining evidence in
   `pilot/`, credentials and temporary files ([.gitignore](.gitignore)).
 - **Run history.** Each run's records are in `runs/<date>/<run id>/` under its records home, indexed
@@ -527,5 +537,5 @@ source adapter in Agent-Lab reads the pilot's records home, not the deployment's
 | [docs/decisions.md](docs/decisions.md) | Decision log with evidence |
 | [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
 | [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
-| [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache |
+| [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache; the Main PC engineering review after Razer V0–V4 |
 | [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.4 |

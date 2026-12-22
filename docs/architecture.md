@@ -1,7 +1,8 @@
 # Architecture: Claude Code with external agents
 
 Status: adapter 0.11.4 with charter v8 (tag `xagent-v0.11.4`), installed at user level (section 12,
-D166); no copy installed in Agent-Lab since Phase 4D (D159). The sections below describe the design as
+D166), and on Razer, the validation machine, since 2026-12-22 (D167); no copy installed in Agent-Lab
+since Phase 4D (D159). The sections below describe the design as
 introduced; the render broker and H7 arrived in 0.10.0 (`ddcb449`).
 History: Phase 3, 2026-12-16; Codex added in 0.6.0; operational permission parity in 0.7.0,
 2026-12-17; change attribution 2 in 0.8.0; requirement timing and token accounting in 0.9.0. Governance policy: [governance.md](governance.md). Decisions and their evidence:
@@ -204,7 +205,7 @@ runs commands headless without approval, depends on its terminal sandbox.
 | Create a new file elsewhere in the user profile | yes (agy's "non-replacing addition on a safe path") | no |
 | Write under `%TEMP%` | yes | yes |
 | Git commands that write to the repository (`git add`, `git commit`) | — | no (`.git/index.lock`: permission denied) |
-| Network | — | no (name resolution fails); since 0.7.0 the profiles allow every domain for URL reading, which agy documents as opening the sandbox's outbound network (to be confirmed live) |
+| Network | — | no (name resolution fails); since 0.7.0 the profiles allow every domain for URL reading, which agy documents as opening the sandbox's outbound network (to be confirmed live). Since then, on Razer with agy 1.6.1 (D167): HTTPS through the host's Python 3.13 (`urllib`) succeeded in V4; in V1, PowerShell's `Invoke-WebRequest` failed on TLS trust while the same command succeeded under Codex. Not confirmed in general (R-GOV-05) |
 | `py` launcher | — | finds no Python (registry blocked); the interpreter works by path |
 
 Consequences built into the adapter: the Environment section states these limits and names the
@@ -741,7 +742,10 @@ that report's section 9), by the installer's update path; the settings, governan
 records were unchanged. **0.11.4 replaced 0.11.3 on 2026-12-21** (tag `xagent-v0.11.4`, `e9d3705`,
 fingerprint `c1d3580f…`; D166, [test-reports/2026-12-21-xagent-0.11.4-deployment.md](test-reports/2026-12-21-xagent-0.11.4-deployment.md))
 by the same path, after a verified backup of the installed copy (R-INS-01); the settings, governance
-baseline and records were again unchanged.
+baseline and records were again unchanged. **On Razer**, the independent validation machine, the same
+path replaced 0.11.3 with 0.11.4 on 2026-12-22, again after a verified backup; the installed copy
+verifies against the tag (D167,
+[test-reports/2026-12-22-xagent-0.11.4-razer-regression.md](test-reports/2026-12-22-xagent-0.11.4-razer-regression.md)).
 
 - **Install:** `py -3.13 -I tools/install.py --user` copies the skill to
   `~/.claude/skills/external-agents/` with a manifest. `--uninstall` removes exactly those files. A dry
