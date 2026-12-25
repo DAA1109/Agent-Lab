@@ -51,7 +51,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((transport, prompt_arg), ("stdin", None))
         self.assertEqual(argv, ["codex.exe", "exec", "--json", "--strict-config", "--color", "never",
                                 "--skip-git-repo-check", "-C", str(sb.ws), "-m", "gpt-6.3-astra",
-                                "-c", "model_reasoning_effort=xhigh",
+                                "-c", 'windows.sandbox="mxc"', "-c", "model_reasoning_effort=xhigh",
                                 "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true",
                                 "--add-dir", "D:\\extra", "-o", str(run_dir / "last_message.md"), "-"])
 
@@ -85,6 +85,9 @@ class ProfileAllowListTests(unittest.TestCase):
                      ["--sandbox", "workspace-write", "-c", "approvals_reviewer=auto_review"],
                      ["--sandbox", "workspace-write", "-c", "model=gpt-5.5"],
                      ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=yes"],
+                     # the Windows sandbox is xagent's own choice, not a profile's (0.12.0, D200)
+                     ["--sandbox", "workspace-write", "-c", 'windows.sandbox="mxc"'],
+                     ["--sandbox", "workspace-write", "-c", "windows.sandbox=elevated"],
                      ["--sandbox", "workspace-write", "--ignore-user-config"],
                      ["--sandbox", "workspace-write", "-p", "fast"],
                      ["--sandbox"],
@@ -206,6 +209,7 @@ class StreamReadingTests(unittest.TestCase):
                            ("API key configured - sk-***x\nnotice\n", "api_key"),
                            ("Not logged in\n", "not_signed_in"),
                            ("Logged in using access token\n", "other"),
+                           ("Error loading configuration: C:\\x\\config.toml:3:1: bad\n", "config_error"),
                            ("Error checking login status: x\n", "unknown")):
             with self.subTest(text=text):
                 self.assertEqual(codex_mod.classify_sign_in(text), mode)
@@ -599,17 +603,26 @@ class CodexRunTests(unittest.TestCase):
         self.assertEqual(r.code, 3, r.stdout)
         self.assertEqual((r.data["error"]["kind"], r.data["error"]["suspected_cause"]), ("policy_refused", "auth"))
         self.assertFalse(sb.argv_out.exists())                          # exec never started
-        self.assertNotIn("SECRETTAIL", r.stdout + run_files_text(sb.run_dir(r)))
+        # Changed in 0.12.0 (D168): refused before dispatch, so no run folder; the refusal record is minimal.
+        self.assertIs(r.data["dispatched"], False)
+        self.assertNotIn("run_dir", r.data)
+        refusals = sb.home / "compat" / "refusals.jsonl"
+        self.assertNotIn("SECRETTAIL", r.stdout + r.stderr + refusals.read_text(encoding="utf-8"))
 
     def test_not_signed_in_and_unknown_sign_in(self):
         sb = self.sb()
-        for login, fragment in (("none", "not signed in"), ("token", "could not confirm"),
-                                ("garbage", "could not confirm")):
+        # 0.12.0 (D168): refused before dispatch; an unrecognised answer cannot verify the sign-in (cli_unverified),
+        # a recognised one that is not ChatGPT is refused as before (agent_cli_error).
+        for login, fragment, kind in (("none", "not signed in", "agent_cli_error"),
+                                      ("token", "could not confirm", "agent_cli_error"),
+                                      ("garbage", "could not confirm", "cli_unverified")):
             with self.subTest(login=login):
                 r = sb.run_codex(env_extra={"FAKE_CODEX_LOGIN": login})
                 self.assertEqual(r.code, 6, r.stdout)
+                self.assertEqual(r.data["error"]["kind"], kind)
                 self.assertEqual(r.data["error"]["suspected_cause"], "auth")
                 self.assertIn(fragment, r.data["error"]["message"])
+                self.assertIs(r.data["dispatched"], False)
         self.assertFalse(sb.argv_out.exists())
 
     def test_doctor(self):

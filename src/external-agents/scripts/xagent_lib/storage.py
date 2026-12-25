@@ -3,9 +3,9 @@
 The records folder is chosen in this order:
 1. the environment variable XAGENT_HOME;
 2. a pilot marker: a file named xagent.pilot.json in a folder above the skill's own folder,
-   whose "home" (relative to the marker) names the folder. Agent-Lab has one, so every
-   command run from the pilot, doctor included, uses Agent-Lab/.runtime. A copy deployed
-   under ~/.claude/skills finds none;
+   whose "home" (relative to the marker) names the folder. The development repository has
+   one, so every command run from its source, doctor included, uses its folder .runtime. A
+   copy deployed under ~/.claude/skills finds none;
 3. the default: %LOCALAPPDATA%\\xagent on Windows, $XDG_STATE_HOME/xagent elsewhere.
 """
 
@@ -91,6 +91,10 @@ def append_index(home: Path, result: dict) -> None:
         "agent_cli_version": (result.get("versions") or {}).get("agent_cli"),
         "coordination_alerts": [a["kind"] for a in result.get("coordination_alerts") or []],
         "conversation_id": result.get("conversation_id"),
+        # 0.12.0: whether the message was sent, and how its turn ended (what last_told goes by)
+        "dispatched": result.get("dispatched"), "turn": (result.get("delivery") or {}).get("turn"),
+        # 0.12.0: the user's shared rules in force for it, also when it did not repeat them (their digest; null: none)
+        "shared_rules": ((result.get("versions") or {}).get("shared_rules") or {}).get("sha256"),
         "total_tokens": (result.get("usage") or {}).get("total_tokens"),
         "threshold_tokens": ((result.get("token_accounting") or {}).get("run") or {}).get("threshold_tokens"),
         "conversation_threshold_tokens": (((result.get("token_accounting") or {}).get("conversation") or {})
@@ -105,6 +109,8 @@ def append_index(home: Path, result: dict) -> None:
         "subagent_status": (((result.get("token_accounting") or {}).get("subagents") or {}).get("status")),
         "wall_s": result["timing"].get("wall_s"), "run_dir": result["run_dir"],
     }
+    if result.get("consultation"):   # 0.12.0: a restricted consultation (Restricted Mode)
+        entry["consultation"] = True
     with (home / "runs.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -176,6 +182,21 @@ def conversation_subagents(home: Path, conversation_id: str) -> tuple[dict | Non
                         if isinstance(c, dict) and c.get("id") and isinstance(c.get("usage"), dict)}
             return {"run_id": result.get("run_id"), "children": children}, warnings
     return None, warnings
+
+
+def last_told(home: Path, conversation_id: str, what: str) -> set:
+    """What a conversation's agent was last told, by the field `what` of its runs' index entries (None: nothing). One
+    value when that is certain, several when it is not: a run that was not dispatched told the agent nothing, and
+    only a turn that succeeded proves that its message arrived, so any run after the last such turn may have told it
+    something as well."""
+    told = set()
+    entries, _ = index_entries(home, lambda e: e.get("conversation_id") == conversation_id)
+    for entry in reversed(entries):
+        if entry.get("dispatched") is not False:
+            told.add(entry.get(what))
+            if entry.get("turn") == "SUCCEEDED":
+                return told
+    return told | {None}
 
 
 def conversation_figure(home: Path, conversation_id: str) -> dict | None:

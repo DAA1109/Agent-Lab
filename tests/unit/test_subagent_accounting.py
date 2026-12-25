@@ -210,7 +210,7 @@ class AgyBrain:
         path = self.path(cid)
         path.parent.mkdir(parents=True, exist_ok=True)
         rows = [{"step_index": i, **s} for i, s in enumerate(steps)]
-        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
     def child(self, cid: str, sender: str, inp: int, cache: int, out: int, extra: list[dict] | None = None) -> None:
         self.write(cid, [agy_step("SYSTEM_MESSAGE", content=f"[Message] timestamp=t sender={sender}\n{PROMPT}"),
@@ -292,6 +292,15 @@ class AgyReaderTests(unittest.TestCase):
         child = brain.read(PARENT)["children"][0]
         self.assertEqual((child["requests"], child["duplicate_records"]), (1, 1))
         self.assertEqual(child["usage"]["input_tokens"], 10)
+
+    def test_a_step_whose_text_holds_other_line_separators_counts(self):
+        """R-RUN-09: U+2028, U+2029 and U+0085 may stand unescaped in JSON text and end no line of the record."""
+        brain = AgyBrain(self)
+        brain.write(PARENT, [agy_step("USER_INPUT"), invoke("A"), created(CHILD_A)])
+        brain.child(CHILD_A, PARENT, 10, 0, 5, extra=[
+            agy_step("PLANNER_RESPONSE", input_tokens=7, output_tokens=2, content="a\u2028b\u2029c\u0085d")])
+        child = brain.read(PARENT)["children"][0]
+        self.assertEqual((child["requests"], child["usage"]["input_tokens"]), (2, 17))
 
     def test_unidentifiable_or_foreign_children_make_it_partial(self):
         brain = AgyBrain(self)

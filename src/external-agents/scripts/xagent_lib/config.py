@@ -188,6 +188,43 @@ def charter_version(text: str) -> str | None:
     return match.group(1) if match else None
 
 
+# The charter's conditional section (0.12.0, D168): it reaches the agent only in a restricted consultation that
+# xagent itself started; every other prompt gets the charter without it.
+RESTRICTED_SECTION = "## Restricted Mode: consultation only"
+
+
+def restricted_section(text: str) -> str:
+    """The charter's Restricted Mode section alone (from its heading to the next section), delivered to an
+    ordinary conversation when xagent continues it as a consultation (0.12.0, D169)."""
+    lines, out, taking = text.splitlines(keepends=True), [], False
+    for line in lines:
+        if line.rstrip("\r\n") == RESTRICTED_SECTION:
+            taking = True
+        elif taking and line.startswith("## "):
+            break
+        if taking:
+            out.append(line)
+    return "".join(out).strip() + "\n"
+
+
+def charter_for(text: str, *, consultation: bool) -> str:
+    """The charter as one conversation receives it: whole for a restricted consultation, without its
+    Restricted Mode section otherwise (so an ordinary prompt keeps exactly the ordinary sections)."""
+    if consultation:
+        return text
+    lines = text.splitlines(keepends=True)
+    out, skipping = [], False
+    for line in lines:
+        if line.rstrip("\r\n") == RESTRICTED_SECTION:
+            skipping = True
+            continue
+        if skipping and line.startswith("## "):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return "".join(out).rstrip("\n") + "\n"
+
+
 def load_charter() -> tuple[str, dict]:
     try:
         raw = CHARTER_FILE.read_bytes()

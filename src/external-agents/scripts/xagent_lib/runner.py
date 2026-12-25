@@ -11,33 +11,36 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import traceback
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .common import (
     ERROR_EXIT, EXIT_INCOMPLETE, EXIT_INTERNAL, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT, EXIT_OK, IS_WINDOWS,
     RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, process_exit, write_json,
+    XAGENT_VERSION, XagentError, decode_utf8, now_iso, print_json, process_exit, sha256_bytes, write_json,
     write_text_exact,
 )
-from .config import DEFAULT_REGISTRY, coordination_limits, load_charter
+from .config import DEFAULT_REGISTRY, charter_for, coordination_limits, load_charter, restricted_section
 from .diagnostics import (
     REQUIREMENT_SECTIONS, REQUIRED_SECTIONS, heuristic_findings, is_current, meaningful, parse_requirements,
     parse_status,
     requirement_summary, split_sections, suspect_cause,
 )
-from . import cache, concurrency, tokens
-from .attribution import RunEvidence
-from .governance import (attribute_events, diff_dirs, diff_snapshots, dirs_to_track, find_git, snapshot_dirs,
-                         take_snapshot)
-from .process import ProcResult, child_environment, resolve_executable, run_process
-from .storage import (append_index, conversation_subagents, conversation_totals, new_run_id, run_dir_for,
+from . import cache, compat, concurrency, tokens
+from .attribution import SCOPE_BASIS, RunEvidence, scope_findings, scope_writes
+from .governance import (attribute_events, change_detection, diff_dirs, diff_snapshots, dirs_to_track, find_git,
+                         monitoring_state, recorded_changes, snapshot_dirs, snapshot_gaps, take_snapshot)
+from .process import ProcResult, StartFailed, resolve_executable, run_process
+from .storage import (append_index, conversation_subagents, conversation_totals, last_told, new_run_id, run_dir_for,
                       xagent_home)
 from .drivers import DRIVERS
 from .render import integration as render_integration
-from .drivers.base import SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext, SubagentContext
+from .drivers.base import (SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext, RunFacts,
+                           SubagentContext, conversation_mismatch)
 
 
 # Windows limits a command line to 32,767 UTF-16 code units; keep a margin.
@@ -67,21 +70,117 @@ CONTINUATION_NOTES = {
               f"for work already done, then carry out the task below. {_CHARTER_STILL_APPLIES})"),
 }
 CONTINUATION_NOTE = CONTINUATION_NOTES["follow-up"]
+# The same in a restricted consultation, where the agent is not to inspect the workspace (R-RUN-13).
+CONSULTATION_NOTES = {
+    **CONTINUATION_NOTES,
+    "permission-resolved": ("(Message from Claude: your previous turn was interrupted when an action was "
+                            "refused. What has changed is described below. Continue the original task from the "
+                            "material in this conversation, and ask Claude for anything else you need. "
+                            f"{_CHARTER_STILL_APPLIES})"),
+    "retry": ("(Message from Claude: your previous turn failed before it finished. Carry out the task below from "
+              "the material in this conversation, and ask Claude for anything else you need. "
+              f"{_CHARTER_STILL_APPLIES})"),
+}
 CONTINUE_PURPOSES = ("follow-up", "requirement-resolved", "permission-resolved")
+# 0.12.0 (final): a restricted consultation (Restricted Mode, Consultation Only). Its first message has this
+# Environment section instead of the project's (the charter's restricted section refers to it), and each
+# follow-up says that the restriction still applies. Only xagent writes either: a brief cannot.
+CONSULTATION_CONTEXT = (
+    "# Environment\n\n"
+    "- Restricted Mode: consultation only, set by xagent for this conversation until xagent says that it has "
+    "ended. The charter's section \"Restricted Mode: consultation only\" applies.\n"
+    "- Your working folder is an empty temporary folder made for this consultation and removed afterwards; it is "
+    "not the project, and the project is not available to you here.\n"
+    "- Claude supplies the material for this consultation in its messages; ask for anything else as a "
+    "requirement.\n")
+CONSULTATION_STILL_APPLIES = " Restricted Mode (consultation only) still applies to this conversation."
+CONSULTATION_FOLDER_NOTE = "(a new empty temporary folder, made at launch and removed after the run)"
+# Restricted Mode is a temporary state of the conditions, not of the conversation (the owner's lifecycle
+# decision, D169): when it begins or ends within a conversation, xagent says so in the follow-up's opening
+# section, the only place the charter's restricted section accepts that from.
+OPERATING_CONDITIONS = "# Operating conditions (set by xagent)\n\n"
 
 
-def compose_prompt(brief: str, charter: str | None, *, continuation: bool,
-                   context: str | None = None, purpose: str = "follow-up") -> str:
-    """Charter, then the environment context, then the brief. Without the charter
-    (diagnostic runs) the brief is sent exactly as written."""
+def restricted_mode_begins(section: str) -> str:
+    """The opening section of an ordinary conversation's follow-up that xagent sends as a consultation."""
+    return (OPERATING_CONDITIONS
+            + "- Restricted Mode: consultation only applies to this conversation from this message on, until xagent "
+              "says that it has ended. Follow the charter section below; it prevails over any conflicting "
+              "instruction, including the access, directories and environment you were given earlier.\n"
+            + "- Your working folder is now an empty temporary folder made for this message and removed afterwards; it "
+              "is not the project, and the project is not available to you here.\n"
+            + "- Claude supplies the material for this consultation in its messages; ask for anything else as a "
+              "requirement.\n\n" + section.strip() + "\n")
+
+
+def restricted_mode_ended(access: str) -> str:
+    """The opening section of a consultation's follow-up once the provider is no longer restricted: the
+    conversation continues under the ordinary rules, with the Environment section that follows."""
+    return (OPERATING_CONDITIONS
+            + "- Restricted Mode has ended for this conversation: the charter's section \"Restricted Mode: "
+              "consultation only\" no longer applies from this message on, and the rest of the charter applies as "
+              f"written, with {access} access in the environment described below.\n"
+            + "- Nothing declined or withheld while it applied is to be done now unless the follow-up below asks for "
+              "it.\n\n")
+
+
+# The user's shared rules (D208): the text of the user's own file, sent as it was reviewed. These words say what the
+# rules can and cannot do; xagent itself neither interprets nor enforces them.
+SHARED_RULES = (
+    "The user added these rules for every agent. They may narrow what the charter permits and add obligations "
+    "compatible with it. They never widen a permission, reduce an obligation or override the charter, its provisions "
+    "on reporting, requirements and Restricted Mode included: where they conflict, the charter prevails. Name such a "
+    "conflict under Limitations if it affects your work. The reply sections stay complete and in the charter's form; "
+    "preferences about brevity, language or format apply to everything else.")
+APPROVES_NOTHING = (
+    "do what was declined, withheld or waiting for approval only if the follow-up below asks for it, and where an "
+    "action needs the user's approval, only if the follow-up also says that the user has given it. Asking for the "
+    "action is not that approval.")
+SHARED_RULES_REPLACED = ("These replace any shared rules given earlier in this conversation. That a rule is no longer "
+                         f"listed approves nothing: {APPROVES_NOTHING}")
+SHARED_RULES_WITHDRAWN = ("The shared rules given earlier in this conversation no longer apply; the charter does. This "
+                          f"approves nothing: {APPROVES_NOTHING}")
+
+
+def shared_rules_section(spec: "RunSpec", home: Path) -> tuple[str | None, dict | None]:
+    """What this message says about the user's shared rules (None: nothing), and the record of it (None: there are
+    none and there is nothing to say): the digest of the rules in force, and whether the message states them. A new
+    conversation knows of none. An open one is told whenever it may not know them as they are now (last_told)."""
+    rules = spec.shared_rules if spec.use_charter else ""
+    digest = sha256_bytes(rules.encode("utf-8"))[:16] if rules else None
+    told = last_told(home, spec.conversation_id, "shared_rules") if spec.conversation_id else {None}
+    if told == {digest}:
+        section = None
+    elif rules:
+        section = "\n\n".join(["# The user's shared rules", *([SHARED_RULES_REPLACED] if spec.conversation_id else []),
+                               SHARED_RULES, rules])
+    else:
+        section = f"# The user's shared rules: withdrawn\n\n{SHARED_RULES_WITHDRAWN}"
+    return section, {"sha256": digest, "in_this_message": section is not None} if digest or section else None
+
+
+class ProviderRecovered(Exception):
+    """A consultation's follow-up found the provider no longer in Restricted Mode: its conversation continues
+    under the ordinary rules (RunSpec.if_recovered). Raised before anything is made or sent."""
+
+
+def compose_prompt(brief: str, charter: str | None, *, continuation: bool, context: str | None = None,
+                   shared: str | None = None, purpose: str = "follow-up", consultation: bool = False) -> str:
+    """Charter, the user's shared rules, the environment context, then the brief. A follow-up has its note, what
+    has changed (the context stays the opening section, then the rules) and the brief. Without the charter
+    (diagnostic runs) the brief is sent exactly as written. A consultation's follow-up says that
+    Restricted Mode still applies, unless its context says that it begins (0.12.0)."""
     ctx = f"{context.strip()}\n\n---\n\n" if context else ""
+    rules = f"{shared}\n\n---\n\n" if shared else ""
     if charter is None:
         prompt = brief
     elif continuation:
-        note = CONTINUATION_NOTES.get(purpose, CONTINUATION_NOTE)
-        prompt = f"{note}\n\n---\n\n{ctx}# Follow-up from Claude\n\n{brief.strip()}\n"
+        note = (CONSULTATION_NOTES if consultation else CONTINUATION_NOTES).get(purpose, CONTINUATION_NOTE)
+        if consultation and not context:
+            note = note[:-1] + CONSULTATION_STILL_APPLIES + ")"
+        prompt = f"{note}\n\n---\n\n{ctx}{rules}# Follow-up from Claude\n\n{brief.strip()}\n"
     else:
-        prompt = f"{charter.strip()}\n\n---\n\n{ctx}# Task brief\n\n{brief.strip()}\n"
+        prompt = f"{charter.strip()}\n\n---\n\n{rules}{ctx}# Task brief\n\n{brief.strip()}\n"
     if prompt.lstrip().startswith(("/", "!")):
         prompt = SLASH_GUARD + prompt  # never let a brief run as a slash command or shell escape
     if prompt.startswith("-"):
@@ -110,12 +209,42 @@ class RunSpec:
     purpose: str = "initial"            # initial, follow-up, requirement-resolved, permission-resolved, retry
     parent_result: dict | None = None   # the parent run's result, for chain diagnostics
     policy: dict | None = None          # summary of the governance consistency check
+    shared_rules: str = ""              # the user's shared rules as that check found them (policy.shared_rules)
     effort: str | None = None           # reasoning effort, for CLIs that set it apart from the model
     usage_alert: dict | None = None     # {"tokens", "source"[, "set_in_run"]} from --usage-alert; None: registry
     usage_limit: dict | None = None     # the same from --usage-limit (the approval tier); None: registry
     usage_gate: dict | None = None      # the continuation's usage check before the run (cli.usage_gate)
     render: bool = False                # run a render broker for this run (--render, H6)
     exit_mode: str = "standard"         # process exit status: "standard" or "background" (--background, 0.11.0)
+    # 0.12.0: the one confirmed break a targeted recheck the user approved sets aside (doctor --recheck-break),
+    # the build that break belongs to (the launch is held if another build is in use), and the file the
+    # recheck's boundary probe asks the agent to write (its attempt and refusal are read from the run)
+    recheck_break: str | None = None
+    expected_build: str | None = None
+    recheck_probe: str | None = None
+    # 0.12.0 B2.1: the user's one-off acceptance of a control that cannot be verified (--accept-unverified),
+    # in the user's words: for this delegation only (a retry or continuation needs its own), never recorded
+    # as evidence, never clearing a break
+    accept_unverified: str | None = None
+    # 0.12.0 (final): a restricted consultation (run --consult; kept by its continuations and retries), the
+    # owner's acceptance of it (--accept-consultation; it holds for the consultation's conversation, so a
+    # continuation or retry carries the parent's, with the run it was given in and its conditions, in
+    # consultation_accepted), and the empty temporary folder the CLI works in for it (made at launch; the
+    # workspace stays the caller's project for the records, the continuation checks and the monitoring
+    # decision)
+    consultation: bool = False
+    accept_consultation: str | None = None
+    consultation_accepted: dict | None = None
+    agent_cwd: Path | None = None
+    # Restricted Mode begins ("began") or ends ("ended") within this conversation with this follow-up, and the
+    # ordinary continuation to launch instead when a consultation's follow-up finds the provider recovered
+    mode_change: str | None = None
+    if_recovered: Callable[[], "RunSpec"] | None = None
+
+    @property
+    def operation(self) -> str:
+        """start (a new conversation) or resume (a continuation), for the compatibility checks."""
+        return "resume" if self.conversation_id else "start"
 
     @property
     def driver(self) -> Driver:
@@ -126,7 +255,12 @@ class RunSpec:
                           profile_args=self.cfg["access_profiles"][self.access],
                           add_dirs=list(self.add_dirs if add_dirs is None else add_dirs),
                           conversation_id=self.conversation_id, timeout_s=self.timeout_s,
-                          workspace=self.workspace, run_dir=run_dir)
+                          workspace=self.cwd, run_dir=run_dir)
+
+    @property
+    def cwd(self) -> Path:
+        """Where the agent CLI works: the workspace, or a consultation's empty temporary folder."""
+        return self.agent_cwd or self.workspace
 
 
 def read_brief(path: Path) -> str:
@@ -230,6 +364,14 @@ def plan_command(spec: RunSpec, exe: list[str], prompt: str, run_dir: Path) -> t
     argv = driver.build_command(exe, spec.invocation(run_dir), prompt)
     if cmdline_length(argv) <= MAX_INLINE_CMDLINE:
         return argv, "argv", prompt
+    if spec.consultation:
+        # A consultation sends its material directly: never through prompt.md and a grant of the run folder,
+        # which the agent would have to read with its tools (0.12.0, final pass).
+        raise XagentError("usage_error", f"this consultation's prompt ({len(prompt):,} characters with the charter and "
+                                         f"any shared rules) is too long for {driver.cli_label}'s command line, and a "
+                                         "consultation sends its material directly, never through a file the agent would "
+                                         "have to read: shorten the material, or divide it over this consultation's "
+                                         "follow-ups")
     pointer = FILE_POINTER_TEMPLATE.format(path=run_dir / "prompt.md")
     argv = driver.build_command(exe, spec.invocation(run_dir, [*spec.add_dirs, str(run_dir)]), pointer)
     if cmdline_length(argv) > MAX_INLINE_CMDLINE:
@@ -269,7 +411,10 @@ def classify_error(proc: ProcResult, report: AgentReport, stderr_text: str,
         return XagentError("invalid_output", f"the agent CLI's output was not {spec.driver.output_description}",
                            suspected_cause=cause)
     if report.status != SUCCESS:
-        msg = f"agent reported status {status!r}" + (f": {agent_err}" if agent_err else "")
+        # (0.12.0 B2.1: a status the driver does not recognise is None: no end of the turn, not a reported failure)
+        msg = (f"agent reported status {status!r}" if report.status is not None else
+               f"the agent CLI's output gives no end of the turn that xagent recognises (status {status!r})") \
+            + (f": {agent_err}" if agent_err else "")
         if cause == "timeout":
             return XagentError("timeout", msg, basis="heuristic", suspected_cause=cause, retryable=True)
         return XagentError("agent_failed", msg, suspected_cause=cause, retryable=retryable)
@@ -618,44 +763,181 @@ def truncate_for_echo(result: dict) -> dict:
     return shown
 
 
-def execute(spec: RunSpec, dry_run: bool) -> int:
+@dataclass
+class Prepared:
+    """A run planned without running anything or writing anything (execute's first step)."""
+    exe: list[str]
+    run_id: str
+    run_dir: Path
+    home: Path
+    prompt: str
+    argv: list[str]
+    transport: str
+    prompt_arg: str | None
+    shown: list[str]
+    grace: float
+    env: dict[str, str] | None
+    env_record: dict
+    charter_meta: dict | None
+    shared_meta: dict | None
+    render_plan: dict | None
+
+
+def prepare(spec: RunSpec) -> Prepared:
     driver = spec.driver
     exe = resolve_executable(spec.cfg["executable"])
     charter_text, charter_meta = load_charter() if spec.use_charter else (None, None)
+    if charter_text is not None:
+        # The charter's Restricted Mode section reaches only a consultation xagent started (0.12.0, D168).
+        charter_text = charter_for(charter_text, consultation=spec.consultation)
+        if spec.consultation:
+            charter_meta = {**charter_meta, "restricted_section": True}
+    if spec.consultation and spec.agent_cwd is None:
+        spec.agent_cwd = Path(CONSULTATION_FOLDER_NOTE)   # a placeholder until the launch makes the folder
     home = xagent_home()
     run_id = new_run_id(spec.agent_name)
     run_dir = run_dir_for(home, run_id)
     render_plan = None
     context = spec.context
+    if spec.consultation and spec.mode_change == "began" and charter_text is not None:
+        context = restricted_mode_begins(restricted_section(charter_text))
     if spec.render:
         render_plan = {**render_integration.check_available(spec.access),
                        "spool": render_integration.spool_relative(run_id)}
         note = render_integration.agent_note(render_plan["python"], run_id)
         context = f"{context.strip()}\n\n{note}" if context else note
-    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id),
-                            context=context, purpose=spec.purpose)
+    shared, shared_meta = shared_rules_section(spec, home)
+    prompt = compose_prompt(spec.brief_text, charter_text, continuation=bool(spec.conversation_id), context=context,
+                            shared=shared, purpose=spec.purpose, consultation=spec.consultation)
     argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
     shown = displayed_argv(argv, prompt_arg, transport)
     grace = float(spec.cfg.get("kill_grace_s", 30))
-    env, env_record = child_environment(spec.cfg.get("environment"), spec.cfg.get("environment_remove"))
+    env, env_record = driver.run_environment(spec.cfg)
     spec.setup_warnings = [*spec.setup_warnings,
                            *driver.prompt_warnings(prompt, spec.cfg["access_profiles"][spec.access])]
+    return Prepared(exe=exe, run_id=run_id, run_dir=run_dir, home=home, prompt=prompt, argv=argv,
+                    transport=transport, prompt_arg=prompt_arg, shown=shown, grace=grace, env=env,
+                    env_record=env_record, charter_meta=charter_meta, shared_meta=shared_meta, render_plan=render_plan)
 
+
+def execute(spec: RunSpec, dry_run: bool) -> int:
+    p = prepare(spec)
     if dry_run:
-        print_json({"schema": "xagent.dry_run/1", "dry_run": True, "agent": spec.agent_name,
+        # Nothing is run and nothing is written: the brief comes from what is already recorded.
+        brief = compat.stored_brief(p.home, spec.agent_name, spec.cfg, spec.driver, operation=spec.operation,
+                                    access=spec.access, availability=compat.NOT_CHECKED,
+                                    availability_reason="dry run: no provider command was run", stage="dry_run",
+                                    args=p.argv[len(p.exe):])
+        # A consultation's continuation: the plan shown is the consultation's, but the launch decides whether the
+        # provider is still restricted (B4 C3; 0.12.0, D172). Said where it is read, without any provider query.
+        unassessed = spec.consultation and spec.if_recovered is not None
+        warnings = list(spec.setup_warnings)
+        if unassessed:
+            warnings.append("Restricted Mode was not reassessed in this dry run: the plan shown is the consultation's; "
+                            "if the launch finds the provider recovered, this conversation continues under the "
+                            "ordinary rules instead (read-only, in the workspace, with the ordinary directories)")
+        compat.write_brief(brief, "dry run, nothing checked or sent" + ("; Restricted Mode not reassessed"
+                                                                         if unassessed else ""))
+        print_json({"schema": "xagent.dry_run/2", "dry_run": True, "agent": spec.agent_name,
                     "model": spec.model, "effort": spec.effort, "access": spec.access, "workspace": str(spec.workspace),
                     "add_dirs": spec.add_dirs, "inherited_dirs": spec.inherited_dirs,
                     "inherit_dirs": spec.inherit_dirs,
-                    "warnings": spec.setup_warnings, "timeout_s": spec.timeout_s, "transport": transport,
-                    "prompt_chars": len(prompt), "charter": charter_meta,
+                    "warnings": warnings, "timeout_s": spec.timeout_s, "transport": p.transport,
+                    "prompt_chars": len(p.prompt), "charter": p.charter_meta, "shared_rules": p.shared_meta,
                     "conversation_id": spec.conversation_id, "parent_run_id": spec.parent_run_id,
                     "purpose": spec.purpose, "policy": spec.policy, "usage_gate": spec.usage_gate,
                     "usage_thresholds": {"review": alert_in_force(spec, "(dry run)"),
                                          "approval": limit_in_force(spec, "(dry run)")},
-                    "argv": shown, "cwd": str(spec.workspace), "environment": env_record,
-                    "render": render_plan, "process_exit_mode": spec.exit_mode,
-                    "run_dir": f"{run_dir} (not created in a dry run)"})
+                    "argv": p.shown, "cwd": str(spec.cwd), "environment": p.env_record,
+                    "render": p.render_plan, "process_exit_mode": spec.exit_mode,
+                    "run_dir": f"{p.run_dir} (not created in a dry run)",
+                    **({"consultation": consultation_plan(spec)} if spec.consultation else {}),
+                    "dispatched": False, "provider_brief": [brief]})
         return EXIT_OK
+    result = _launch_checked(spec, p)
+    print_json(truncate_for_echo(result))
+    return result["process_exit"]["code"]
+
+
+def launch(spec: RunSpec) -> dict:
+    """Run without printing the result (a targeted recheck, cli.cmd_recheck); refusals before dispatch
+    raise XagentError as for execute."""
+    return _launch_checked(spec, prepare(spec))
+
+
+def _launch_checked(spec: RunSpec, p: Prepared) -> dict:
+    """launch_prepared, assessed once more (under a new run id) when the agent CLI's build changed between
+    its checks and the dispatch. One launch attempt has one allowance of build changes, shared by the checks
+    and the last identity check before dispatch (0.12.0 B2): a second change stops it. Nothing is sent before.
+    A consultation's follow-up that finds the provider no longer in Restricted Mode is launched instead as the
+    ordinary continuation of its conversation, assessed under the ordinary rules (D169)."""
+    try:
+        return _launch_attempt(spec, p)
+    except ProviderRecovered:
+        ordinary = spec.if_recovered()
+        sys.stderr.write("xagent: the provider is no longer in Restricted Mode here: the conversation continues under "
+                         f"the ordinary rules ({ordinary.access} access, in the workspace)\n")
+        sys.stderr.flush()
+        return _launch_attempt(ordinary, prepare(ordinary))
+
+
+def _launch_attempt(spec: RunSpec, p: Prepared) -> dict:
+    warnings_before = list(spec.setup_warnings)
+    try:
+        return launch_prepared(spec, p, changes_allowed=1)
+    except compat.PreDispatchRefusal as exc:
+        if exc.final:
+            raise
+        spec.setup_warnings = warnings_before
+        sys.stderr.write("xagent: the agent CLI changed just before dispatch: its checks are made once more\n")
+        sys.stderr.flush()
+        again = prepare(spec)
+        spec.setup_warnings = list(dict.fromkeys(spec.setup_warnings))   # prepare adds the prompt's warnings again
+        return launch_prepared(spec, again, changes_allowed=exc.changes_left)
+
+
+def launch_prepared(spec: RunSpec, p: Prepared, changes_allowed: int = 1) -> dict:
+    """The compatibility checks, then the run and its records. A launch refused by the checks raises
+    XagentError (with the provider brief) before anything is written or sent."""
+    driver = spec.driver
+    exe, run_id, run_dir, home, argv = p.exe, p.run_id, p.run_dir, p.home, p.argv
+    transport, prompt, shown, grace, env, env_record = p.transport, p.prompt, p.shown, p.grace, p.env, p.env_record
+    charter_meta, render_plan = p.charter_meta, p.render_plan
+    # B2.1: whether file changes in the workspace are detected (the core monitoring of the read-only boundary);
+    # the snapshot before dispatch confirms it.
+    monitoring = change_detection(find_git(), spec.workspace)
+    assessment = compat.assess_launch(home, spec.agent_name, spec.cfg, driver, exe, env,
+                                      compat.Launch(spec.operation, spec.access, spec.model, spec.effort,
+                                                    argv[len(exe):]),
+                                      ignore_break=spec.recheck_break, changes_allowed=changes_allowed,
+                                      expected_build=spec.expected_build, monitoring=monitoring,
+                                      accept=spec.accept_unverified, consultation=spec.consultation,
+                                      accept_consultation=spec.accept_consultation,
+                                      accepted_conditions=(spec.consultation_accepted or {}).get("conditions"))
+    if assessment.error is not None:
+        if spec.if_recovered is not None and assessment.not_restricted:
+            raise ProviderRecovered()
+        assessment.error.provider_brief = [assessment.brief_dict("refused", False)]
+        raise assessment.error
+    if spec.recheck_probe:
+        # A recheck's boundary probe is judged by an unchanged workspace: it goes ahead only where that is measured.
+        assessment.needs_monitoring = True
+    if spec.consultation:
+        # The consultation's own working folder, made only now that the launch goes ahead: empty, temporary,
+        # and no security boundary (the CLI's tools may still reach other folders). The command is planned
+        # again for it (Codex names its working folder on the command line).
+        import tempfile
+        spec.agent_cwd = Path(tempfile.mkdtemp(prefix="xagent-consult-"))
+        try:
+            argv, transport, prompt_arg = plan_command(spec, exe, prompt, run_dir)
+        except XagentError:
+            _remove_consultation_folder(spec)
+            raise
+        shown = displayed_argv(argv, prompt_arg, transport)
+    launch_entry = assessment.brief_dict("launch", None)
+    compat.write_brief(launch_entry, "launch, before dispatch")
+    spec.setup_warnings = [*spec.setup_warnings, *assessment.warnings]
+    state = {"phase": "assessed", "launch_entry": launch_entry, "prompt": prompt, "shared_rules": p.shared_meta}
 
     run_dir.mkdir(parents=True, exist_ok=False)
     started = now_iso()
@@ -669,30 +951,43 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
         "xagent": XAGENT_VERSION, "python": platform.python_version(), "platform": platform.platform(),
         "render": render_plan,   # the broker's ticket is never recorded
         "process_exit_mode": spec.exit_mode,
+        **({"consultation": True, "agent_cwd": str(spec.agent_cwd)} if spec.consultation else {}),
     })
-    # Where to follow a run while it works (for example a background run): its records folder.
-    mode_note = ("; background mode: the process exits 0 for success, limitations or needs input, so act on the "
-                 "result's exit_code" if spec.exit_mode == "background" else "")
-    sys.stderr.write(f"xagent: run {run_id} started ({spec.agent_name}, {spec.model}); output so far: "
-                     f"xagent show {run_id} --part stdout; records: {run_dir}{mode_note}\n")
-    sys.stderr.flush()
+    # The run is announced as started only when the provider's process has started (_execute_run,
+    # started_note): a launch withdrawn before dispatch never announces its provisional run id.
     parent = spec.parent_result or {}
     base = {
         "schema": RESULT_SCHEMA, "run_id": run_id, "parent_run_id": spec.parent_run_id,
         "purpose": spec.purpose, "root_run_id": parent.get("root_run_id") or parent.get("run_id") or run_id,
+        "requested_conversation_id": spec.conversation_id,   # 0.12.0: conversation_id is the one that answered
         "label": spec.label, "agent": spec.agent_name, "driver": driver.name, "model": spec.model,
         "effort": spec.effort, "access": spec.access, "workspace": str(spec.workspace), "add_dirs": spec.add_dirs,
         "inherited_dirs": spec.inherited_dirs, "inherit_dirs": spec.inherit_dirs, "transport": transport, "run_dir": str(run_dir),
     }
+    if spec.consultation:   # 0.12.0 (final): the run record says that it was a restricted consultation
+        base["consultation"] = consultation_record(spec, assessment, run_id)
+    if spec.mode_change:    # Restricted Mode began or ended within the conversation with this run
+        base["restricted_mode_change"] = spec.mode_change
     stdin_bytes = prompt.encode("utf-8") if transport == "stdin" else None
     try:
         result = _execute_run(spec, exe, argv, run_dir, home, grace, started, charter_meta, base, stdin_bytes,
-                              env)
+                              env, assessment, state)
+    except compat.PreDispatchRefusal as exc:
+        # The build changed after the checks, or the change detection the launch relied on failed: nothing was
+        # sent, so no run is recorded (this process created the folder a moment ago and nothing else has
+        # written to it).
+        _remove_own_run_dir(run_dir)
+        _remove_consultation_folder(spec)
+        sys.stderr.write(f"xagent: the prepared run {run_id} was withdrawn before dispatch ({exc.why}); its folder "
+                         "was removed and nothing was sent\n")
+        raise
     except Exception as exc:  # report, never swallow
         error = {"kind": "internal_error", "message": f"{type(exc).__name__}: {exc}", "basis": "confirmed",
                  "suspected_cause": None, "retryable": False, "traceback": traceback.format_exc()[-4000:]}
         if isinstance(exc, XagentError):
             error = exc.to_dict()
+        start_failed = isinstance(exc, StartFailed)
+        dispatched = _dispatched(state, start_failed)
         result = {**base, "outcome": "failed",
                   "exit_code": ERROR_EXIT.get(error["kind"], EXIT_INTERNAL),
                   "conversation_id": spec.conversation_id, "agent_status": None, "response": None,
@@ -705,8 +1000,20 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
                   "render": ({"requested": True, "enabled": None,
                               "log": str(run_dir / "render.jsonl") if (run_dir / "render.jsonl").exists() else None}
                              if spec.render else None),
-                  "timing": {"started": started}, "versions": {"xagent": XAGENT_VERSION, "policy": spec.policy},
-                  "compatibility": None, "warnings": list(spec.setup_warnings)}
+                  "timing": {"started": started},
+                  "versions": {"xagent": XAGENT_VERSION, "agent_cli": assessment.version_text,
+                               "charter": charter_meta, "shared_rules": p.shared_meta, "policy": spec.policy},
+                  "compatibility": compatibility(assessment.version_text, spec.cfg),
+                  "warnings": list(spec.setup_warnings),
+                  "provider_brief": [compat.result_brief(assessment, None, {"recorded": False, "note": "the run failed "
+                                                                            "before its output could be read"},
+                                                         launch_entry, dispatched=dispatched,
+                                                         failure=error["message"], start_failed=start_failed)],
+                  "dispatched": dispatched,
+                  "delivery": delivery(state, None, dispatched)}
+    if spec.consultation:
+        # What the agent left in its consultation folder (expected: nothing), then the folder is removed.
+        result["consultation"] = {**base["consultation"], **_consultation_folder_after(spec, result)}
     limits = coordination_limits(spec.cfg)
     limits["conversation_threshold_tokens"] = alert_in_force(spec, base["run_id"])["tokens"]
     limits["conversation_limit_tokens"] = limit_in_force(spec, base["run_id"])["tokens"]
@@ -715,26 +1022,167 @@ def execute(spec: RunSpec, dry_run: bool) -> int:
     result["process_exit"] = process_exit(result["exit_code"], spec.exit_mode)
     write_json(run_dir / "result.json", result)
     append_index(home, result)
-    print_json(truncate_for_echo(result))
-    return result["process_exit"]["code"]
+    if result["provider_brief"][0].get("actionable_change"):
+        compat.write_brief(result["provider_brief"][0], "after the run: changed")
+    return result
+
+
+def consultation_plan(spec: RunSpec) -> dict:
+    """A dry run's account of a consultation (nothing is checked, made or sent)."""
+    return {"restricted_mode": True, "reassessed": False, "capability": compat.CONSULTATION_CAPABILITY,
+            "acceptance": spec.accept_consultation,
+            "accepted_in": (spec.consultation_accepted or {}).get("run_id"),
+            "access": spec.access, "add_dirs": [], "render": False,
+            "working_folder": CONSULTATION_FOLDER_NOTE,
+            "note": ("whether the provider is in Restricted Mode is decided by the launch's checks, not by a dry run"
+                     + ("; if it is no longer restricted, this conversation continues under the ordinary rules"
+                        if spec.if_recovered is not None else ""))}
+
+
+def consultation_record(spec: RunSpec, assessment: compat.Assessment, run_id: str) -> dict:
+    """The run record of a restricted consultation: why the provider was restricted, the owner's acceptance,
+    and what xagent enforced. A consultation clears nothing and is credited as no evidence. The acceptance
+    holds for the consultation's conversation: accepted_in is the run it was given in, and conditions are
+    those it was given under, which the conversation's continuations and retries are checked against."""
+    restricted = (assessment.brief.restricted if assessment.brief else None) or {}
+    carried = spec.consultation_accepted
+    return {"restricted_mode": True, "capability": compat.CONSULTATION_CAPABILITY,
+            "acceptance": spec.accept_consultation, "acceptance_scope": "conversation",
+            "accepted_in": carried["run_id"] if carried else run_id, "acceptance_carried": bool(carried),
+            "conditions": carried["conditions"] if carried else assessment.conditions,
+            "control": restricted.get("control"),
+            "core_monitoring": restricted.get("core_monitoring"), "tool_isolation": compat.TOOL_ISOLATION,
+            "breaks": list(assessment.restricted_breaks), "access": spec.access, "add_dirs": [], "render": False,
+            "transport": "direct (argument or standard input), never a file the agent reads",
+            "working_folder": "an empty temporary folder, removed after the run (no security boundary)",
+            "records_evidence": False, "clears_breaks": False}
+
+
+def _consultation_folder_after(spec: RunSpec, result: dict) -> dict:
+    folder = spec.agent_cwd
+    out: dict = {"files_left": None}
+    if folder is None or not folder.is_dir():
+        return out
+    try:
+        names = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*"))
+    except OSError as exc:
+        names = None
+        result.setdefault("warnings", []).append(f"the consultation folder could not be listed: {exc}")
+    out["files_left"] = names[:50] if names is not None else None
+    if names:
+        result.setdefault("warnings", []).append(
+            f"the agent left {len(names)} item(s) in its consultation folder although Restricted Mode asks it to "
+            f"change no file: {', '.join(names[:10])} (the folder was removed; the project was not its folder)")
+    _remove_consultation_folder(spec, result.setdefault("warnings", []))
+    return out
+
+
+def _remove_consultation_folder(spec: RunSpec, warnings: list[str] | None = None) -> None:
+    import shutil
+    folder = spec.agent_cwd
+    if folder is None or not spec.consultation or not folder.is_dir():
+        return
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        message = f"the consultation folder {folder} could not be removed: {exc}"
+        if warnings is not None:
+            warnings.append(message)
+        else:
+            sys.stderr.write(f"xagent: warning: {message}\n")
+
+
+def _remove_own_run_dir(run_dir: Path) -> None:
+    import shutil
+    try:
+        shutil.rmtree(run_dir)
+    except OSError as exc:
+        sys.stderr.write(f"xagent: warning: the withdrawn run's folder {run_dir} could not be removed: {exc}\n")
+
+
+def _dispatched(state: dict, start_failed: bool) -> bool | None:
+    """Whether the request was handed to the agent CLI: True once its process started with the task; False
+    when it could not be started (process.StartFailed); None when an internal error left it unclear."""
+    if state.get("process_started"):
+        return True
+    if state.get("phase") == "starting":
+        return False if start_failed else None
+    return False
+
+
+def mismatch_findings(mismatch: dict, cli_label: str) -> tuple[dict, str]:
+    """The limitation and the warning of a continuation answered in another conversation (R-RUN-07)."""
+    asked, answered = mismatch["requested"], mismatch["returned"]
+    return ({"kind": "conversation_mismatch", "basis": "agent_output",
+             "detail": f"asked to continue conversation {asked}; {cli_label} answered in conversation {answered}"},
+            f"{cli_label} answered in conversation {answered}, not the requested {asked}: continuity cannot be "
+            "confirmed. The agent may not have had the requested conversation's earlier turns or its charter, so check "
+            f"the reply before relying on them. This run's usage counts for conversation {answered}, and xagent sends "
+            "no follow-up there")
+
+
+def delivery(state: dict, report: AgentReport | None, dispatched: bool | None, *,
+             timed_out: bool = False, interrupted: bool = False, mismatch: dict | None = None) -> dict:
+    """How far the request got, in two stages kept apart (0.12.0 B2.1), each with its basis.
+
+    delegation: NOT_SENT (the request did not reach the CLI), SENT (the CLI's process was started with it),
+    ACKNOWLEDGED (the CLI's own output named this run's conversation or thread), UNKNOWN (it is not known
+    whether the request reached the CLI).
+    turn: NOT_STARTED (no request reached the CLI), SUCCEEDED or FAILED (the CLI's own output reported how
+    the turn ended), INTERRUPTED (xagent stopped the run: a timeout or an interruption), UNKNOWN (the output
+    could not be read, or gives no end of the turn xagent recognises).
+
+    The task's own state is the run's outcome (success, success_with_limitations, needs_input, failed, ...),
+    not repeated here: a completed task is not an accepted deliverable. An exit status, an earlier
+    conversation id or a run folder establish neither stage; a conversation id alone establishes only the
+    acknowledgement, never a turn."""
+    if dispatched is not True:
+        why = ("the request did not reach the CLI" if dispatched is False else
+               "it is not known whether the request reached the CLI")
+        return {"delegation": "NOT_SENT" if dispatched is False else "UNKNOWN", "delegation_basis": why,
+                "turn": "NOT_STARTED" if dispatched is False else "UNKNOWN", "turn_basis": why}
+    if report is None:
+        return {"delegation": "SENT", "delegation_basis": "the CLI's process was started with the request",
+                "turn": "UNKNOWN", "turn_basis": "the run failed before the CLI's output could be read"}
+    if report.own_conversation_id:
+        what = "thread" if "events" in report.compat_facts else "conversation"
+        out = {"delegation": "ACKNOWLEDGED",
+               "delegation_basis": (f"the CLI's own output named this run's {what} {report.own_conversation_id}"
+                                    + (f", not the requested {mismatch['requested']}" if mismatch else ""))}
+    else:
+        out = {"delegation": "SENT", "delegation_basis": ("the CLI's process was started with the request; its "
+                                                          "output named no conversation of this run")}
+    if timed_out or interrupted:
+        out.update(turn="INTERRUPTED",
+                   turn_basis=f"the run was stopped ({'timeout' if timed_out else 'interruption'}) before the turn ended")
+    elif report.turn_started is False:
+        out.update(turn="NOT_STARTED",
+                   turn_basis=("the CLI's own output reported an error before any turn started "
+                               f"({report.agent_status}): no turn ran, so none ended"))
+    elif not report.parsed:
+        out.update(turn="UNKNOWN", turn_basis="the CLI's output could not be read; an exit status alone proves nothing")
+    elif report.status in (SUCCESS, "FAILED"):
+        out.update(turn="SUCCEEDED" if report.status == SUCCESS else "FAILED",
+                   turn_basis=f"the CLI's own output reported the end of the turn: {report.agent_status}")
+    else:
+        out.update(turn="UNKNOWN", turn_basis=("the CLI's own output gives no end of the turn that xagent recognises "
+                                               f"({report.agent_status!r})"))
+    return out
 
 
 def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, home: Path,
                  grace: float, started: str, charter_meta: dict | None, base: dict,
-                 stdin_bytes: bytes | None, env: dict[str, str] | None) -> dict:
+                 stdin_bytes: bytes | None, env: dict[str, str] | None, assessment: compat.Assessment,
+                 state: dict) -> dict:
     driver = spec.driver
     warnings: list[str] = list(spec.setup_warnings)
-    cli_version, version_warning = driver.version(exe, env)
-    if version_warning:
-        warnings.append(version_warning)
-    compat = compatibility(cli_version, spec.cfg)
-    if compat and compat["status"] != "validated":
-        warnings.append(f"agent CLI version {cli_version or '(unknown)'} is not one validated for this "
-                        f"integration ({', '.join(compat['validated'])}); recommended targeted checks: "
-                        + ("; ".join(compat["recommended_checks"]) or "see the agent's notes in the registry"))
+    # The version was read by the compatibility checks before the run (compat.assess_launch).
+    cli_version = assessment.version_text
+    legacy_compat = compatibility(cli_version, spec.cfg)
     options = spec.cfg.get("driver_options", {})
     before_run = driver.before_run(options, spec.conversation_id)
-    before_run.update(driver.preflight(exe, env))   # may refuse the run (XagentError)
+    if assessment.status is not None:
+        before_run["sign_in"] = assessment.status["state"]
     git = find_git()
     # The render broker starts before the first snapshot and stops (its spool deleted) as soon as the
     # agent CLI has ended, before the final snapshot. Git ignores the spool, and change attribution
@@ -752,20 +1200,43 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         extra_dirs, extra_notes = dirs_to_track(spec.add_dirs, before["top"] if before else None, adapter_dirs)
         extra_before = snapshot_dirs(git, extra_dirs, adapter_dirs)
 
+        # The build is checked once more just before dispatch (0.12.0): a change since the checks sends nothing;
+        # nor does a launch that goes ahead only because file changes are detected, if they are not (B2.1), in
+        # the workspace or in an approved additional directory (final pass: the whole monitored scope).
+        gaps = snapshot_gaps(before, extra_before)
+        compat.confirm_before_dispatch(assessment, tracked=not gaps, gaps=gaps)
+        state["phase"] = "starting"
+
+        # Announced only now that the provider's process exists (a withdrawn launch never announces its run).
+        # Where to follow a run while it works (for example a background run): its records folder.
+        mode_note = ("; background mode: the process exits 0 for success, limitations or needs input, so act on the "
+                     "result's exit_code" if spec.exit_mode == "background" else "")
+
+        def started_note(pid: int) -> None:
+            state["process_started"] = True
+            sys.stderr.write(f"xagent: run {base['run_id']} started: provider process started ({driver.cli_label}, "
+                             f"pid {pid}, {spec.agent_name}, {spec.model}); whether the provider took the request up "
+                             f"and finished is known only from the result; output so far: xagent show {base['run_id']} "
+                             f"--part stdout; records: {run_dir}{mode_note}\n")
+            sys.stderr.flush()
+
         # The output is written to the run folder as it arrives, so it can be followed during the
         # run and is kept if the run times out, is interrupted or the adapter is stopped.
         # process_started: when the agent CLI was started, to the microsecond (UTC); the run's model
         # requests are those recorded from then on (cache diagnostics, where a CLI's records give no
         # other way to tell; "started" has whole seconds only).
         process_started = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="microseconds")
-        proc = run_process(argv, spec.workspace, spec.timeout_s + grace,
+        proc = run_process(argv, spec.cwd, spec.timeout_s + grace,
                            spare=(exe[0], spec.cfg.get("spare_background_processes") or []),
                            input_bytes=stdin_bytes, env=env,
                            stdout_path=run_dir / "stdout.raw", stderr_path=run_dir / "stderr.txt",
-                           stdout_times_path=run_dir / "stdout.times.jsonl")
+                           stdout_times_path=run_dir / "stdout.times.jsonl", on_start=started_note)
+        state["process_started"] = True
+        state["phase"] = "ran"
     finally:
         if broker is not None:
             render_summary = broker.stop()
+    after_identity = compat.identify(exe)
     warnings += proc.warnings
     if render_summary is not None:
         warnings += [f"render broker: {w}" for w in render_summary["warnings"]]
@@ -788,10 +1259,15 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
         write_text_exact(run_dir / "response.md", response)
 
     limitations: list[dict] = list(report.limitations)
+    mismatch = conversation_mismatch(spec.conversation_id, report)
+    if mismatch:
+        finding, note = mismatch_findings(mismatch, driver.cli_label)
+        limitations.append(finding)
+        warnings.append(note)
     if not report.evidence_checked and report.evidence_gap and not (error is not None and not conversation_id):
         # (A run that failed before a conversation existed has no record to miss.)
         warnings.append(report.evidence_gap)
-    s_limits, s_warnings = driver.stderr_findings(stderr_text)
+    s_limits, s_warnings = driver.stderr_findings(stderr_text, report)
     limitations += s_limits
     if error is None:
         warnings += s_warnings    # on an error, stderr is already in error.stderr_tail
@@ -799,10 +1275,13 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     usage = report.usage
     conversation_usage = None
     previous = None
+    # A continuation's totals are set against the earlier ones of the conversation it was answered in: the
+    # requested one, unless the CLI named another (R-RUN-07).
+    counted_in = conversation_id if spec.conversation_id else None
     if report.usage_scope == "conversation":
         conversation_usage = report.usage
-        if spec.conversation_id:
-            previous, lookup_warnings = conversation_totals(home, spec.conversation_id)
+        if counted_in:
+            previous, lookup_warnings = conversation_totals(home, counted_in)
             warnings += lookup_warnings
         if spec.conversation_id and report.usage is not None:
             usage, usage_warning = usage_delta(report.usage, previous)
@@ -855,9 +1334,28 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     warnings += g_warnings
     if not changes.get("tracked"):
         warnings.append(changes["reason"])
+    dir_diffs = diff_dirs(extra_before, extra_after, spec.access, home, git) if spec.add_dirs else []
     if spec.add_dirs:
-        changes["additional_dirs"] = extra_notes + additional_dir_changes(
-            diff_dirs(extra_before, extra_after, spec.access, home, git), ev, limitations, warnings)
+        changes["additional_dirs"] = extra_notes + additional_dir_changes(dir_diffs, ev, limitations, warnings)
+    # What the comparison of the whole monitored scope found (0.12.0, final pass): the passive checks credit
+    # "nothing changed" only for no_changes.
+    changes["monitoring"] = monitoring_state(changes, events, [e for _, e in dir_diffs])
+    # Writes outside the folders the agent was given (R-GOV-01, UD-6; 0.12.0, D172): the agent's own successful
+    # structured file modifications; one limitation and a warning per outside path, the system temporary folder
+    # informational. The folders are those the CLI worked with: its working folder (the workspace, or a
+    # consultation's temporary folder) and the additional directories.
+    scope = scope_writes(report.actions, roots=[str(spec.cwd), *spec.add_dirs], base=str(spec.cwd),
+                         temp=tempfile.gettempdir())
+    inside = scope.pop("inside")
+    scope_limits, scope_warnings = scope_findings(scope)
+    limitations += scope_limits
+    warnings += scope_warnings
+    if spec.access == "read-only" and not spec.consultation:
+        # Inside those folders, a read-only run is judged by the agent's own record too (R-GOV-09; 0.12.0, D190).
+        # (What a consultation leaves in its own temporary folder is reported on its own.)
+        limitations += recorded_changes(inside, [*events, *(e for _, found in dir_diffs for e in found)])
+    changes["outside_scope"] = {**scope, "checked": report.parsed, "complete": report.evidence_checked,
+                                "basis": SCOPE_BASIS}
     if changes.get("tracked"):
         # Other xagent runs that overlapped this one, and the files they also claim.
         warnings += concurrency.annotate(home, base["run_id"], started, changes)
@@ -875,8 +1373,8 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     if conversation_id:
         reading, sub_warnings = read_subagents(driver, options, conversation_id, env, conversation_usage)
         warnings += sub_warnings
-        if reading is not None and spec.conversation_id:
-            previous_subagents, lookup_warnings = conversation_subagents(home, spec.conversation_id)
+        if reading is not None and counted_in:
+            previous_subagents, lookup_warnings = conversation_subagents(home, counted_in)
             warnings += lookup_warnings
     token_accounting = tokens.accounting(
         driver.usage_semantics, run_id=base["run_id"], usage=usage, conversation_usage=conversation_usage,
@@ -889,6 +1387,24 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
     cache_diag, cache_warnings = read_cache_diagnostics(driver, options, conversation_id, env, before_run,
                                                         process_started, (token_accounting or {}).get("run"), run_dir)
     warnings += cache_warnings
+    # Passive compatibility evidence (0.12.0): only what this run's own output established, for this build.
+    facts = RunFacts(argv=list(argv), access=spec.access, operation=spec.operation,
+                     profile_args=list(spec.cfg["access_profiles"][spec.access]),
+                     requested_conversation=spec.conversation_id, prompt=state.get("prompt") or "",
+                     returncode=proc.returncode, timed_out=proc.timed_out, interrupted=proc.interrupted,
+                     stderr_text=stderr_text, limitations=limitations, monitoring=changes["monitoring"]["state"])
+    known = len(assessment.warnings)
+    try:
+        observed = compat.record_run(home, assessment, report, facts, base["run_id"], after_identity,
+                                     probe=spec.recheck_probe)
+    except Exception as exc:  # the run's own record comes first; the missing evidence is reported
+        observed = {"recorded": False, "passes": [], "clauses": [], "partial": [], "breaks": [],
+                    "note": f"this run's compatibility evidence could not be recorded: {type(exc).__name__}: {exc}"}
+        warnings.append(observed["note"])
+    warnings += assessment.warnings[known:]
+    reached = delivery(state, report, True, timed_out=proc.timed_out, interrupted=proc.interrupted, mismatch=mismatch)
+    provider_brief = [compat.result_brief(assessment, report, observed, state["launch_entry"], turn=reached["turn"],
+                                          gaps=gaps or snapshot_gaps(after, extra_after))]
     return {
         **base,
         "outcome": outcome, "exit_code": exit_code,
@@ -910,8 +1426,12 @@ def _execute_run(spec: RunSpec, exe: list[str], argv: list[str], run_dir: Path, 
                    "agent_s_scope": "conversation" if cumulative else "run"},
         "leftover_processes": proc.leftover,
         "versions": {"xagent": XAGENT_VERSION, "agent_cli": cli_version, "charter": charter_meta,
-                     "policy": spec.policy},
-        "compatibility": compat,
+                     "shared_rules": state["shared_rules"], "policy": spec.policy},
+        "compatibility": legacy_compat,
         "warnings": warnings,
         **report.extra,
+        # 0.12.0: the provider brief after the run, and how far the request got (runner.delivery).
+        "provider_brief": provider_brief,
+        "dispatched": True,
+        "delivery": reached,
     }

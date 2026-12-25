@@ -49,6 +49,9 @@ RESULT_FIELDS_0_10 = RESULT_FIELDS_0_9 | {"render"}
 # xagent 0.11.0 (result/10): the process exit status (mode, code), apart from the semantic exit_code, and the read-only
 # cache diagnostics (D142)
 RESULT_FIELDS_0_11 = RESULT_FIELDS_0_10 | {"process_exit", "cache_diagnostics"}
+# xagent 0.12.0 (result/11): the provider brief, whether the request was dispatched, and how far it got (D168);
+# the conversation asked for beside the one that answered (R-RUN-07)
+RESULT_FIELDS_0_12 = RESULT_FIELDS_0_11 | {"provider_brief", "dispatched", "delivery", "requested_conversation_id"}
 
 
 def spec_for(sb: Sandbox, cfg: dict, **kw) -> "runner.RunSpec":
@@ -149,7 +152,7 @@ class AgyReportTests(unittest.TestCase):
         old = {"step_index": 0, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "other-model"}
         path.write_text(json.dumps(old) + "\n", encoding="utf-8")
         before = driver.before_run({"transcript_path": sb.transcript_template}, "c1")
-        self.assertEqual(before, {"transcript_offset": 1})
+        self.assertEqual((before["transcript_offset"], before["transcript_of"]), (1, "c1"))
         new = {"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-neon-high"}
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(new) + "\n")
@@ -165,7 +168,7 @@ class ResultFieldTests(unittest.TestCase):
         sb = Sandbox(self)
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
-        self.assertEqual(set(r.data), RESULT_FIELDS_0_11)
+        self.assertEqual(set(r.data), RESULT_FIELDS_0_12)
         self.assertEqual(r.data["process_exit"], {"mode": "standard", "code": 0})
         self.assertIsNone(r.data["render"])
         self.assertIsNone(r.data["effort"])

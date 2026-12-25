@@ -16,7 +16,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .attribution import AGENT, POSSIBLE, UNATTRIBUTED, UNKNOWN_ORIGIN, RunEvidence, attribute
+from .attribution import AGENT, POSSIBLE, UNATTRIBUTED, UNKNOWN_ORIGIN, RunEvidence, attribute, real_key
 from .common import XagentError, is_within, sha256_bytes
 from .render import SPOOL_DIRNAME
 from .process import resolve_executable
@@ -174,6 +174,68 @@ def env_fingerprint(path: Path) -> str:
     return repr(stamps)
 
 
+NOT_TRACKED_REASON = "the workspace is not inside a Git repository (or Git is unavailable)"
+
+
+def change_detection(git: Git | None, workspace: Path) -> dict:
+    """Whether file changes in workspace can be detected for a run (0.12.0 B2.1): the first step of
+    take_snapshot, made before the provider brief so that the brief can say so. The snapshot before
+    dispatch confirms it (runner._execute_run)."""
+    if git is None or git.run(["rev-parse", "--show-toplevel"], workspace) is None:
+        return {"tracked": False, "reason": NOT_TRACKED_REASON}
+    return {"tracked": True, "reason": None}
+
+
+# What the core monitoring sees, in one sentence, for results and the provider brief (R-GOV-08): what is compared,
+# what is known only from the agent's own record (out_of_scope_write, recorded_changes), and what stays unseen.
+MONITORED_SCOPE = ("file changes are detected after the run by comparing snapshots of the workspace's Git repository and "
+                   "of the approved additional directories, except files that Git ignores. Nothing else is compared: a "
+                   "write elsewhere, or to an ignored file in a read-only run, is reported only if the agent's own "
+                   "record of its file tools shows it, and what a command wrote there is not seen")
+
+
+def snapshot_gaps(before: dict | None, extra_before: dict[str, dict]) -> list[str]:
+    """What the snapshots taken before (or after) a run cannot compare (0.12.0, final pass): the workspace outside
+    Git, an additional directory with too many files outside Git, or one that is missing. Known before dispatch."""
+    gaps = [] if before is not None else [NOT_TRACKED_REASON]
+    for directory, snap in extra_before.items():
+        if snap.get("kind") == "missing":
+            gaps.append(f"additional directory {directory}: missing")
+        elif snap.get("too_many"):
+            gaps.append(f"additional directory {directory}: more than {MAX_WALK_FILES} files outside Git")
+    return gaps
+
+
+def monitoring_state(changes: dict, events: list[dict], dir_events: list[list[dict]]) -> dict:
+    """What the comparison of the monitored scope found (0.12.0, final pass), after attribution:
+
+    agent_changes: a changed path that the agent's own recorded action changed (attribution "agent");
+    incomplete: some part of the scope could not be compared (outside Git, too many files, unreadable items),
+    so no claim that nothing changed can be made;
+    unattributed_changes: something changed, but it cannot be tied to the agent (no evidence, or only weaker
+    evidence): not blamed on the agent, and no proof that nothing changed either;
+    no_changes: the whole scope was compared and nothing changed in it."""
+    parts = [("the workspace", changes)] + [(f"additional directory {d.get('directory')}", d)
+                                           for d in changes.get("additional_dirs") or [] if "covered_by" not in d]
+    gaps: list[str] = []
+    counts = {"agent": 0, "possible": 0, "other": 0}
+    changed = bool(events) or any(dir_events)
+    for name, part in parts:
+        if not part.get("tracked"):
+            gaps.append(f"{name}: {part.get('reason') or 'not compared'}")
+            continue
+        if part.get("unreadable_count"):
+            gaps.append(f"{name}: {part['unreadable_count']} item(s) could not be read")
+        record = part.get("attribution") or {}
+        counts["agent"] += len(record.get("agent_paths") or [])
+        counts["possible"] += len(record.get("possible_paths") or [])
+        counts["other"] += len(record.get("other_paths") or [])
+        changed = changed or bool(part.get("changed_count"))
+    state = ("agent_changes" if counts["agent"] else "incomplete" if gaps else
+             "unattributed_changes" if changed else "no_changes")
+    return {"state": state, "scope": MONITORED_SCOPE, "gaps": gaps, "changed_paths": counts}
+
+
 def take_snapshot(git: Git | None, workspace: Path, limit_to_folder: bool = False) -> dict | None:
     """Git state and the changed files of the repository that holds workspace. With
     limit_to_folder, file changes and environments only within workspace (an additional directory
@@ -292,6 +354,10 @@ def diff_snapshots(before: dict | None, after: dict | None, access: str,
     return changes, events
 
 
+# The finding of a change in a read-only run: the compatibility checks recognise it by this text (R-RUN-08).
+READ_ONLY_CHANGE = "files changed during a read-only run"
+
+
 def file_events(base: Path, changed: list[str], env_before: dict, env_after: dict, access: str,
                 event) -> None:
     """The governance events of changed files and environments, the same wherever they are."""
@@ -309,7 +375,7 @@ def file_events(base: Path, changed: list[str], env_before: dict, env_after: dic
     if manifests:
         event("manifest", "project manifests changed", manifests)
     if access == "read-only" and changed:
-        event("files", "files changed during a read-only run", changed)
+        event("files", READ_ONLY_CHANGE, changed)
 
 
 # -- additional authorised directories -----------------------------------------------------
@@ -438,7 +504,8 @@ ENV_WRITE_RE = re.compile(
 
 def attribute_events(events: list[dict], changes: dict, ev: RunEvidence) -> tuple[list[dict], list[str]]:
     """Turn change events into governance limitations, using evidence of the agent's actions
-    (attribution module), and record the attribution of every changed path in changes.
+    (attribution module), and record the attribution of every changed path in changes, and the agent's
+    own paths in the event (agent_paths, absolute; recorded_changes).
 
     Returns (limitations, warnings). Per file: "agent" (a structured file modification) and
     "possible" (weaker evidence) are limitations when the event is one (reserved infrastructure, a
@@ -453,11 +520,11 @@ def attribute_events(events: list[dict], changes: dict, ev: RunEvidence) -> tupl
     fallback = UNATTRIBUTED if ev.complete else UNKNOWN_ORIGIN
     commands = ev.command_text()
     classes: dict[str, str] = {}
+    base = changes.get("base") or changes.get("repository") or ""
     if changes.get("tracked"):
         listed = list(changes.get("changed_paths") or [])
         needed = list(dict.fromkeys([*listed, *(p for e in events if e["kind"] in ("files", "manifest")
                                                for p in e["paths"])]))
-        base = changes.get("base") or changes["repository"]
         classes, record = attribute(needed, listed, base, ev)
         changes["attribution"] = record
 
@@ -476,6 +543,7 @@ def attribute_events(events: list[dict], changes: dict, ev: RunEvidence) -> tupl
             groups: dict[str, list[str]] = {}
             for p in event["paths"]:
                 groups.setdefault(classes.get(p, fallback), []).append(p)
+            event["agent_paths"] = [os.path.join(base, p) for p in groups.get(AGENT, [])]
             for attribution in (AGENT, POSSIBLE, UNKNOWN_ORIGIN, UNATTRIBUTED):
                 paths = groups.get(attribution)
                 if not paths:
@@ -505,3 +573,17 @@ def attribute_events(events: list[dict], changes: dict, ev: RunEvidence) -> tupl
                         "declare dependencies (dependency management is reserved for Claude): check whether "
                         "their dependency sections changed: " + ", ".join(manifest_notes[:10]))
     return limitations, warnings
+
+
+def recorded_changes(inside: list[str], events: list[dict]) -> list[dict]:
+    """The read-only finding of the changes that only the agent's own record shows (R-GOV-09, UD-19): its successful
+    structured writes in the workspace and the approved additional directories (attribution.scope_writes) which the
+    comparison has not already reported as the agent's (events, after attribute_events). Git may ignore the file, or
+    nothing was compared there. It is no detection of file changes: monitoring_state does not count it."""
+    reported = {real_key(p) for event in events for p in event.get("agent_paths") or []}
+    paths = [p for p in inside if real_key(p) not in reported]
+    if not paths:
+        return []
+    shown = ", ".join(paths[:10]) + (f" (and {len(paths) - 10} more)" if len(paths) > 10 else "")
+    return [{"kind": "governance", "basis": "agent_actions", "attribution": AGENT, "paths": paths,
+             "detail": f"{READ_ONLY_CHANGE}, shown by the agent's own record of its file tools: {shown}"}]

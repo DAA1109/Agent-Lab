@@ -3,11 +3,17 @@
   "sources": [
     {
       "path": "{claude_config_dir}/CLAUDE.md",
-      "role": "global user instructions: the authoritative common operating rules",
-      "required": true
+      "role": "the user's own instructions for Claude",
+      "required": false
+    },
+    {
+      "path": "{claude_config_dir}/rules/papercopter-shared.md",
+      "role": "the user's shared rules: sent to every external agent",
+      "required": false,
+      "shared": true
     }
   ],
   "follow_imports": true,
   "include_charter": true,
-  "notes": "Policy sources whose SHA-256 digests are compared with the reviewed baseline before every external-agent run or continuation. {claude_config_dir} is CLAUDE_CONFIG_DIR or ~/.claude. Files the global CLAUDE.md imports with @path are included automatically. The machine notes the global CLAUDE.md mentions are a record of the machine, not rules, and are not a source."
+  "notes": "Policy sources whose SHA-256 digests are compared, with the charter's, with the reviewed baseline before every external-agent run or continuation. {claude_config_dir} is CLAUDE_CONFIG_DIR or ~/.claude. A source that is not required may be absent. One that appears, changes or disappears needs a review, and so does a change of the mark \"shared\" alone; one that cannot be read stops delegation, and so does a missing import: files these sources import with @path are included automatically. Only the text of the source marked \"shared\" is ever sent to an external agent: as reviewed, with the charter, and without the files it imports."
 }

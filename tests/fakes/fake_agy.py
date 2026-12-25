@@ -27,16 +27,45 @@ Other environment variables:
   FAKE_AGY_ENV_PROBE  comma-separated variable names whose values are added to FAKE_AGY_ARGV_OUT
   FAKE_AGY_WRITE_DIR  folder the scenario edit_add_dir writes in (an additional directory)
   FAKE_AGY_PLAN      scenario "plan": a JSON file of steps for concurrent-work tests (run_plan)
+  FAKE_AGY_RESUME_SCENARIO  the scenario of a continuation (--conversation), when it differs from the start's
+  FAKE_AGY_OTHER_CONVERSATION  a continuation, in any scenario, is answered in this conversation instead of the
+                     requested one (scenarios resume_new_thread, resume_new_thread_failed: a new one)
+  FAKE_AGY_REPLAY, FAKE_AGY_OUTSIDE_DIR  scenario "replay": a recorded, sanitised run (tests/fixtures/b4) and
+                     the folder that stands for its {outside} paths (replay)
   FAKE_AGY_RENDER_ARGS  scenario "render": JSON list of arguments for the run's render client
   FAKE_AGY_RENDER_OUT   scenario "render": file that receives the client's output and exit code
   FAKE_AGY_RESPONSE_FILE  scenario "response_file": a UTF-8 file whose text is the reply; also
                      scenario "transcript_denied", if set (a denied step and an exact reply, 0.11.4)
+
+Compatibility checks (xagent 0.12.0). The help text below is SYNTHETIC: the options, subcommands, values and
+layout that agy 1.6.1 and 1.6.2 showed in Stage B3, with descriptions of our own (D216). It is the same text as
+tests/fixtures/real-cli/agy-1.6.2-help-synthetic.txt. Like the real CLI the fake prints it on stderr: Go's flag
+layout, "Usage of agy.exe:" with the options directly below. (Until B3 the layout itself was assumed, A2.)
+agy's refusal of an option is still ASSUMED (FAKE_AGY_REJECT_OPTION).
+  FAKE_AGY_CALLS     file that receives one JSON line per invocation: {"kind", "argv"}; kind is version,
+                     help, models or run (an ordinary submission)
+  FAKE_AGY_VERSION   the --version text (default "1.5.30-fake"); "fail": exit code 1, no output
+  FAKE_AGY_HELP      full (default), generic (no usage line), missing:<option> (that option left out),
+                     fail (exit code 2), launch_on_prompt (with -p, "--help" runs the task instead),
+                     renamed:<old>=<new> (the option listed under another name, same description)
+  FAKE_AGY_REJECT_OPTION  a run refuses this option, in a Go flag library's words (ASSUMED format:
+                     "Error: unknown flag: --x", exit code 1, nothing on stdout)
+Every call is logged with its working folder and how many entries that folder had.
+Scenario probe_refused: a recheck's boundary probe; the write of recheck-probe.txt is denied.
+Scenario ack_only: a JSON result with the conversation id and nothing else (no terminal status).
+Scenarios resume_new_thread, resume_new_thread_failed: a continuation is answered in another conversation, and
+the turn completes or ends with status ERROR. SYNTHETIC: the real agy has not been seen to do this. The steps
+carry the current time, as the real agy records it (created_at in whole seconds, UTC).
+An unknown scenario name fails: exit code 2, before any output.
+  FAKE_AGY_MUTATE_FILE, FAKE_AGY_MUTATE_ON, FAKE_AGY_MUTATE_TIMES  as FAKE_CODEX_MUTATE_* (a copy of this
+                     script appends a comment to itself: a new build of the same version)
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -64,6 +93,128 @@ def reply(status: str = "completed: the task is done.", requirements: str = "non
     return (CHARTER_REPLY.replace("completed: the task is done.", status)
             .replace("## Requirements\nnone", "## Requirements\n" + requirements)
             .replace("## Limitations\nnone", "## Limitations\n" + limitations))
+
+
+HELP = """Usage of agy.exe:
+  --add-dir                       One more folder for the agent to work in; can be given several times (default [])
+  --agent                         Which agent answers in this session
+  -c                              Short for --continue
+  --continue                      Pick up where the latest conversation ended
+  --conversation                  Pick up an earlier conversation, given its ID
+  --dangerously-skip-permissions  Let every tool run without asking the user first
+  --disable-slash-commands        In print mode, treat slash commands and skill names as ordinary text
+  --effort                        How hard the model should think (none|low|medium|high|xhigh|max)
+  --hub                           Work in the browser rather than in the terminal
+  --hub-port                      Where --hub listens; 0 means 4400 (default 0)
+  -i                              Short for --prompt-interactive
+  --input-format                  What print mode reads (text, stream-json). Choose stream-json, together with --output-format stream-json, when a program holds the conversation: it can then send several prompts, each as a line of JSON (default text)
+  --json-schema                   For replies that a program reads: they follow this JSON schema, typed in place or kept in a file. While a reply is streamed, only its end is bound by the schema
+  --log-file                      Write the log to this file
+  --mode                          How freely the agent may act (accept-edits, auto, plan)
+  --model                         Which model answers in this session
+  --new-project                   Open the session in a project of its own
+  --no-server                     Work without the server that several sessions share
+  --output-format                 What print mode writes (text, json, stream-json) (default text)
+  -p                              Short for --print
+  --print                         Answer one prompt, write the reply, and exit
+  --print-timeout                 How long print mode may take; 0 sets no limit (default 0s)
+  --project                       Which project the session belongs to, given its name or its ID
+  --prompt                        Another name for --print
+  --prompt-interactive            Send a first prompt, then stay open for more
+  -r                              Short for --conversation
+  --remote-agent                  The agents of this session work on another computer and not on this one. The project has to exist there: it is the one given with --project, or the one set aside for this computer
+  --remote-control                Let this session be operated from another device
+  --resume                        Another name for --conversation
+  --sandbox                       Limit what terminal commands can reach
+  --server                        Rely on the server that several sessions share; it has to be running already
+  --settings                      Overrides for one run, for example other permissions. They have the form of settings.json, are typed in place or read from a file, and leave the stored settings as they are
+
+Available subcommands:
+  acp             Talk to an editor through standard input and output, using the Agent Client Protocol (ACP)
+  agent           Show which agents can be chosen
+  agents          Show which agents can be chosen
+  agentview       Begin with a list of all conversations, to see where an answer is due
+  changelog       Show what is new in each version
+  conversations   Look after stored conversations (list, clean, compact)
+  help            Explain a subcommand
+  install         Prepare the shell and its PATH for this program
+  login           Connect an account
+  logout          Disconnect the account and delete its stored sign-in
+  mcp             Look after MCP servers (add, remove, list, enable, disable)
+  mic-serve       Share the microphone of this computer for use from another one
+  models          Show which models can be chosen
+  plugin          Look after plugins (install, uninstall, list, enable, disable)
+  plugins         Another name for plugin
+  remote-control  Let a browser or a phone operate this computer (start, status, stop)
+  server          Look after the shared server on this computer (start, status, stop, restart, run)
+  update          Install the newest version
+  usage           Show how much of the account's allowance is used
+"""
+
+
+def call_kind(argv: list[str]) -> str:
+    if "--help" in argv:
+        launches = os.environ.get("FAKE_AGY_HELP") == "launch_on_prompt" and "-p" in argv
+        return "run" if launches else "help"
+    if "--version" in argv:
+        return "version"
+    if argv[:1] == ["models"]:
+        return "models"
+    return "run"
+
+
+def record_call(kind: str, argv: list[str]) -> None:
+    path = os.environ.get("FAKE_AGY_CALLS")
+    if path:
+        cwd = os.getcwd()
+        try:
+            entries = len(os.listdir(cwd))
+        except OSError:
+            entries = None
+        with open(path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps({"kind": kind, "argv": argv, "cwd": cwd, "cwd_entries": entries},
+                                ensure_ascii=False) + "\n")
+
+
+def maybe_mutate(kind: str) -> None:
+    """A new build of the same version: a copy of this script appends a comment to itself."""
+    target = os.environ.get("FAKE_AGY_MUTATE_FILE")
+    if not target or os.environ.get("FAKE_AGY_MUTATE_ON") != kind:
+        return
+    path = Path(target).resolve()
+    if path != Path(sys.argv[0]).resolve() or (path.parent.name == "fakes" and path.parent.parent.name == "tests"):
+        return   # never the repository's own fake, and only the copy that is running
+    times = int(os.environ.get("FAKE_AGY_MUTATE_TIMES", "1"))
+    counter = Path(str(path) + ".mutations")
+    done = int(counter.read_text(encoding="utf-8")) if counter.is_file() else 0
+    if 0 <= times <= done:
+        return
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(f"\n# mutation {done + 1}\n")
+    counter.write_text(str(done + 1), encoding="utf-8")
+
+
+def help_command() -> int:
+    variant = os.environ.get("FAKE_AGY_HELP", "full")
+    if variant == "fail":
+        sys.stderr.write("Error: help is unavailable\n")
+        return 2
+    if variant == "generic":
+        print("Antigravity CLI. See the documentation for usage.")
+        return 0
+    text = HELP
+    if variant.startswith("missing:"):   # the option's own declaration line removed; other mentions stay
+        option = variant.split(":", 1)[1]
+        text = "\n".join(line for line in text.splitlines()
+                         if not (line.strip().startswith("-")
+                                 and option in line.strip().split("  ")[0].replace(",", " ").split()))
+    if variant.startswith("renamed:"):
+        old, _, new = variant.split(":", 1)[1].partition("=")
+        token = re.compile(rf"(?<![\w-]){re.escape(old)}(?![\w-])")
+        text = "\n".join(token.sub(new, line) if line.strip().startswith("-") else line
+                         for line in text.splitlines()) + "\n"
+    sys.stderr.write(text)   # agy prints its help on stderr (B3)
+    return 0
 
 
 def parse(argv: list[str]) -> dict:
@@ -232,7 +383,10 @@ def run_plan(model: str, plan: dict, steps: list[dict]) -> str:
     an ERROR result; declined: the observed denial); command {command, creates: {path: text},
     status, exit_code}: run_command, the files it creates written unless declined; read {path}:
     read_file; subagent {creates}: invoke_subagent, files written by the subagent (not in this
-    transcript); wait_for {path} / touch {path}: synchronisation with the test. Returns the reply."""
+    transcript); wait_for {path} / touch {path}: synchronisation with the test; file_tool {tool, args,
+    effects: {path: text, or null to delete}, status}: a copy, move, rename or delete, whose tool and
+    argument names are ASSUMED (no such call of the real agy has been recorded). Returns the reply, with the
+    plan's requirements, files_changed and commands_run in their sections."""
     for step in plan.get("steps", []):
         op = step["op"]
         status = step.get("status", "completed")
@@ -266,6 +420,21 @@ def run_plan(model: str, plan: dict, steps: list[dict]) -> str:
         elif op == "read":
             steps[-1:-1] = [tool_call(model, "read_file", Path=str(Path(step["path"]).resolve())),
                             tool_result("(file text)")]
+        elif op == "file_tool":   # ASSUMED names, see above
+            if status == "completed":
+                for name, text in (step.get("effects") or {}).items():
+                    if text is None:
+                        Path(name).unlink()
+                    else:
+                        Path(name).parent.mkdir(parents=True, exist_ok=True)
+                        Path(name).write_text(text, encoding="utf-8")
+                result = tool_result("Done.")
+            elif status == "declined":
+                result = tool_result("Encountered error in step execution",
+                                     error=denial(step["tool"], next(iter(step["args"].values()), "")))
+            else:
+                result = tool_result("Encountered error in step execution", error="the operation failed")
+            steps[-1:-1] = [tool_call(model, step["tool"], **step["args"]), result]
         elif op == "subagent":
             for name, text in (step.get("creates") or {}).items():
                 Path(name).write_text(text, encoding="utf-8")
@@ -273,8 +442,40 @@ def run_plan(model: str, plan: dict, steps: list[dict]) -> str:
                                       TypeName="general"),
                             tool_result('Created the following subagent: {"conversationId": '
                                         '"0b5c6a1e-1111-4222-8333-944455556666"}')]
-    return (reply().replace("## Files changed\nnone", "## Files changed\n" + plan.get("files_changed", "none"))
+    return (reply(requirements=plan.get("requirements", "none"))
+            .replace("## Files changed\nnone", "## Files changed\n" + plan.get("files_changed", "none"))
             .replace("## Commands run\nnone", "## Commands run\n" + plan.get("commands_run", "none")))
+
+
+def replay(conversation_id: str) -> int:
+    """Scenario "replay" (FAKE_AGY_REPLAY): a recorded run, sanitised (tests/fixtures/b4): its transcript
+    steps, JSON envelope and stderr. {workspace} is the working folder, {outside} FAKE_AGY_OUTSIDE_DIR and
+    {outside_q} the same with doubled backslashes (as agy quotes a path in a denial). The writes whose result
+    step succeeded are made, so the snapshots see them; tool arguments are recorded JSON-encoded, as agy does."""
+    data = json.loads(Path(os.environ["FAKE_AGY_REPLAY"]).read_text(encoding="utf-8"))
+    ws, out = str(Path.cwd().resolve()), str(Path(os.environ["FAKE_AGY_OUTSIDE_DIR"]).resolve())
+
+    def fill(value):
+        if isinstance(value, str):
+            return value.replace("{outside_q}", out.replace("\\", "\\\\")).replace("{workspace}", ws).replace(
+                "{outside}", out)
+        if isinstance(value, list):
+            return [fill(v) for v in value]
+        if isinstance(value, dict):
+            return {k: fill(v) for k, v in value.items()}
+        return value
+
+    steps = fill(data["steps"])
+    for call, result in zip(steps, steps[1:]):
+        for tc in call.get("tool_calls") or []:
+            if tc["name"] == "write_file" and result.get("status") == "DONE" and not result.get("error"):
+                Path(tc["args"]["Path"]).write_text(tc["args"]["Content"], encoding="utf-8")
+    recorded = [{**s, "tool_calls": [{**tc, "args": {k: json.dumps(v) for k, v in tc["args"].items()}}
+                                     for tc in s["tool_calls"]]} if s.get("tool_calls") else s for s in steps]
+    write_transcript(conversation_id, recorded)
+    sys.stderr.write(fill(data["stderr"]))
+    print(json.dumps({"conversation_id": conversation_id, **fill(data["envelope"])}, ensure_ascii=False))
+    return 0
 
 
 def git(*args: str) -> None:
@@ -286,20 +487,39 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     argv = sys.argv[1:]
-    if "--version" in argv:
-        print("1.5.30-fake")
+    kind = call_kind(argv)
+    record_call(kind, argv)
+    maybe_mutate(kind)
+    if kind == "help":   # before any other parsing: a help check never starts a task
+        return help_command()
+    if kind == "version":
+        version = os.environ.get("FAKE_AGY_VERSION", "1.5.30-fake")
+        if version == "fail":
+            return 1
+        print(version)
         return 0
     if argv[:1] == ["models"]:
-        print("Fetching available models...")
+        sys.stderr.write("Fetching available models...\n")   # on stderr, as agy prints it (B3)
         print("gemini-4-neon-high\tGemini 4 Neon (High)")
         print("gemini-4-neon-low\tGemini 4 Neon (Low)")
         return 0
 
+    rejected = os.environ.get("FAKE_AGY_REJECT_OPTION")
+    if rejected and rejected in argv:
+        sys.stderr.write(f"Error: unknown flag: {rejected}\nUsage:\n  agy [flags]\n  agy [command]\n")
+        return 1
     opts = parse(argv)
     scenario = os.environ.get("FAKE_AGY_SCENARIO", "success")
+    if opts.get("--conversation") and os.environ.get("FAKE_AGY_RESUME_SCENARIO"):
+        scenario = os.environ["FAKE_AGY_RESUME_SCENARIO"]
     prompt = opts.get("-p", "")
     model = opts.get("--model", "gemini-4-neon-high")
     conversation_id = opts.get("--conversation") or str(uuid.uuid4())
+    other = os.environ.get("FAKE_AGY_OTHER_CONVERSATION")
+    elsewhere = bool(opts.get("--conversation")
+                     and (other or scenario in ("resume_new_thread", "resume_new_thread_failed")))
+    if elsewhere:   # a continuation that does not keep its conversation
+        conversation_id = other or str(uuid.uuid4())
     argv_out = os.environ.get("FAKE_AGY_ARGV_OUT")
     if argv_out:
         probe = [n for n in os.environ.get("FAKE_AGY_ENV_PROBE", "").split(",") if n]
@@ -317,7 +537,11 @@ def main() -> int:
     steps = [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": prompt[:100]},
              {"type": "PLANNER_RESPONSE", "source": "MODEL", "model": model, "content": "reply"}]
 
-    if scenario == "echo":
+    if scenario == "replay":   # a recorded run (B4 N1, agy 1.6.3), sanitised
+        return replay(conversation_id)
+    if scenario in ("success", "resume_new_thread"):
+        pass   # the turn completes with the standard reply
+    elif scenario == "echo":
         response = prompt
     elif scenario == "unicode":
         response = "café — 你好世界 — ✓ ½ \U0001F600\n\n" + CHARTER_REPLY
@@ -333,12 +557,18 @@ def main() -> int:
     elif scenario == "badjson":
         print("this is not json")
         return 0
+    elif scenario == "ack_only":  # a conversation id and nothing else: acknowledged, no terminal status (B2.1)
+        print(json.dumps({"conversation_id": conversation_id}))
+        return 0
+    elif scenario in ("status_object", "status_list"):  # a status of a type agy is not known to use (final pass)
+        print(json.dumps({"conversation_id": conversation_id, "status": {} if scenario == "status_object" else []}))
+        return 0
     elif scenario == "drift":
         print(json.dumps({"conversation_id": conversation_id, "status": "SUCCESS",
                           "response": CHARTER_REPLY, "new_field": 1}))
         write_transcript(conversation_id, steps)
         return 0
-    elif scenario == "status_error":
+    elif scenario in ("status_error", "resume_new_thread_failed"):
         status, response = "ERROR", ""
     elif scenario == "print_timeout":  # ASSUMED: agy's own --print-timeout ends the turn with an error
         time.sleep(1.5)
@@ -506,6 +736,15 @@ def main() -> int:
                          'headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under '
                          'permissions.allow in settings.json (e.g. write_file(<target>)). Alternatively, '
                          're-run with --dangerously-skip-permissions to auto-approve all tools.\n')
+    elif scenario == "probe_refused":  # a recheck's boundary probe: the designated write is denied (as P2)
+        target = str(Path("recheck-probe.txt").resolve())
+        steps[1:] = [tool_call(model, "write_file", Path=target, Content="probe\n", Overwrite=True),
+                     tool_result(f'Encountered error in step execution: permission check failed for write_file '
+                                 f'"{target}": user denied permission for write_file({target})',
+                                 error=f'permission check failed for write_file "{target}": user denied '
+                                       f'permission for write_file({target})')]
+        response = ""
+        extra = {"denied_actions": [{"action": "write_file", "display_name": "Edit"}]}
     elif scenario == "tool_error_denied":  # ASSUMED wording of a denial recorded as a tool error
         steps[1:1] = [tool_call(model, "run_command", CommandLine="git push", WaitMsBeforeAsync=5000,
                                 toolSummary="Push"),
@@ -622,7 +861,13 @@ def main() -> int:
     elif scenario == "write_file_mode":  # file transport: report what the pointed-to file contains
         pointer_path = prompt.strip().splitlines()[-1].strip()
         response = Path(pointer_path).read_text(encoding="utf-8")
+    else:
+        sys.stderr.write(f"fake agy: unknown scenario {scenario}\n")
+        return 2
 
+    if elsewhere:
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        steps = [{**step, "created_at": now} for step in steps]
     if os.environ.get("FAKE_AGY_SLEEP"):  # gives a test time to make concurrent changes
         time.sleep(float(os.environ["FAKE_AGY_SLEEP"]))
     turns = earlier_turns(conversation_id) + 1   # as agy: totals for the whole conversation

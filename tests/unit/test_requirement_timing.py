@@ -216,7 +216,7 @@ class EndToEndTests(unittest.TestCase):
 class CharterTests(unittest.TestCase):
     def test_charter_v8_states_timing_and_handling(self):
         charter, meta = config.load_charter()
-        self.assertEqual(meta["version"], "8")
+        self.assertEqual(meta["version"], "10")   # v9 and v10 (0.12.0) left this part as it was
         for text in ("judged against the task this brief assigns you",
                      "A tag without a timing counts as current",
                      "never to avoid an interruption. If you are unsure, it is current",

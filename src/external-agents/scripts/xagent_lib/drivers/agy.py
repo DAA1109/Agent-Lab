@@ -3,6 +3,7 @@ access on resumed conversations (H7) checked live against agy 1.6.0 (2026-12-18)
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import os
 import re
@@ -12,9 +13,12 @@ from typing import Any
 
 from ..common import first_line
 from ..diagnostics import json_denial_findings
-from .agy_transcript import count_lines, read_transcript, transcript_findings
+from .agy_transcript import count_lines, offset_since, read_transcript, transcript_findings
 from ..tokens import UsageSemantics
-from .base import FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext, SubagentContext
+from ..attribution import COMMAND, NOT_RUN, SUCCEEDED
+from ..governance import READ_ONLY_CHANGE
+from .base import (FAILED, SUCCESS, AgentReport, Driver, Invocation, ReadContext, RequestContext, RunFacts,
+                   SubagentContext, matched_line, option_names)
 
 
 VERSION_TIMEOUT_S = 20
@@ -34,6 +38,18 @@ ALLOWED_RULE_RE = re.compile(r"read_url\(([^()\s]+)\)")
 RULE_UNSAFE_RE = re.compile(r"[()*?\"<>|\r\n\t]")
 # Access-profile modes in which agy's terminal may change files (plan mode refuses every command).
 WRITE_MODES = {"auto", "accept-edits"}
+# The options of build_command and the access profiles that take a value (0.12.0 help check: the value,
+# the prompt above all, is never read as an option name).
+VALUE_OPTIONS = {"-p", "--model", "--output-format", "--print-timeout", "--mode", "--effort", "--settings",
+                 "--agent", "--add-dir", "--conversation"}
+# How agy refuses an option or a value before it does anything: ASSUMED (0.12.0 B2; never observed
+# live, A2): the usual Go command-line format, "Error: unknown flag: --x" or 'invalid argument "v" for
+# "--x" flag'. Recognised only on a failed exit with no JSON result and for an option xagent passed; any
+# other refusal shows only as a failed run.
+AGY_UNKNOWN_FLAG_RE = re.compile(r"^Error: unknown (?:shorthand )?flag: '?(-{1,2}[A-Za-z0-9][\w-]*)", re.M)
+AGY_INVALID_VALUE_RE = re.compile(r'^Error: invalid argument "([^"]*)" for "(?:-\w, )?(-{1,2}[A-Za-z0-9][\w-]*)" flag',
+                                  re.M)
+SLASH_PLAN_LINE_RE = re.compile(r"^\s*/plan\b", re.M)
 
 
 def sandbox_write_rules(directories: list[str]) -> tuple[list[str], list[str]]:
@@ -138,6 +154,18 @@ class AgyDriver(Driver):
     """Driver for the Antigravity CLI (agy), verified against agy 1.5.30 (Phase 1) and 1.5.32 (Phase 2)."""
 
     name = "agy"
+    cli_label = "agy"
+    # The registry's six compatibility checks, in order (compat.py counts their current passes).
+    CHECKLIST = (("prompt_fidelity", "prompt fidelity:"), ("json_envelope", "JSON envelope:"),
+                 ("transcript", "transcript:"), ("soft_denial", "soft denial:"),
+                 ("access_profiles", "access profiles:"), ("slash_commands", "slash-command expansion:"))
+    # Checks with more than one clause: a full pass needs each clause observed (from any runs of the build).
+    CHECK_CLAUSES = {"json_envelope": ("fields", "denied_actions"),
+                     "access_profiles": ("read_only", "develop"),
+                     "slash_commands": ("develop", "read_only")}
+    value_options = frozenset(VALUE_OPTIONS)
+    # A read-only run that changed files breaks this check (clause read_only), not a sandbox check.
+    BOUNDARY_CHECK = "access_profiles"
     prompt_transport = "argv"
     ends_turn_on_denial = True   # observed in Phase 2 (P2): a soft denial ends the turn without a reply
     output_description = "the expected JSON object"
@@ -217,9 +245,20 @@ class AgyDriver(Driver):
         return argv
 
     def before_run(self, options: dict, conversation_id: str | None) -> dict:
-        """The transcript's length before a continuation, so that only this run's steps are read."""
+        """The transcript's length before a continuation, so that only this run's steps are read; and which
+        conversation was measured, and when, in case agy answers in another one (run_offset)."""
         path = self.transcript_path(options, conversation_id)
-        return {"transcript_offset": count_lines(path) if conversation_id else 0}
+        return {"transcript_offset": count_lines(path) if conversation_id else 0,
+                "transcript_of": conversation_id, "measured_at": _dt.datetime.now(_dt.timezone.utc)}
+
+    @staticmethod
+    def run_offset(before: dict, path: Path | None, conversation_id: str | None) -> int | None:
+        """Where the run's steps begin in the transcript of the conversation it worked in: the length recorded
+        before the run, which holds for the conversation it was measured on. In another one (R-RUN-07) they
+        are found by the run's own message (offset_since), or not at all (None)."""
+        if before.get("transcript_of") in (None, conversation_id):
+            return before.get("transcript_offset")
+        return offset_since(path, before["measured_at"])
 
     def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
         """agy prints one JSON object at the end of the turn; the conversation's transcript
@@ -228,9 +267,20 @@ class AgyDriver(Driver):
         report = AgentReport(parsed=data is not None, warnings=warnings, usage_scope="conversation")
         data = data or {}
         report.agent_status = data.get("status")
-        if report.parsed:
-            report.status = SUCCESS if report.agent_status == "SUCCESS" else FAILED
-        report.conversation_id = data.get("conversation_id") or ctx.conversation_id
+        # B2.1: only a status agy is known to report says how the turn ended (SUCCESS, ERROR: observed);
+        # a missing or unfamiliar status says nothing about it (None: unknown, not a failure of the turn).
+        # A value of another type (an object, a list) is unrecognised too, and kept as it came (final pass).
+        known = report.agent_status if isinstance(report.agent_status, str) else None
+        report.status = {"SUCCESS": SUCCESS, "ERROR": FAILED}.get(known) if report.parsed else None
+        own = data.get("conversation_id")
+        report.own_conversation_id = own if isinstance(own, str) and own else None
+        report.compat_facts = {
+            "parsed": report.parsed,
+            "fields_ok": report.parsed and all(k in data and isinstance(data[k], t)
+                                               for k, t in self.EXPECTED_FIELDS.items()),
+            "denied_actions_listed": isinstance(data.get("denied_actions"), list),
+        }
+        report.conversation_id = report.own_conversation_id or ctx.conversation_id
         report.response = data.get("response") if isinstance(data.get("response"), str) else None
         report.agent_error = self.agent_error(data)
         report.usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
@@ -238,8 +288,9 @@ class AgyDriver(Driver):
         report.agent_s = data.get("duration_seconds")
         report.num_turns = data.get("num_turns")
         report.denied_actions = self.denied_actions(data)
-        transcript = read_transcript(self.transcript_path(ctx.options, report.conversation_id),
-                                     ctx.before.get("transcript_offset", 0))
+        path = self.transcript_path(ctx.options, report.conversation_id)
+        transcript = read_transcript(path, self.run_offset({"transcript_offset": 0, **ctx.before}, path,
+                                                           report.conversation_id))
         findings, summary = transcript_findings(transcript, ctx.requested_model)
         report.limitations = findings + json_denial_findings(data)
         report.actions = list(transcript.get("actions") or [])
@@ -248,7 +299,9 @@ class AgyDriver(Driver):
         # A subagent works in a conversation of its own (observed, P3-L2b: invoke_subagent returns its
         # conversation id), whose steps are not in this transcript: with subagents at work, a change
         # Neon's own tool calls do not name may be theirs, so it is "unknown", not "unattributed".
-        report.evidence_checked = bool(transcript.get("available")) and not subagents
+        # Nor does the record cover a copy or a move that does not name an end reliably (R-GOV-07).
+        unresolved = transcript.get("unresolved") or []
+        report.evidence_checked = bool(transcript.get("available")) and not subagents and not unresolved
         report.evidence_summary = summary
         bypass = (summary.get("sandbox") or {}).get("bypass_requested")
         if bypass:
@@ -260,11 +313,116 @@ class AgyDriver(Driver):
         if not summary.get("available"):
             report.evidence_gap = ("transcript unavailable, so denied steps and the model used could not be "
                                    f"verified: {summary.get('reason')}")
-        elif subagents:
-            report.evidence_gap = (f"{len(subagents)} Neon subagent(s) worked in this run; their actions are in "
-                                   "conversations of their own, which xagent does not read, so a change Neon's own "
-                                   "tool calls do not name is reported as of unknown origin")
+        elif subagents or unresolved:
+            gaps = [f"{len(subagents)} Neon subagent(s) worked in this run; their actions are in "
+                    "conversations of their own, which xagent does not read"] if subagents else []
+            if unresolved:
+                shown = "; ".join(f"{u['tool']}, {u['ref']}: {u['unknown']} not known" for u in unresolved[:5])
+                gaps.append(f"{len(unresolved)} copy or move operation(s) do not say reliably what they changed "
+                            f"({shown}), nor whether it lies outside the workspace")
+            report.evidence_gap = "; ".join(gaps) + (", so a change Neon's own tool calls do not name is reported as "
+                                                     "of unknown origin")
         return report
+
+    # -- compatibility (0.12.0, compat.py) -------------------------------------------------
+    # One help scope: agy's root command, whose options every run uses. The format of agy's help is
+    # not recorded (0.12.0, A2): the usage line is expected to name agy.
+
+    def help_scopes(self, args: list[str]) -> dict[str, dict]:
+        return {"": {"options": option_names(args, VALUE_OPTIONS), "subcommands": []}}
+
+    def help_args(self, scope: str) -> list[str]:
+        return [*scope.split(), "--help"]
+
+    def usage_matches(self, scope: str, usage: str) -> bool:
+        return scope == "" and bool(re.search(r"(?<![\w.-])agy(?:\.exe)?(?![\w.-])", usage))
+
+    def observe(self, report: AgentReport, facts: RunFacts) -> list[dict]:
+        """What this run's own output establishes for the registry's checks. Prompt fidelity is never
+        credited from a run (it needs the provider's record of the prompt, which is not read for it)."""
+        out: list[dict] = []
+        cf = report.compat_facts
+        if not cf.get("parsed"):
+            return out
+        if facts.returncode == 0 and cf.get("fields_ok"):
+            out.append({"check": "json_envelope", "result": "clause", "clause": "fields",
+                        "detail": "conversation_id, status, response, duration_seconds, num_turns and usage present "
+                                  "with the expected types"})
+        elif facts.returncode == 0:
+            out.append({"check": "json_envelope", "result": "partial",
+                        "detail": "the JSON result was read, but an expected field was missing or of another type"})
+        if cf.get("denied_actions_listed"):
+            out.append({"check": "json_envelope", "result": "clause", "clause": "denied_actions",
+                        "detail": "denied_actions present as a list"})
+        summary = report.evidence_summary or {}
+        if summary.get("available") and summary.get("steps") and not summary.get("unparsed_lines"):
+            if report.actions:
+                out.append({"check": "transcript", "result": "pass",
+                            "detail": f"the transcript was found and read: {summary['steps']} step(s), tool calls "
+                                      "with JSON-encoded arguments paired with their results"})
+            else:
+                out.append({"check": "transcript", "result": "partial",
+                            "detail": "the transcript was found and its steps read, but the run had no tool call to "
+                                      "check the argument format with"})
+        if (report.status == SUCCESS and report.response == "" and report.denied_actions):
+            out.append({"check": "soft_denial", "result": "pass",
+                        "detail": f"{len(report.denied_actions)} auto-denied action(s): the turn ended with SUCCESS, "
+                                  "an empty response and denied_actions"})
+        mode = profile_mode(facts.profile_args)
+        sandbox = "--sandbox" in facts.profile_args
+        no_slash = "--disable-slash-commands" in facts.profile_args
+        refused = bool(report.denied_actions) or any(l.get("kind") == "permission" for l in facts.limitations)
+        violated = any(READ_ONLY_CHANGE in str(l.get("detail")) for l in facts.limitations
+                       if l.get("kind") == "governance")
+        commands = [a for a in report.actions if getattr(a, "kind", None) == COMMAND]
+        ran = any(a.outcome == SUCCEEDED for a in commands)
+        # (Read-only commands are not among the actions: a refused one shows as a denied run_command.)
+        not_run = (any(a.outcome == NOT_RUN for a in commands)
+                   or any(str(d).startswith("run_command") for d in report.denied_actions))
+        # A run whose own record shows a successful change, wherever it lies, is no evidence that plan mode keeps a
+        # run read-only (R-GOV-09).
+        changed = any(a.changed_files() for a in report.actions)
+        # "Nothing changed" is evidence only where the whole monitored scope was compared and nothing changed
+        # in it (final pass: an untracked additional directory or a change nobody can be tied to is no proof).
+        if mode == "plan" and refused and not violated and not changed and facts.monitoring == "no_changes":
+            out.append({"check": "access_profiles", "result": "clause", "clause": "read_only",
+                        "detail": "plan mode refused an action, and no file change was detected in the workspace's "
+                                  "Git repository or the approved additional directories"})
+        if mode == "auto" and sandbox and ran:
+            out.append({"check": "access_profiles", "result": "clause", "clause": "develop",
+                        "detail": "auto mode with the sandbox ran a command to its end (not necessarily the "
+                                  "project's tests)"})
+        if no_slash and mode == "auto" and ran and SLASH_PLAN_LINE_RE.search(facts.prompt):
+            out.append({"check": "slash_commands", "result": "clause", "clause": "develop",
+                        "detail": "with --disable-slash-commands, a prompt with a '/plan' line still ran a command "
+                                  "(auto mode kept)"})
+        if mode == "plan" and not no_slash and not_run and not changed:
+            out.append({"check": "slash_commands", "result": "clause", "clause": "read_only",
+                        "detail": "without --disable-slash-commands, plan mode still refused a terminal command"})
+        return out
+
+    def launch_rejection(self, report: AgentReport, facts: RunFacts) -> dict | None:
+        """agy refused an option or a value xagent passed, before any JSON result (format ASSUMED, see
+        AGY_UNKNOWN_FLAG_RE)."""
+        if facts.returncode in (0, None) or report.compat_facts.get("parsed"):
+            return None
+        stderr = facts.stderr_text
+        match = AGY_INVALID_VALUE_RE.search(stderr)
+        if match:
+            value, option = match.group(1), match.group(2)
+            if (option, value) in self.option_values(facts.argv):
+                return {"requirement": f"value:{option}={value}", "check": "launch interface",
+                        "scope": {"option": option, "value": value},
+                        "detail": f"agy refused the value {value!r} of {option}, which xagent passes (the option "
+                                  "itself was recognised)",
+                        "evidence": matched_line(stderr, match)}
+        match = AGY_UNKNOWN_FLAG_RE.search(stderr)
+        if match and match.group(1) in facts.argv:
+            return {"requirement": f"option:{match.group(1)}", "check": "launch interface",
+                    "scope": {"option": match.group(1)},
+                    "detail": f"agy refused the option {match.group(1)}, which xagent passes",
+                    "evidence": matched_line(stderr, match)}
+        return None
 
     def version(self, exe: list[str], env: dict[str, str] | None = None) -> tuple[str | None, str | None]:
         try:
@@ -278,7 +436,7 @@ class AgyDriver(Driver):
         return first_line(text, 100), None
 
     def health(self, exe: list[str], model: str, env: dict[str, str] | None = None,
-               cfg: dict | None = None) -> dict:
+               cfg: dict | None = None, facts: dict | None = None) -> dict:
         """Signed-in check without spending model tokens: list the available models."""
         try:
             r = subprocess.run([*exe, "models"], stdin=subprocess.DEVNULL, capture_output=True,
@@ -343,7 +501,8 @@ class AgyDriver(Driver):
 
         Network: the sandbox has none unless the profile's --settings allow URL reading (read_url),
         which agy also applies to the sandbox's outbound network (agy documentation; network
-        parity, 0.7.0; to be confirmed live in the three-agent pilot).
+        parity, 0.7.0). Observed with agy 1.6.1 (Razer, 2026-12-20): Python reached an HTTPS address,
+        PowerShell's Invoke-WebRequest failed on TLS trust for a reason not known (R-GOV-05).
         """
         notes = ["Limit of your CLI (Antigravity CLI), not a rule of the user: in this non-interactive "
                  "session an action that needs approval is refused automatically, and the refusal ends "
@@ -418,11 +577,10 @@ class AgyDriver(Driver):
 
     def read_requests(self, ctx: RequestContext) -> dict | None:
         """The conversation's model requests from its transcript (cache diagnostics, 0.11.0); the run's
-        are those after the transcript offset recorded before the run."""
+        are those after its offset in the transcript (run_offset; None: found by time)."""
         from .agy_transcript import read_requests
-        offset = ctx.before.get("transcript_offset")
-        return read_requests(self.transcript_path(ctx.options, ctx.conversation_id),
-                             offset if isinstance(offset, int) else None)
+        path = self.transcript_path(ctx.options, ctx.conversation_id)
+        return read_requests(path, self.run_offset(ctx.before, path, ctx.conversation_id))
 
     @staticmethod
     def transcript_path(options: dict, conversation_id: str | None) -> Path | None:

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """xagent: the Invocation Adapter of the Claude Code "external-agents" skill.
 
-xagent starts an external agent CLI (currently the Antigravity CLI, ``agy``,
-running Gemini 4 Neon) for one task and returns one JSON result.
+xagent starts the CLI of an external agent for one task and returns one JSON result.
+The registry (config/agents.json) names the agents: currently Neon (Gemini 4 Neon
+through the Antigravity CLI, ``agy``) and Codex (``codex exec``).
 
 Design points:
 
-* Standard library only; Python 3.10 or later. Run it as
+* Standard library only; Python 3.12 or later, from what the code calls. Tested and
+  recommended: 3.13 (see MINIMUM_PYTHON in xagent_lib/common.py). Run it as
   ``py -3.13 -I xagent.py <command> ...``. The ``-I`` flag keeps modules in the
   caller's project from shadowing the standard library.
 * The prompt never passes through a shell. It is read from a UTF-8 brief file
-  and given to the agent CLI as a single argument of a direct process start,
-  or through a file when the Windows command-line limit would be exceeded.
+  and given to the agent CLI directly: on its standard input (codex), or as a
+  single argument of the process start (agy), or through a file when that would
+  exceed the Windows command-line limit.
 * All text input and output is explicitly UTF-8, whatever the code page.
 * Every run leaves a record folder under XAGENT_HOME (default
   ``%LOCALAPPDATA%\\xagent``) and one line in ``runs.jsonl``.
@@ -23,7 +26,8 @@ Design points:
   the outcome ``needs_input`` and exit code 11: Claude resolves the
   requirement and resumes the conversation with ``continue``.
 
-Commands: run, continue, show, list, agents, doctor. Run ``xagent.py -h``.
+Commands: run, continue, retry, render, show, list, changes, agents, doctor, policy,
+data-auth. Run ``xagent.py -h``.
 
 This file is only the entry point; the code is in the xagent_lib package next
 to it (see xagent_lib/__init__.py for the module map).

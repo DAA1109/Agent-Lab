@@ -12,8 +12,13 @@ from pathlib import Path
 from typing import Any
 
 
-XAGENT_VERSION = "0.11.4"
-RESULT_SCHEMA = "xagent.result/10"
+XAGENT_VERSION = "0.12.0"
+RESULT_SCHEMA = "xagent.result/11"
+
+# The technical minimum, from what the code calls: os.path.isjunction (governance.walk_metadata) exists since
+# Python 3.12. It says nothing about testing: 3.13.17 is the tested and recommended version (D178), and no
+# other version has been tested, 3.12 and 3.14 included.
+MINIMUM_PYTHON = (3, 12)
 
 IS_WINDOWS = os.name == "nt"
 
@@ -33,7 +38,6 @@ EXIT_INTERRUPTED = 130
 # success with limitations and needs input. Every other code (incomplete work, refusals before the run,
 # genuine failures, interruptions) stays the process exit status in both modes, and the result keeps
 # the semantic code unchanged.
-EXIT_MODES = ("standard", "background")
 BACKGROUND_ZERO = frozenset({EXIT_OK, EXIT_LIMITATIONS, EXIT_NEEDS_INPUT})
 _SEMANTIC_NAMES = {EXIT_OK: "success", EXIT_LIMITATIONS: "success with limitations", EXIT_NEEDS_INPUT: "needs input"}
 
@@ -60,6 +64,10 @@ ERROR_EXIT = {
     "cli_not_found": EXIT_NOT_FOUND,
     "timeout": EXIT_TIMEOUT,
     "agent_cli_error": EXIT_CLI_ERROR,
+    # 0.12.0 (D168), before dispatch, nothing sent: a confirmed break of an interaction this launch needs
+    # (never retryable as it stands), or an essential interface that could not be established.
+    "cli_incompatible": EXIT_CLI_ERROR,
+    "cli_unverified": EXIT_CLI_ERROR,
     "invalid_output": EXIT_BAD_OUTPUT,
     "agent_failed": EXIT_AGENT_FAILED,
     "policy_review_required": EXIT_POLICY_REVIEW,
@@ -81,6 +89,8 @@ class XagentError(Exception):
         self.basis = basis
         self.suspected_cause = suspected_cause
         self.retryable = retryable
+        # 0.12.0: the provider brief of a launch refused before dispatch (compat.py), for the error JSON.
+        self.provider_brief: list[dict] | None = None
 
     @property
     def exit_code(self) -> int:

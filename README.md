@@ -1,541 +1,585 @@
-# Agent-Lab
+# PaperCopter
 
-**DCGG** (Daniel Claude GPT Gemini Limited Partnership) is a multi-agent software development
-environment on one Windows PC. **Claude Code** is the user's interface, orchestrator and integrator. At
-the user's explicit request it delegates work to two external agents, each running in its own native
-harness:
-- **Codex** (OpenAI GPT-6.3 Astra, through the Codex CLI);
-- **Neon** (Google Gemini 4 Neon, through the Antigravity CLI, `agy`).
+**A lightweight multi-agent collaboration environment for Claude Code users.**
 
-**Agent-Lab is where DCGG's own infrastructure is developed, tested and maintained.** That
-infrastructure is the delegation skill, the `xagent` adapter, the operating charter and the
-governance rules. Software built *through* DCGG lives in separate projects with their own
-repositories, under `%USERPROFILE%\DCGG-Projects\`. The first is the DCGG LP Monitor, built during
-the joint pilot ([§11](#11-pilot-history)).
+*Runs on Windows 11.*
 
-Status on 2026-12-22 (**the joint pilot is closed locally**, Phase 3B; [docs/pilot-closure.md](docs/pilot-closure.md).
-The Phase 4D maintenance review and cleanup are done, the private GitHub checkpoint is pushed and G6 is
-verified. With that, the user closed the infrastructure development phase on 2026-12-20 (D160;
-[docs/test-reports/2026-12-20-phase-4d.md](docs/test-reports/2026-12-20-phase-4d.md)). **xagent 0.11.4
-is installed at user level** since 2026-12-21, after the first maintenance cycle that followed the
-Razer V0–V4 validation (D166)):
-- **Adapter and charter:** adapter 0.11.4 with charter v8, on branch `main` (tag
-  `xagent-v0.11.4`, `e9d3705`; D162–D166).
-  - **User level:** 0.11.2 installed on 2026-12-20 (Phase 4B). Independently verified in Phase 4C,
-    partially: every functional check passed, and one infrastructure defect, D-1 in the reply parser,
-    needed correcting ([docs/test-reports/2026-12-20-phase-4c.md](docs/test-reports/2026-12-20-phase-4c.md)).
-  - **0.11.3:** corrects D-1 and D-2 (code examples inside the Requirements section). Verified
-    offline and in an isolated update rehearsal, then installed at user level on 2026-12-20 and
-    verified (D158, [docs/test-reports/2026-12-20-xagent-0.11.3.md](docs/test-reports/2026-12-20-xagent-0.11.3.md)
-    section 9). The user accepted it as operationally ready.
-  - **0.11.4:** corrects R-RUN-01 (requirement tags in inline code) and R-RUN-02 (the text of the
-    denial warning), and makes the live render check pass only on positive evidence (R-TST-01, a test
-    only). The findings came from the Razer V0–V4 validation of 0.11.3
-    ([record](docs/test-reports/2026-12-20-razer-v0-v4.md)) and the Main PC engineering review
-    ([assessment](docs/assessments/2026-12-21-main-pc-engineering-review.md)), whose other findings
-    remain open. Released locally and installed at user level on 2026-12-21, after a verified backup of
-    0.11.3, and verified offline (D166,
-    [docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md)).
-    Published with its tag on 2026-12-21. Not yet used in a live delegation on the Main PC.
-  - **Razer**, the independent validation machine: 0.11.4 installed at user level on 2026-12-22, after a
-    verified backup, and regression-tested there. The offline suite, the live render check and four live
-    runs passed; R-RUN-01 is verified live on both providers, R-RUN-02 offline only (D167,
-    [docs/test-reports/2026-12-22-xagent-0.11.4-razer-regression.md](docs/test-reports/2026-12-22-xagent-0.11.4-razer-regression.md)).
-  - **This folder:** no installed copy since Phase 4D. The 0.11.1 project copy and the pilot's project
-    settings were retired (D159), so Agent-Lab uses the user-level copy like any other project. The
-    pilot's run records stay in `.runtime/` ([§12](#12-installation-maintenance-and-recovery)).
-- **Pilot baseline:** annotated tag `agent-lab-pilot-baseline` (`cea28e5`). The Monitor's own
-  baseline is `v0.2.0-pilot` in its repository. The pilot's intermediate products were then removed
-  from this folder; its evidence and run records are kept locally ([§11](#11-pilot-history)).
-- **`main`:** the working branch. It was at 0.6.0 (`74c3ece`) until Phase 4D, when it was
-  fast-forwarded to `permission-parity`. `permission-parity` was then retired (D161).
-- **GitHub repository** `DAA1109/Agent-Lab`: **public**, by the owner's decision, so that other machines
-  can read it without signing in (D167). It was private when first pushed on 2026-12-20 (D160, D161;
-  Phase 4D report §12). It holds `main`, its default and only branch, and five annotated tags. `main`
-  and `xagent-v0.11.4` were pushed on 2026-12-21, on the user's approval, after a public-repository
-  privacy review (D167). Later commits stay local until the user approves a push.
+PaperCopter brings OpenAI Codex and Google Gemini directly into your Claude Code workflow, letting you delegate both the work and its coordination without leaving the interface you already use.
 
-**Status words used below:**
-- **implemented**: in the code;
-- **tested offline**: covered by the offline suite with fake CLIs;
-- **validated live**: exercised against the real CLI and model;
-- **provisionally validated**: works in tests or partial live use, with real-task validation still
-  due ([§10](#10-known-limitations-and-open-validation));
-- **planned**: not built.
+It is built for people who treat Claude as their primary collaborator: you communicate in natural language, and you have already built up your own instructions, skills, and working habits around Claude Code. There is no new dashboard to manage. You keep talking to Claude, while gaining the ability to pull in other agents for implementation, research, independent review, and cross-validation.
 
-## 1. How the parts fit together
+---
 
-```
-User ── natural language ──▶ Claude Code  (interface, orchestrator, integrator, infrastructure owner)
-                                │ loads the external-agents skill (when and how to delegate)
-                                ▼
-                          xagent adapter  (Python, standard library only)
-                    brief + charter │                │ brief + charter
-                                    ▼                ▼
-                   codex.exe exec (CODEX_HOME)     agy -p (sandbox, auto/plan mode)
-                         GPT-6.3 Astra             Gemini 4 Neon
-                                    │                │
-                                    ▼                ▼
-                  ┌──────────── shared project workspace (Git) ────────────┐
-                  │ every agent edits here; Claude reviews, tests, commits │
-                  └────────────────────────────────────────────────────────┘
-xagent also keeps: run records and usage (.runtime/), the governance baseline,
-change attribution, provider readers for native subagents, and a per-run render broker.
+## Design Philosophy
+
+### Build on the relationship you already have
+
+Over time, you steer your primary agent to work the way you do: refining instructions, building reusable skills, and calibrating what "good enough" actually looks like. Switching to a standalone multi-agent tool can mean repeating much of that calibration multiple times, since even identical written instructions can lead to different interpretations across models. PaperCopter extends the context you have already built with Claude to other agents you bring into the room.
+
+### Delegate the translation, not just the task
+
+Natural-language prompts are almost always underspecified. You leave requirements implicit because you expect your primary agent to know your codebase, your standards, and what you meant last Tuesday. Even a shared instruction file such as `AGENTS.md` is written in natural language, leaving room for interpretation. Without the additional implicit spec accumulated through your skills, memory, and previous interactions, those small differences can compound.
+
+PaperCopter makes Claude your primary point of contact and the team's coordinator. It interprets your objective through your established working practices, turns implicit expectations into explicit briefs for Codex and Gemini, and coordinates the execution. Instead of managing three agents individually, you manage one agent that already knows how you work.
+
+### Shared principles, independent judgement
+
+Alignment should not mean groupthink. Participating agents share a clear understanding of your objectives and standards, but they retain their own technical judgement: free to challenge assumptions, propose alternative approaches, or take the lead where they are strongest. Claude synthesizes their contributions and stays accountable to you for the final delivery.
+
+## Core Features
+
+### Familiar multi-agent capabilities, right inside Claude Code
+
+PaperCopter covers the essential multi-agent workflows of a dedicated environment such as T3 Code, including:
+
+- **Parallel execution** — Run multiple agents on different parts of a project simultaneously.
+- **Cross-model collaboration** — Bring Claude, Codex, and Gemini together in the same workspace.
+- **Independent review & cross-validation** — Have agents investigate separately, challenge each other's findings, and resolve discrepancies.
+- **Flexible team roles** — Assign who leads, implements, researches, or reviews on a per-task basis.
+- **Multi-stage workflows** — Resume ongoing threads, coordinate revisions, and build iteratively on prior runs.
+- **Model & effort control** — Choose the model and reasoning effort for each assignment from the options available to each external agent.
+
+---
+
+## What Makes PaperCopter Different?
+
+### Your existing workflow, extended
+
+Keep your Claude Code setup, instructions, skills, project memory, and working habits intact (everything that helps shape the implicit spec behind your natural-language requests). You gain a multi-agent team inside the environment you have already invested in, without adopting a second interface or maintaining a parallel workflow.
+
+### Less management overhead
+
+Give Claude the objective and decide who should be in the room. Claude handles individual briefs, task routing, follow-ups, revisions, and final integration. It resolves routine operational friction within its authority and escalates decisions that require your judgement.
+
+When an agent encounters a blocker or a potential compromise in quality, it can flag the issue while continuing unaffected work. You retain control over consequential trade-offs without having to manage every intermediate step.
+
+### Your rules, applied across the team
+
+Your working principles travel with every delegation through a shared operating charter and task-specific briefs. Built-in consistency checks flag when your governing instructions change, keeping the rest of the team in sync as your practices evolve.
+
+### Operational parity by design
+
+External agents aren't treated as second-class text generators. Codex and Gemini retain their native tools, subagents, and equivalent permissions for ordinary project work wherever their own CLIs allow. Any agent can take technical leadership, regardless of who coordinates the team.
+
+### Built-in oversight
+
+Stay in the loop without reading raw logs. Review individual contributions, file changes, permission refusals, detected boundary violations, and token usage across runs and conversations. Set usage thresholds and approval gates, and get consolidated reports directly in Claude Code.
+
+### Independent compatibility management
+
+Let your native CLIs evolve independently. Before each delegation, PaperCopter assesses compatibility and availability and reports the agent's latest known health status. It builds validation coverage through everyday use and isolates affected operations when something breaks.
+
+Each delegation comes with a compact provider brief.
+
+```text
+Codex CLI 0.179.0 | baseline 0.178.0
+
+Compatibility:         COMPATIBLE
+Validation coverage:   4/8
+Health:                OK
+Availability:          AVAILABLE
 ```
 
-| Component | Where | What it does |
-|---|---|---|
-| Delegation skill `external-agents` | [src/external-agents/SKILL.md](src/external-agents/SKILL.md) | Tells Claude when to involve an agent (only when the user asks), how to brief, invoke, resume, integrate and report |
-| `xagent` adapter | [src/external-agents/scripts/](src/external-agents/scripts/) (`xagent.py`, `xagent_lib/`) | Starts each agent's CLI directly (no shell), with a timeout and process cleanup. Parses its output into one result format, detects refusals and incomplete work, and records everything |
-| Agent registry | [config/agents.json](src/external-agents/config/agents.json) | Per agent: CLI, models and efforts, access profiles, timeouts, validated CLI versions |
-| Operating charter | [config/charter.md](src/external-agents/config/charter.md) | Added to every brief: the user's rules, the agent's role, how to report requirements and limitations |
-| Governance check | [config/policy.json](src/external-agents/config/policy.json), `xagent policy` | Refuses to delegate after the user's global `CLAUDE.md` or the charter changes, until Claude has reviewed the change |
-| Installer | [tools/install.py](tools/install.py) | Copies the skill to project or user level with a manifest (update, verify, uninstall) |
+*Illustrative example.*
 
-Details: [docs/architecture.md](docs/architecture.md). Interface contract:
-[docs/adapter-interface.md](docs/adapter-interface.md). Every design decision with its evidence:
-[docs/decisions.md](docs/decisions.md) (D01–D167).
+---
 
-## 2. Roles and governance
+## How It Works
 
-The user's governance has three dimensions ([docs/governance.md](docs/governance.md)):
+Start with a request in Claude Code.
 
-1. **Equal operational permissions.** Every agent, its native subagents included, works under the
-   user's global `CLAUDE.md`, the project's instructions and the user's task instructions. No agent is
-   restricted merely for being external. A restriction must come from the user's rules (which bind
-   Claude equally), from the user's organisational allocation, or from a provider's technical limit.
-   Each restriction's origin is recorded in governance.md §2.4.
-2. **Infrastructure reserved for Claude.** Git administration, development environments and
-   dependencies, shared tooling, agent configuration and the orchestration system itself. Other agents
-   may inspect and review it, and only the user can reassign it. A project's *own* backend, CI or
-   infrastructure code is an ordinary deliverable, open to every agent.
-3. **Centralised coordination, flexible roles.** Claude interprets requests, briefs, resolves
-   requirements, integrates, commits and is accountable for delivery. Orchestration gives it no
-   technical superiority: any agent may lead, design, implement or review, and disagreements are
-   settled on evidence.
+> Ask Codex and Gemini to check the opening dates in this table independently, using the sources I've supplied. I need the date each site began operating. Compare their findings and flag any dates you can't verify.
 
-**Claude's alignment duty.** It keeps the charter and skill faithful to the user's rules. Every
-`run`, `continue` and `retry` first compares `CLAUDE.md` and the charter with the last reviewed
-baseline; after a change it refuses with exit 12 until Claude has reviewed it and run `policy accept`
-(implemented, tested offline, used in every live phase). Other duties:
-- **Participation:** an external agent takes part only when the user asks for it in that task.
-- **Data:** data rules are provider-neutral. Research data needs the user's authorisation, for Claude
-  as for the others. Credentials are never shared.
+Claude uses the [`external-agents` skill](src/external-agents/SKILL.md) to coordinate the work, deciding what each agent needs to know and writing a separate brief for each one. The skill includes `xagent`, a local command-line tool that checks each delegation, launches the selected agent through its native CLI, and returns a structured report. In short, `xagent` delivers and records. Claude interprets your request and weighs the evidence.
 
-## 3. The external agents
+```mermaid
+%%{init: {"flowchart": {"rankSpacing": 34, "nodeSpacing": 36, "wrappingWidth": 360}}}%%
+flowchart TD
+    ask(["You<br/>ask in plain language"])
+    plan["Claude Code, guided by the external-agents skill<br/>writes a separate brief for each agent"]
+    send["xagent<br/>checks each delegation and delivers<br/>the applicable instructions"]
+    codex["Codex, in the Codex CLI<br/>works and judges independently"]
+    gemini["Gemini, in the Antigravity CLI<br/>works and judges independently"]
+    record["xagent<br/>records replies, file changes,<br/>refused actions, and token usage"]
+    compare["Claude Code<br/>compares the evidence and follows up"]
+    report(["You<br/>get one report, with open questions marked"])
 
-| | Codex | Neon |
-|---|---|---|
-| CLI and call | Codex CLI, `codex.exe exec --json`, started directly with its own `CODEX_HOME` (`%USERPROFILE%\.codex-cli`) | Antigravity CLI, `agy -p … --output-format json` |
-| Default model | `gpt-6.3-astra`, effort `xhigh` (others allowed by the registry with `--model`/`--effort`) | `gemini-4-neon-high` |
-| Sandbox | MXC sandbox; `develop` adds terminal network | agy terminal sandbox; `develop` = auto mode, `read-only` = plan mode |
-| Continuation | `exec … resume <thread id>`; the thread id is kept | `--conversation <id>`; the conversation id is kept |
-| CLI version | **0.178.0, validated live** (Stage 3, the pilot) | **1.6.1 in use, not yet validated** (agy updated itself to 1.6.0 and then 1.6.1; validated: 1.5.32). 1.6.0 exercised in the H7 live calls; both in the Monitor rounds |
+    ask --> plan --> send
+    send --> codex --> record
+    send --> gemini --> record
+    record --> compare --> report
+    compare -->|"narrower question,<br/>same conversation"| send
 
-Both agents have two access profiles: **`develop`** (default) and **`read-only`**. Provider limits
-that Claude compensates for are documented in [reference/agents/codex.md](src/external-agents/reference/agents/codex.md),
-[reference/agents/neon.md](src/external-agents/reference/agents/neon.md) and governance.md §2.3–2.4.
-Examples: headless sessions cannot ask for approval, `.git` is read-only, and Neon's plan mode runs
-no commands. The agent reports a *requirement*, Claude does the step, and the conversation resumes.
-
-## 4. Shared workspace and permissions
-
-- **One shared workspace.** The project's Git top level is the workspace for every agent. Work is
-  split by files or modules in the brief.
-- **Same directories for every agent.** Directories Claude is configured to use are passed to each
-  agent (`--add-dir`). A directory granted mid-task is passed to the others too, and continuations keep
-  their directories (implemented, tested offline).
-- **Directories granted on a continuation (H7, agy).** The driver adds session-only write rules for
-  exactly the workspace and the run's directories (0.10.0, validated live).
-- **Never passed:** any flag that disables a sandbox or skips approvals, whatever the registry says.
-- **Permission rules (user level).** `~/.claude/settings.json` allows the skill and the exact adapter
-  command (architecture.md §12), so a background run can be resumed in a later turn. Agent-Lab has had
-  no project settings since Phase 4D (D159).
-
-## 5. Requirements, results and continuation
-
-- **Reporting requirements.** The charter asks every agent to report what it needs, never to work
-  around missing access, tools or packages. Each requirement has an **importance**
-  (`blocking` / `quality` / `optional`) and a **timing** (`current` / `future`): H1, 0.9.0.
-- **Exit codes.** The adapter turns the agent's report, its CLI's refusals and its tool events into
-  one result with an exit code:
-  - `0` success;
-  - `10` success with limitations;
-  - `11` needs input (a current blocking or quality requirement);
-  - `12` governance review;
-  - `13` incomplete;
-  - `4`–`8` failures.
-- **Same-conversation resumption.** Claude resolves what it can, then resumes the *same* conversation:
-  `continue RUN_ID --purpose requirement-resolved | permission-resolved | follow-up`, and `retry`
-  only for retryable failures.
-- **Coordination alerts** stop the chain for the user: repeated failures, repeated requirements, no
-  progress, a long chain, and the usage tiers of [§7](#7-token-accounting-and-thresholds).
-
-Implemented and tested offline; continuation and requirement resolution were validated live (Phase 2,
-Codex Stage 3, the Monitor pilot). Timing tags are provisionally validated.
-
-## 6. Native subagents and observability
-
-- **Every harness decides for itself.** Claude's included, each may use its own native subagents and
-  choose their models. No extra approval is needed, but this never brings in another *external* agent.
-- **What xagent records.** After each run, its read-only provider readers (`xagent_lib/readers/`,
-  0.10.0, H3) follow every descendant in the CLI's own records:
-  - Codex: its state database, opened read-only;
-  - Neon: `invoke_subagent` child transcripts.
-
-  For each descendant they record the model, effort and usage, but never prompts, replies or account
-  data. Subagents' *actions* are not attributed.
-- **Live status.** Validated live for both providers in Monitor Phase 1: discovery was complete, an
-  independent recount agreed exactly, and continuations did not count anything twice. Every subagent
-  there was explicitly requested; spontaneous delegation has not been observed.
-- **Claude Code's own subagents** (D114) are observed by DCGG-Monitor from Claude Code's own records
-  (Monitor Phases 1 and 2B). xagent does not read them.
-
-## 7. Token accounting and thresholds
-
-- **What is counted.** Usage is counted per conversation as **threshold tokens = uncached input +
-  output**:
-  - cached input is excluded, and reasoning tokens are not counted twice;
-  - native subagents' usage is added (the combined figure).
-
-  Providers count differently, so xagent normalises both: `xagent.tokens/2`, H3 in 0.9.0 and 0.10.0.
-- **Two tiers per conversation:**
-  - **1,000,000:** a review; Claude assesses progress and whether continuing is justified;
-  - **2,000,000:** the user's approval is needed before the conversation continues.
-- **Overrides and safeguards.** `--usage-alert` / `--usage-limit` set task-specific thresholds.
-  Continuing past a tier needs `--usage-review` or `--usage-approved`. `run` warns when a new
-  conversation starts under the label of one that reached a tier, so a task cannot be restarted to
-  dodge the thresholds.
-
-- **Cache diagnostics** (0.11.0). Each result's `cache_diagnostics`
-  reports, read-only from the CLI's own records, how much of each request's input the cache supplied,
-  and which requests had less than half of it cached. The run's first request is reported apart (a new
-  conversation, or a resumed one after a pause), as are images recorded before a request. These are
-  observations, not causes. Nothing is
-  subtracted from the threshold figures, and usage alerts say how much low-cache requests contributed.
-
-Implemented and tested offline; the combined accounting is provisionally validated
-([§10](#10-known-limitations-and-open-validation)).
-
-## 8. Change attribution during concurrent work
-
-xagent snapshots the workspace and the run's additional directories before and after each run. It
-classifies every change by its evidence (H5, 0.8.0):
-- **`agent`:** a recorded, successful file tool call names the file;
-- **`possible`:** weaker evidence, such as a command naming the file or folder, or the agent's report;
-- **`unknown`:** an incomplete record, for example when subagents worked;
-- **`unattributed`:** no evidence in a complete record.
-
-Same-named files of other authors are no longer credited (the pilot's defect). Neon's tool results
-count as evidence only when their pairing with the call is checked.
-
-**Limits** (architecture.md §5):
-- Claude's own edits are invisible to xagent.
-- Subagents' edits and script-written files are at best `possible`.
-
-Implemented and tested offline; concurrent attribution is provisionally validated.
-
-## 9. The render broker (H6, 0.10.0)
-
-**What it does.** With `--render`, xagent runs a broker for that run only. It renders local pages with
-headless Microsoft Edge *outside* the agent's sandbox. The agent writes requests with the client
-`dcgg_render.py` into `.dcgg-render/<run-id>/` and inspects the PNG results itself. `xagent render`
-gives Claude the same service.
-
-**Sizes** (0.11.0, D147). The default stays 1280 x 800. A request may ask for any viewport up to
-3840 x 2160 in either orientation, provided the image (viewport x scale) stays within 4096 pixels a side
-and 4096 x 4096 in all, the maximum 0.10.0 already allowed. Oversized requests are refused before
-anything is resolved or started. The model may see a reduced image: agy presents at most 2000 pixels a
-side, Codex up to 6000. Element captures give detail at full size.
-
-**Security boundaries:**
-- Requests are validated as untrusted and **signed** (HMAC-SHA-256) with a per-run ticket, so the
-  ticket never enters the shared folder.
-- Paths are resolved component by component, and xagent never opens network or device paths.
-- A page reads only files under its root, never a spool.
-- Edge runs with Chromium's sandbox, a throwaway profile, no network (three layers) and a job object.
-
-**Status and limits.** Implemented and tested offline. That includes a real page trying 14 ways to
-read synthetic files outside its root. It was **used live through `codex exec` and agy** from Monitor
-round 1 on: 33 runs and 2,368 requests, including 176 renders with a side above 2048 pixels.
-0.11.1 retries the heartbeat's file replace when Windows refuses it for a moment (D152). Accepted
-limitations for the current pilot (D136, D139):
-- the ticket sits in the agent CLI's environment while the run lasts;
-- a narrow time-of-check window for links;
-- mapped network drives written directly into a request path are not refused;
-- symbolic links are tested by simulation only.
-
-The render client's own once-a-second read of `broker.json` can still be refused by the same Windows
-race. It was measured under stress only and never seen in use, and is kept as a documented limitation
-(D152 (7), D153).
-
-## 10. Known limitations and open validation
-
-- **Validated in real collaborative work by the pilot's close:**
-  - H1 timing tags, H3 combined accounting, H5 attribution under concurrent work and the render broker
-    through both providers;
-  - native subagent accounting (explicitly requested subagents);
-  - 0.11.0's background notifications and desktop-size rendering.
-
-  Status and evidence for each: [docs/pilot-closure.md](docs/pilot-closure.md), section 3. Cache
-  diagnostics are observations only.
-- **Still open:**
-  - **agy 1.6.1:** in use, but the registry still lists only 1.5.32. Five of its six checks pass; agy's
-    own refusal of an action (check 4) is unexercised, an explicit limitation for Phase 4A (D153).
-    *2026-12-22:* check 4 was exercised once on Razer, on 2026-12-20 (a soft denial, exit 11), but not
-    on the Main PC. The registry is unchanged; promotion is the user's decision (D167, R-VER-01).
-  - **Spontaneous native subagent delegation** has not been observed.
-  - **Portability:** the harness as a global skill in a fresh session was verified in Phase 4C,
-    partially: two independent projects, both agents and G1 worked; D-1 is corrected in 0.11.3,
-    installed at user level.
-    - **G6 is verified:** in a later turn outside auto mode, the exact user-level rule allowed the
-      adapter without a prompt. The user ran this test on 2026-12-20 in a fresh VS Code session in
-      Manual mode (Phase 4D report §5).
-    - **Not exercised:** a resumption after a background-run notification, which uses the same
-      later-turn mechanism.
-- **Provider limits, documented and compensated** (governance.md §2.3–2.4):
-  - Codex's read-only sandbox has no network;
-  - Neon's plan mode cannot list folders, so briefs name the files (H2);
-  - `codex exec` does not report the reasoning effort actually used (H4; the requested effort is
-    recorded).
-- **Codex's app-server daemon** (D138, D139) is used only by interactive Codex sessions, never by
-  `codex exec`. Its default is kept.
-
-## 11. Pilot history
-
-DCGG's first real project was the **DCGG LP Monitor**, a read-only desktop view of the three agents'
-activity. Building it served as the joint pilot (2026-12-17 to 2026-12-20), in place of a synthetic
-three-agent test. The product's own history and documentation are in its repository,
-`%USERPROFILE%\DCGG-Projects\DCGG-Monitor`; this section covers what the pilot meant for the
-infrastructure.
-
-- **2026-12-17, T5 collaboration tests** (xagent 0.7.0). Claude, Astra and Neon built a prototype here
-  with five visual studies. Parallel development, resumption, cross-review and portability passed;
-  change attribution failed (H5).
-  [T5 report](docs/test-reports/2026-12-17-t5-monitor-pilot.md).
-- **2026-12-18, migration.** The Monitor became an independent project with its own repository. Its
-  README is authoritative from then on.
-- **2026-12-18 to 2026-12-20, real work in that project:**
-  - Monitor rounds 1 to 5 (visual design);
-  - Monitor Phases 1 and 2B (live observation of all three agents from their own records);
-  - harness maintenance alongside it: H1 to H7, 0.11.0 and Phase 3A, ending in xagent 0.11.1.
-- **2026-12-20, closure** (Phase 3B, D153). It was followed by the cleanup of the pilot's
-  intermediate products in this folder ([pilot-closure.md §10](docs/pilot-closure.md)).
-
-**Baselines** (annotated tags). Agent-Lab's are also in its GitHub repository since Phase 4D (D160;
-public by the owner's decision, D167). The Monitor's is local only.
-
-| Repository | Tag | Commit |
-|---|---|---|
-| Agent-Lab | `agent-lab-pilot-baseline` | `cea28e5` |
-| Agent-Lab | `xagent-v0.11.1` | `b7eb6e7` |
-| DCGG-Monitor | `v0.2.0-pilot` | `cd0f9a8` |
-
-**Harness problems the pilot found:**
-
-| | Problem | Status at the close |
-|---|---|---|
-| H1 | Future-stage requirements reported as blocking the current task | Fixed in 0.9.0 (timing tags, charter v8); validated in real tasks |
-| H2 | Neon's plan mode cannot list folders | Provider limit; briefs name the files |
-| H3 | Usage thresholds counted tokens differently per provider | Fixed in 0.9.0/0.10.0; validated in real tasks, with an exact recount |
-| H4 | Codex's effective reasoning effort cannot be verified | Provider limit; open |
-| H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0; validated in real tasks |
-| H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; validated in real tasks |
-| H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
-| R4-1 | Background runs with limitations or a request for input were labelled "failed" | `--background` in 0.11.0; validated live |
-| R4-2 | A few Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0 |
-
-**Maintenance evidence:**
-- **The closure:** [docs/pilot-closure.md](docs/pilot-closure.md). It holds the validation status,
-  limitations, deployment prerequisites, how to return to the known-good state, the cleanup (§10) and
-  where the run history is (§10.6).
-- **Test reports:** one per stage in [docs/test-reports/](docs/test-reports/), from the T5 tests to
-  Phase 3A, and after the pilot up to the Razer regression of 0.11.4 (Phases 4A–4D, the 0.11.2 to 0.11.4
-  releases and deployments, the Razer V0–V4 validation).
-- **Decisions and assessments:** [docs/decisions.md](docs/decisions.md) (D01–D167) and
-  [docs/assessments/](docs/assessments/).
-- **Local only, never in Git:**
-  - the run records in `.runtime/`;
-  - the pilot's remaining evidence in `pilot/prototype/`: planning, records, reviews, measurement
-    tools, and the page the live render probes use;
-  - the complete pilot as it was, with the supplied package, in
-    `%USERPROFILE%\DCGG-Projects\_backups\2026-12-18_monitor-pilot\`.
-
-## 12. Installation, maintenance and recovery
-
-The current procedures are kept here. The phase reports record how each was first carried out.
-Commands are for Git Bash, run from Agent-Lab, and make no model call. The installer and the
-verifier also run in PowerShell, with `$env:USERPROFILE` in place of `$HOME`. Call the adapter from
-Git Bash only ([§14](#14-working-with-the-repository)).
-
-**Installed state (2026-12-21).**
-- **User level** (Phase 4B; Phase 4C: partially verified; updated to 0.11.3 the same day, and to
-  0.11.4 on 2026-12-21).
-  - `tools/install.py --user` installed 0.11.2 (tag `xagent-v0.11.2`) in
-    `~/.claude/skills/external-agents/`, with a hash manifest. It then updated that copy in place to
-    0.11.3: tag `xagent-v0.11.3`, 43 files, package fingerprint `e09ef57d…` (D158). On 2026-12-21 it
-    updated it to 0.11.4: tag `xagent-v0.11.4`, 43 files, package fingerprint `c1d3580f…` (D166).
-  - The user settings allow `Skill(external-agents)` and the exact adapter rule (architecture.md §12).
-  - Records and the governance baseline are in `%LOCALAPPDATA%\xagent`.
-  - The copy is available in every project.
-- **Agent-Lab** has had no installed copy and no project settings since Phase 4D (D159). It is the
-  development source: `src/external-agents`, `tools/`, `tests/`. Its `.runtime/` (ignored by Git) keeps
-  the pilot's runs, governance baseline and data authorisations. The tracked pilot marker
-  `xagent.pilot.json` makes the source adapter use that folder.
-
-Details: architecture.md §12, and the reports for
-[Phase 4B](docs/test-reports/2026-12-20-phase-4b.md), the
-[0.11.3 update](docs/test-reports/2026-12-20-xagent-0.11.3.md) (section 9),
-[Phase 4D](docs/test-reports/2026-12-20-phase-4d.md) and the
-[0.11.4 deployment](docs/test-reports/2026-12-21-xagent-0.11.4-deployment.md).
-
-**Update the user-level copy** (with the user's approval):
-1. **Back up the installed copy first**, until R-INS-01 is corrected: an update removes the installed
-   copy before it moves the new one into place, and a failure between the two leaves no skill
-   installed. Copy `~/.claude/skills/external-agents/` to a new dated folder outside
-   `~/.claude/skills/` (where Claude Code could load the copy as a second skill) and outside the
-   repository. Then verify it with `tools/verify_install.py --target <backup> --ref <installed tag>`.
-   Done for 0.11.4 (D166).
-2. Check that no xagent run, and no agy or Codex CLI process, is active. The tree must be clean, with
-   the commit to be installed checked out.
-3. `py -3.13 -I tools/install.py --user --dry-run`, then the same without `--dry-run`.
-4. `py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref <tag>`.
-   Expect `"ok": true` and the release's fingerprint.
-5. With the installed adapter, run `policy status` (expect `consistent`), `doctor codex` and
-   `doctor neon`.
-6. Record the update in the machine notes, then commit the deployment record separately from the
-   source change, as `991021d` did for 0.11.3.
-
-The manifest's `source` names the folder the installer ran from, so install from Agent-Lab's own
-checkout. Keep the installed version checked out there: SKILL.md §6 sends governance changes to that
-folder.
-
-**Verify an installed copy** against any commit or tag, without `.runtime`:
-
-```
-py -3.13 -I -B tools/verify_install.py --target <installed skill folder> --ref <commit or tag>
+    classDef you fill:#ece8fb,stroke:#7a68c8,color:#1f2328
+    classDef claude fill:#fde6d8,stroke:#c4673a,color:#1f2328
+    classDef tool fill:#dceafc,stroke:#3f78bf,color:#1f2328
+    classDef agent fill:#dcf3e3,stroke:#35875a,color:#1f2328
+    class ask,report you
+    class plan,compare claude
+    class send,record tool
+    class codex,gemini agent
 ```
 
-The verifier compares every managed file with the commit, reports changed, missing and unmanaged
-files, and prints the package fingerprint. It exits 0 only when everything matches. `--repo` names
-another checkout.
+*In PaperCopter's commands and reports, the Gemini agent is called Neon, after the model it uses.*
 
-**Roll back.** The previous version is 0.11.3 (fingerprint `e09ef57d…`); 0.11.2 before it was
-`947c335f…`. Either restore the verified 0.11.3 backup made before the 0.11.4 update, following its
-`README.txt` (D166; the 0.11.4 deployment record, section 5), or reinstall from the tag:
-1. `git worktree add <folder> xagent-v0.11.3`.
-2. Back up the installed copy (update step 1), then run that worktree's `tools/install.py --user`, dry
-   run first.
-3. Verify with `--ref xagent-v0.11.3`. Expect fingerprint `e09ef57d…`.
-4. Keep the worktree folder while that version is installed, since the manifest's `source` names it.
+**The first round.** Claude can send both assignments in parallel, giving each agent the same definition of "operating" and asking for the source behind each date, without sharing the other agent's conclusions. For each new conversation, `xagent` includes the [operating charter](src/external-agents/config/charter.md), your shared rules if you have any, the agent's access conditions, and Claude's brief.
 
-Return with the update above; the settings and records need no change. To remove the user-level copy
-entirely, run `tools/install.py --user --uninstall`, then restore the settings (Phase 4B report,
-section 4).
+**The follow-up.** Suppose Codex finds March and Gemini finds June for the same site. You don't have to spot the mismatch, write the next prompt, or carry answers between agents. Claude can resume each conversation and ask a narrower question: *Which event does your source actually date? Quote the relevant passage.*
 
-**Restore the retired project copy** (rarely needed). While the user-level copy exists it takes
-precedence ("personal over project"), so a project copy would be inactive.
-1. `git worktree add <folder> xagent-v0.11.1`.
-2. `py -3.13 -I <folder>/tools/install.py --project "$HOME/Agent-Lab"`, dry run first.
-3. Verify with `--target "$HOME/Agent-Lab/.claude/skills/external-agents" --ref xagent-v0.11.1`.
-   Expect fingerprint `da662be9…`.
+**The result.** If the passages show that March was the opening ceremony and June the start of operations, Claude can record June and explain the discrepancy. If the evidence remains inconclusive, that entry stays open, with both dates and their sources, while you get the supported dates for the other sites. Agreement between the agents is support rather than proof, which is why every date comes with its source.
 
-The retired project settings are in Git at `991021d:.claude/settings.json`.
+The charter asks each agent to end its reply with the same sections, including what it couldn't verify and what it still needs. Alongside the reply, `xagent` reports available evidence about file changes, permission refusals, and token usage. Claude can use both to explain what each agent checked and where its work was limited.
 
-**Read the run history.**
-- **Runs since Phase 4B** are in `%LOCALAPPDATA%\xagent`. Use
-  `py -3.13 -I "$HOME/.claude/skills/external-agents/scripts/xagent.py" list --last 20`, then `show RUN_ID`
-  or `show RUN_ID --part response`.
-- **Pilot runs** (2026-12-16 to 2026-12-20) are in Agent-Lab's `.runtime/`. There are two routes:
-  - **the source adapter,** which finds the pilot marker:
-    `py -3.13 -I src/external-agents/scripts/xagent.py list --last 20`;
-  - **the installed adapter,** with the records home set for that one command:
-    `XAGENT_HOME="$PWD/.runtime" py -3.13 -I "$HOME/.claude/skills/external-agents/scripts/xagent.py" show RUN_ID`.
+The [architecture](docs/architecture.md) describes how the parts work together, and the [governance guide](docs/governance.md) explains the rules every agent works under.
 
-  Neither route changes where new runs are recorded. Paths named in older records:
-  [docs/pilot-closure.md](docs/pilot-closure.md) §10.6.
+---
 
-**Reproduce defect D-1 from Git alone.** This needs no `.runtime`. The fixture
-`tests/fixtures/d1-phase4c-neon-reply.md` is Neon's recorded Phase 4C reply, with the user name
-removed:
+## Requirements
 
-```
-py -3.13 -I -B -m unittest discover -s tests -t . -p test_reply_fences.py -k Phase4CReplyTests -k test_recorded_phase_4c_reply_through_the_adapter
-```
+PaperCopter adds to the Claude Code setup you already have.
 
-From 0.11.3 on, 4 tests pass. To see the defect, run the same command in a worktree of
-`xagent-v0.11.2` into which this test file and the fixture have been copied: 3 tests fail and 1 has
-an error. The Phase 4D report traces the run behind the fixture and lists what needs local evidence.
-
-**Check for personal paths** before committing or sharing. This is a local check, with no hook or
-service:
-- Git Bash: `n="$(basename "$HOME")"; git grep -n -I -i -F -e "$n" -e "${n// /-}"`
-- PowerShell: `$n = Split-Path $env:USERPROFILE -Leaf; git grep -n -I -i -F -e $n -e ($n -replace ' ','-')`
-
-For a staged change, replace `git grep` with `git diff --cached | grep` (Git Bash). The check finds
-the account name as it appears in paths. The Phase 4D report lists the known remaining occurrences,
-including one that a quoted line break splits.
-
-## 13. Versions (2026-12-20)
-
-| Component | Version |
+| You need | Details |
 |---|---|
-| xagent adapter / charter | 0.11.4 / v8 at user level (updated 2026-12-21, D166; 0.11.3 from 2026-12-20 before it, D158; 0.11.2 from Phase 4B); no copy installed in Agent-Lab since Phase 4D (D159) |
-| Codex CLI | 0.178.0 (validated) |
-| Antigravity CLI | 1.6.1 (in use since 2026-12-18; registry: validated 1.5.32 only; native refusal unexercised here, exercised once on Razer, D167) |
-| Claude Code | 2.1.353 (VS Code extension); 2.1.332 (standalone) |
-| Python | 3.13.17, standard library only, run as `py -3.13 -I` |
-| Git / GitHub CLI | 2.56.1 / 2.106.0 |
-| Microsoft Edge (render broker) | 159.0.4402.72 |
+| **Windows 11** | With current updates. |
+| **Claude Code** | In the terminal or in VS Code, directly on Windows (not in WSL). |
+| **[Git for Windows](https://git-scm.com/downloads/win)** | PaperCopter's commands run in Git Bash, which comes with it. In projects that use Git, PaperCopter also checks which files an agent has changed. |
+| **[Python 3.13](https://www.python.org/downloads/release/python-31317/)** | PaperCopter runs on this version. It has been tested with 3.13.17; Python 3.14 has not been tested yet. If you have a newer version, install 3.13 alongside it. A standard installation includes pip, which is used to build `codex-lab`. You don't need to install any Python packages yourself. |
 
-Machine-level installation records are kept outside the repository in
-`C:\Research\Main PC\machine-notes.md`.
+You also need the program and an account for each agent you want to use: Codex, Gemini, or both.
 
-## 14. Working with the repository
+| Agent | Program | Account |
+|---|---|---|
+| **Codex** | The standalone [Codex CLI](https://learn.chatgpt.com/docs/codex/cli), installed with OpenAI's Windows installer. PaperCopter doesn't use other installations, such as the one from npm. | A ChatGPT account with [Codex CLI access](https://learn.chatgpt.com/docs/pricing) and access to the selected [model and reasoning effort](https://learn.chatgpt.com/docs/models). |
+| **Gemini** | The [Antigravity CLI](https://antigravity.google/docs/cli/getting-started) (`agy`). | A Google account with access to [Gemini Neon](https://antigravity.google/docs/models/) through the Antigravity CLI. |
 
+Codex integration also requires support for [Microsoft Execution Containers (MXC)](https://learn.chatgpt.com/docs/windows/windows-sandbox), the sandbox in which Codex runs its commands. The deployment guide shows [how to check it](docs/deployment.md#check-the-sandbox).
+
+The agents work through your own accounts, so their work counts towards your usage limits there. You don't need any API keys.
+
+---
+
+## Getting Started
+
+You can use PaperCopter with Codex, Gemini, or both. Follow only the steps for the agents you want to use.
+
+### Ask Claude to set up PaperCopter
+
+Open Claude Code and paste this request:
+
+```text
+Help me set up PaperCopter on this computer.
+
+https://github.com/DAA1109/PaperCopter
+
+Read the official README and follow its setup instructions.
+Read the complete README.md, including the collapsed manual
+installation instructions. If the rendered GitHub page omits any
+instructions, consult the raw Markdown file.
+
+First, ask me whether I want to use Codex, Gemini, or both.
+Check what I already have and explain what is missing.
+
+Ask for my approval before installing software or changing
+system settings.
+
+Guide me through any required sign-in and governance review.
+Leave authentication and acceptance decisions to me.
+
+When finished, check that my selected agents are ready and
+tell me if anything still requires my attention.
 ```
-X="$HOME/.claude/skills/external-agents/scripts/xagent.py"             # the installed adapter
-py -3.13 -I -m unittest discover -s tests -t .                        # offline suite (662 tests, about 9 min)
-py -3.13 -I -B tools/verify_install.py --target "$HOME/.claude/skills/external-agents" --ref xagent-v0.11.4
-py -3.13 -I "$X" policy status                                         # governance consistency check
-py -3.13 -I "$X" doctor codex                                          # health check, no model call
+
+Claude follows the manual instructions in the collapsed section below, with the [deployment guide](docs/deployment.md) for details, and takes the routine work off your hands. Three things stay with you: approving installations and system changes, signing in to your accounts, and deciding whether to adopt PaperCopter's operating framework.
+
+Claude also downloads PaperCopter to a folder on your computer, normally `PaperCopter` in your user folder. Keep it: updates are installed from there.
+
+If Claude installs a program along the way, you may have to start a new Claude Code session before it can be used. If PaperCopter itself isn't installed yet at that point, paste the same request again. Otherwise carry on with [First governance review](#first-governance-review).
+
+<details>
+<summary><h3>Prefer to install manually?</h3></summary>
+
+Use PowerShell for all commands in this section.
+
+#### 1. Install the programs
+
+`git --version` and `py -3.13 --version` show whether Git and Python 3.13 are there. If not, install them from the links under [Requirements](#requirements).
+
+Then install the agents' programs. You only need the ones you intend to use, and you can skip a command if you already have the program as described under Requirements. For Codex, `Test-Path "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"` answers `True` if you do.
+
+**For Codex** (OpenAI's installer for the Codex CLI):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
 ```
 
-A change to `src/external-agents` reaches the installed copy only through the update procedure of
-[§12](#12-installation-maintenance-and-recovery). There is no project-level reinstall any more. The
-source adapter in Agent-Lab reads the pilot's records home, not the deployment's.
+If it asks whether to start Codex now, answer no. You sign in later, in PaperCopter's own Codex environment.
 
-- **Calling the adapter.** Run it from Git Bash: Windows PowerShell 5.1 strips quotes from native
-  arguments. A real `run` sends the brief to the provider and uses quota.
-- **Branches and tags.**
-  - `main` is the working branch. It is the only branch in the GitHub repository (public, D167) and its
-    default, and it tracks `origin/main` (D161).
-  - **History:** `permission-parity` was the working branch for 0.7.0–0.11.3. In Phase 4D, `main`,
-    which was then at 0.6.0 (`74c3ece`), was fast-forwarded to it (D159).
-  - **Retirement:** `permission-parity` was deleted locally and on GitHub on 2026-12-20, with no
-    commit outside `main` (D161). Its whole history is in `main`. Earlier records keep its name as
-    written.
-  - Feature branches are merged with `--no-ff`; `xagent-0.11.2`, `xagent-0.11.3` and `xagent-0.11.4`
-    were fast-forwarded on the user's instruction (D155, D158, D166). `xagent-0.11.4` is kept locally.
-  - Annotated tags: `agent-lab-pilot-baseline` and `xagent-v0.11.1` (D153), `xagent-v0.11.2` (D155),
-    `xagent-v0.11.3` (D158) and `xagent-v0.11.4` (D166; pushed on 2026-12-21, D167). History is never
-    rewritten and tags are never moved.
-  - The GitHub remote receives only what the user authorises, by explicit refs. It is public, so a
-    push publishes: check for personal paths first (§12).
-- **Kept out of Git:** runtime records, installed skill copies, the pilot's remaining evidence in
-  `pilot/`, credentials and temporary files ([.gitignore](.gitignore)).
-- **Run history.** Each run's records are in `runs/<date>/<run id>/` under its records home, indexed
-  in `runs.jsonl`: `%LOCALAPPDATA%\xagent` for runs since Phase 4B, and Agent-Lab's `.runtime/` for the
-  pilot. [§12](#12-installation-maintenance-and-recovery) explains how to read both. Other locations,
-  and paths that older records name: [docs/pilot-closure.md](docs/pilot-closure.md) §10.6.
+**For Gemini** (Google's installer for the Antigravity CLI):
 
-| Document | Contents |
+```powershell
+irm https://antigravity.google/cli/install.ps1 | iex
+```
+
+#### 2. Download PaperCopter
+
+Open a new PowerShell window, so that it finds newly installed programs:
+
+```powershell
+cd $HOME
+git clone https://github.com/DAA1109/PaperCopter.git
+cd PaperCopter
+```
+
+You can choose another folder than `$HOME`. Keep the download: later updates are installed from it.
+
+#### 3. Run the setup
+
+There are two commands. Run only the one that matches the agents you want to use.
+
+**For Codex alone, or for Codex and Gemini:**
+
+```powershell
+py -3.13 -I tools/install.py --user --setup
+```
+
+This adds the `external-agents` skill to Claude Code for all your projects, prepares a separate environment for Codex, and builds `codex-lab`, the launcher that starts Codex in it.
+
+**For Gemini alone:**
+
+```powershell
+py -3.13 -I tools/install.py --user
+```
+
+This adds the same skill. Gemini runs through your normal Antigravity CLI, so it needs neither the separate Codex environment nor `codex-lab`.
+
+Neither command installs other software, or changes your Claude Code settings, your `CLAUDE.md`, or PATH (the list of folders in which Windows looks for programs). To see first what a command would do, add `--dry-run`.
+
+Each command ends with a report. `incomplete` is common during initial setup. Check `next_steps` for anything that still needs attention. If a component reports `failed`, check its `error` message or ask Claude to help you resolve it. You can then run the same command again; it only does what is still missing. The deployment guide explains [the report](docs/deployment.md#read-the-report) and [common problems](docs/deployment.md#troubleshooting).
+
+An installed component is not yet an agent that is ready to work. That also takes the sign-in and the governance review, which come next.
+
+#### 4. Sign in
+
+**To Codex.** PaperCopter keeps Codex in an environment of its own: a folder with a separate sign-in, settings, and history. The Codex app, and any Codex setup you already use, stay as they are. [`codex-lab`](tools/codex-lab/README.md) starts Codex in this environment. First check whether you are already signed in there:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\codex-lab\codex-lab.exe" login status
+```
+
+If the answer is `Logged in using ChatGPT`, keep that sign-in. Otherwise sign in once, even if you are signed in to Codex elsewhere:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\codex-lab\codex-lab.exe" login
+```
+
+The setup's report may suggest adding `codex-lab` to PATH. That is optional. Whether Codex can use its sandbox on your computer is shown by a [short test](docs/deployment.md#check-the-sandbox).
+
+**To Gemini.** If you already use `agy`, you are probably signed in; `agy login --status` tells you. If not:
+
+```powershell
+agy login
+```
+
+Each sign-in opens your browser. Then carry on with [First governance review](#first-governance-review).
+
+</details>
+
+### First governance review
+
+Both routes meet here. If Claude has already taken you through this review, go straight to [your first assignment](#your-first-multi-agent-assignment).
+
+Open a new terminal window, or close all VS Code windows and open VS Code again, so that Claude Code finds everything you have installed. Start Claude Code in the PaperCopter folder (in VS Code: *File > Open Folder*) and type this, naming only the agents you use:
+
+```text
+/external-agents Guide me through the first governance review, then check that Codex and Gemini are ready.
+```
+
+PaperCopter sends nothing to another agent until you have adopted the operating framework that all agents work under. Claude guides you through it in plain words: who coordinates, what the agents may do on their own, how data and credentials are treated, and what always needs your approval. Ask about anything that is unclear. The decision is yours, and you give it in your own words. The full text is in the [operating charter](src/external-agents/config/charter.md).
+
+You can begin with the standard framework and customise it later, by adding shared rules of your own for all agents. They are optional, and so is a personal global `CLAUDE.md`. If you have one, it keeps working as before, and PaperCopter doesn't send it to the other agents.
+
+Adopting the framework doesn't start any work. It doesn't authorise a particular assignment or the sharing of sensitive data either: agents take part only when you ask for them.
+
+After the review, Claude runs readiness checks for your selected agents without sending them an assignment. Your first assignment confirms that they can perform the requested work. If Claude Code asks for permission to run `xagent.py`, that is PaperCopter's own command.
+
+### Your first multi-agent assignment
+
+PaperCopter's own README makes a good first subject: you have just used it, and it contains nothing confidential. In the PaperCopter folder, ask Claude:
+
+```text
+Ask Codex and Gemini to independently review the Getting Started
+section of this repository's README from the perspective of a
+first-time user.
+
+Use read-only access and medium reasoning effort.
+
+Identify up to three instructions that might confuse a newcomer,
+and explain why. Leave all files unchanged.
+
+Then compare their findings yourself, challenge anything you
+disagree with, and give me a short prioritised recommendation.
+```
+
+Each agent gets its own brief and its own conversation, and both can work at the same time. You get one answer, in which Claude has compared their findings and added its own judgement.
+
+Then follow up:
+
+```text
+Ask both agents to independently propose clearer wording for
+the most important issue.
+
+Compare their suggestions and give me your preferred version,
+explaining your choice. Leave the files unchanged.
+```
+
+Claude continues the same conversations, so both agents can build on what they have already read.
+
+*Using only one agent?* Ask that agent for the review, and have Claude assess its findings.
+
+**About reasoning effort.** The example asks for medium effort, and Claude passes that on in each agent's own way: as a setting for Codex, and as the medium version of Gemini Neon. Without such a request, PaperCopter uses its defaults. For Codex, that is `xhigh`. If your Codex subscription does not support the default reasoning effort, ask Claude to start a new Codex assignment using medium reasoning effort, for example:
+
+```text
+Start a new Codex assignment for the same task, using medium
+reasoning effort.
+```
+
+This applies to that assignment and its follow-ups. A different effort always takes a new assignment, and every new assignment uses the default unless you name another effort. PaperCopter never switches to another effort on its own.
+
+When you move on to your own projects, keep in mind that agents send what they read to their provider, OpenAI or Google.
+
+---
+
+## Configuration
+
+PaperCopter works without any configuration of its own. Everything here is optional, and most of it is a matter of telling Claude what you want.
+
+### Your instructions and skills
+
+Your Claude Code instructions, skills, and settings stay as they are, and Claude goes on using them. When other agents take part, several kinds of instructions come together:
+
+| | Where it belongs | Who uses it | Sent to Codex and Gemini? | What it is for |
+|---|---|---|---|---|
+| **Global `CLAUDE.md`**<br>*optional* | Your Claude Code folder, normally `.claude` in your user folder | Claude | No. Claude puts what matters into the brief. | How you like to work with Claude |
+| **Project `CLAUDE.md` or `AGENTS.md`**<br>*optional* | The project folder | Everyone who works in the project | Not automatically. The agents are asked to read these files themselves. | What applies to this project |
+| **[Operating charter](src/external-agents/config/charter.md)** | Part of PaperCopter | All agents | Yes, at the start of each conversation | Roles, permissions, data rules, and reporting |
+| **`papercopter-shared.md`**, your shared rules<br>*optional* | The `rules` folder in your Claude Code folder | All agents | Yes, after you have reviewed them | Your own rules for the whole team |
+| **Brief** | Nowhere: Claude writes one for each assignment | The agent that gets the assignment | Yes | The task, its context, and what a good result looks like |
+
+So Claude reads and interprets your own instructions. `xagent` sends the charter, your shared rules, and the brief, together with a few facts such as where the project is. The agents read a project's instruction files for themselves. All of this is text that a capable agent interprets and is expected to follow. A few things are enforced by software instead, such as the governance review before anything is sent. [Safety, Data and Limits](#safety-data-and-limits) explains the difference.
+
+**You need none of the optional files to begin.** If you would like to write one, there are two [templates](examples/claude): one for a personal `CLAUDE.md`, and one for shared rules. PaperCopter never creates or changes these files by itself. The [deployment guide](docs/deployment.md#use-a-template) shows how to use a template without overwriting a file you already have. Or ask Claude, in the PaperCopter folder:
+
+```text
+Help me write shared rules for all agents, starting from
+PaperCopter's template. Show me the text before you save it.
+```
+
+**Shared rules** can make things stricter, never looser: they can narrow what agents may do, and add obligations that fit the charter. They can't widen permissions, weaken the agents' reporting, or override the charter. Its boundaries, including those of [Consultation Only](#when-something-is-not-in-order), stay in force. Before new or changed rules are sent to anyone, Claude shows them to you and asks for your agreement.
+
+### Choices for each assignment
+
+| | Unless you say otherwise | Tell Claude, for example |
+|---|---|---|
+| **Agents** | Only the agents you name take part. | "Ask Codex …" or "Have both agents …" |
+| **Model and reasoning effort** | Codex uses `gpt-6.3-astra` with `xhigh` effort, Gemini uses `gemini-4-neon-high`. | "Use medium reasoning effort." |
+| **Access** | Agents can change files in the project. | "Read-only, please." |
+| **Folders** | Agents work in the current project, and in the additional folders your Claude Code settings allow. | "Codex may also use `D:\Reference` for this." |
+| **Usage** | From 1,000,000 tokens in one conversation, Claude has to justify going on. From 2,000,000, you have to approve it. | "Ask me before going past 500,000 tokens." |
+
+Your choice applies to that assignment and its follow-ups. A lasting preference belongs in your global `CLAUDE.md`, for example "Use medium reasoning effort for Codex unless I say otherwise." Which models and efforts you can use also depends on your account with the provider; Claude can show you PaperCopter's list.
+
+---
+
+## Using PaperCopter
+
+Talk to Claude as you usually do, and name the agents you want. You decide who takes part and what matters. Claude writes the briefs, runs the agents, and brings you the result. Unless you ask for read-only access, agents can change files in the project. The examples are starting points: change them, combine them, or say it in your own way.
+
+### Investigate a question from two sides
+
+```text
+Ask Codex and Gemini to find out, independently, why visitor
+numbers fell in these annual reports. Give them the same question
+and the same evidence requirements, without sharing their first
+conclusions. Read-only access is enough.
+
+Compare their findings, investigate material disagreements, and
+tell me what remains uncertain.
+```
+
+This suits research, source work, and any decision with more than one defensible answer. The agents can work at the same time.
+
+### Share out an implementation
+
+```text
+Divide this feature into independent parts. Have Codex build the
+import, and Gemini the report page. Agree the interface and who
+changes which files before they start. Then integrate and test
+the result.
+```
+
+Both agents work in the same project folder. PaperCopter doesn't lock files, so a clear division matters, and Claude arranges it.
+
+### Get an independent review
+
+```text
+Have Gemini review Codex's implementation independently, with
+read-only access. It should name material defects and challenge the
+design assumptions. Assess its findings yourself before you decide
+what needs correcting.
+```
+
+### Let another agent lead
+
+```text
+Let Codex take technical leadership on this problem, and have
+Gemini assess its approach independently. Coordinate the work, and
+bring any consequential trade-offs back to me.
+```
+
+Whoever leads, Claude remains your contact and stays accountable to you for the final delivery.
+
+### Continue earlier work
+
+```text
+Go back to Gemini's review of the import. Ask it to look into the
+two open points again, now that all source files are here.
+```
+
+A follow-up goes to the same conversation, so the agent can build on what it has read and concluded. It stays with the project, the model, the reasoning effort, and the read-only or editing access of the first assignment. If you want to change one of these, for example because an agent that only read should now edit files, Claude starts a new assignment and passes on what the agent needs to know.
+
+### Match the effort to the task
+
+```text
+Ask Codex for a quick opinion on this outline, using medium
+reasoning effort.
+```
+
+```text
+Have Codex investigate this intermittent error thoroughly, using
+max reasoning effort. Finding the cause matters more than speed.
+```
+
+If the effort isn't on PaperCopter's list for that model, nothing is sent, and Claude tells you. PaperCopter never picks another one for you.
+
+### Keep usage in view
+
+```text
+Review each agent's token usage at 300,000 tokens, and ask me
+before going on past 600,000.
+```
+
+The first figure is an alert: Claude checks whether the work is getting anywhere, and records why it goes on. The second is a limit: the conversation waits for your approval. Each conversation with an agent is counted separately. Both figures are checked before the next message, so an agent that is already working finishes its turn and can end up above the figure. They help you notice runaway work. They are not a spending cap.
+
+### Get one report
+
+```text
+Give me one report on this work: what each agent contributed,
+important findings and disagreements, files changed, permission
+problems, open requirements, the token usage you know of, and what
+you recommend next.
+```
+
+Claude draws on the agents' replies and on `xagent`'s records. Some things can't be observed, and the report should name them: an unknown figure is not a zero.
+
+---
+
+## Safety, Data and Limits
+
+Other agents get real access to your project. This is what keeps that within bounds, and where the bounds end.
+
+### What you control
+
+An agent takes part only when you ask for it. It works in your project folder, and in other folders only if you or your Claude Code settings allow them. Your request covers the task, not everything around it: sensitive data, new software, changes to your system, and similar steps still need your approval, which Claude asks for when the time comes.
+
+All agents work under the same rules, and have equivalent permissions for ordinary project work as far as their own CLIs allow. A few things are left to Claude alone, so that one agent is accountable for them: Git commits, dependencies, and the configuration of your AI environment. If another agent needs one of these, it says so, and Claude takes care of it or asks you.
+
+### Prevented, detected, expected
+
+| | What this means | Examples |
+|---|---|---|
+| **Prevented** | Software stops it. | Nothing is sent before you have adopted the framework, or while a change to it waits for your review. Unsupported models and incompatible operations are refused. A conversation at your usage limit does not go on without your approval. The sandboxes of Codex and Gemini limit what an agent's commands can change. PaperCopter never switches them off, although Gemini's CLI can let a single command out of its sandbox. |
+| **Detected** | You find out afterwards. | Files changed in the project, and by whom as far as the evidence shows it. Refused actions, files that an agent's own tools wrote elsewhere, commands that Gemini asked to run outside its sandbox, changes to something reserved for Claude, and token usage. |
+| **Expected** | It depends on the agent following its instructions. | How to treat data and credentials, which files to leave alone, staying within the task, and reporting honestly. This includes Claude, which records an approval only when you have given it. |
+
+Detection has gaps. PaperCopter compares files before and after an assignment, and reads what the CLIs record. It doesn't watch every command as it happens, and doesn't undo changes. Some changes can go unnoticed, for example to files that Git ignores, in projects without Git, or made by a command outside the project.
+
+### Your data and the providers
+
+Whatever an agent receives or reads is processed by its provider, OpenAI or Google, under the terms of your account there. Before you involve an agent in work with confidential, personal, or research data, make sure that you may pass that data on.
+
+Claude asks for your authorisation before it exposes such data to another agent, and the charter tells agents not to open it without one. This is a rule, not a barrier: an agent's tools may be able to read any file that your Windows account can read, in other folders too. What must never leave your computer is safest on a drive that isn't connected.
+
+`xagent` keeps the briefs, replies, and results of every delegation on your computer, so that you can trace what happened. These records can contain confidential content from your work. The [deployment guide](docs/deployment.md#records) says where they are and how to read them.
+
+### When something is not in order
+
+Agents are asked to report what they couldn't do, couldn't verify, or still need. Claude resolves what it can and brings the rest to you, with the options. A problem with one agent, or with one kind of assignment, doesn't stop the others.
+
+**Consultation Only** is the exception for a specific case: an agent's read-only protection has failed or can't be confirmed, and PaperCopter can't see file changes in this folder either. Ordinary work with that agent is then suspended there. If you accept it, Claude can still consult the agent on text that Claude supplies. The agent is told not to use its tools, but nothing technical guarantees that.
+
+The [governance guide](docs/governance.md) and the [architecture](docs/architecture.md#5-governance-instruction-detection-limits) describe the rules, the checks, and their limits in detail.
+
+---
+
+## Updating and Troubleshooting
+
+**To update PaperCopter**, open Claude Code in the PaperCopter folder and ask:
+
+```text
+Update PaperCopter, following docs/deployment.md. Show me first what
+would change, and ask for my approval before you install it.
+```
+
+By hand, run `git pull` there, and then the [command for your agents](docs/deployment.md#choose-a-route) again: `--user --setup` with Codex, `--user` for Gemini alone. Then start a new Claude Code session. Your records, sign-ins, and instruction files stay as they are. If the new version changes the operating charter, Claude goes through the changes with you before the next delegation.
+
+**The agents' CLIs update independently of PaperCopter.** That is not a problem in itself. Before every delegation, PaperCopter checks whether the version you have still offers what the assignment needs.
+
+**To check that your agents are ready**, type `/external-agents Check that Codex and Gemini are ready.` Claude reports their state without giving them an assignment.
+
+| If | Then |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | Components, invocation path, detection, records, render broker, deployment |
-| [docs/governance.md](docs/governance.md) | The three dimensions, origins of each limit, consistency reviews |
-| [docs/pilot-closure.md](docs/pilot-closure.md) | The pilot's closure: baselines, validated versions, evidence, limitations, deployment prerequisites, how to return to the known-good state |
-| [docs/decisions.md](docs/decisions.md) | Decision log with evidence |
-| [docs/test-plan.md](docs/test-plan.md) | Test levels and the Phase 4 observation list |
-| [docs/test-reports/](docs/test-reports/) | One report per phase and maintenance task |
-| [docs/assessments/](docs/assessments/) | Codex feasibility; H6/H7/observability assessment; round 4 task status and cache; the Main PC engineering review after Razer V0–V4 |
-| [CHANGELOG.md](CHANGELOG.md) | Version history 0.1.0–0.11.4 |
+| **An agent is unavailable** | Claude tells you why. Often a program or a sign-in is missing. Work with the other agent can go on. |
+| **A model or reasoning effort is not supported** | Choose another one for a new assignment. If it isn't on PaperCopter's list, nothing was sent. |
+| **A governance review is required** | There has been no review yet, or the charter, your global `CLAUDE.md`, or your shared rules have changed. Ask Claude to take you through it, and decide whether you accept it. |
+| **A CLI version is incompatible, or can't be verified** | The report names what is affected and what still works. An update of PaperCopter may be needed. |
+
+Please don't bypass these checks: they protect your files and the reliability of the results. The deployment guide has the remedies in [Troubleshooting](docs/deployment.md#troubleshooting), and also covers [recovery and earlier versions](docs/deployment.md#updating-recovery-and-removal) and how to [uninstall](docs/deployment.md#uninstall) PaperCopter.
+
+---
+
+## Development and Maintenance
+
+For contributors and maintainers.
+
+| Folder | Contents |
+|---|---|
+| [`src/external-agents`](src/external-agents) | The skill: instructions for Claude, the `xagent` program, the operating charter, the list of agents and models, and reference documents |
+| [`tools`](tools) | The installer, its verification tool, and the `codex-lab` launcher |
+| [`examples`](examples) | The Codex configuration and the optional templates |
+| [`tests`](tests) | Offline tests with stand-ins for both CLIs, and the live checks |
+| [`docs`](docs) | The deployment guide and the engineering records |
+
+Begin with the repository's [CLAUDE.md](CLAUDE.md): it says where decisions, open findings, and plans are kept, and how to work here. The [test plan](docs/test-plan.md) explains how to run the tests, and what has been checked with the real CLIs.
+
+Three principles guide the design. [Architecture, section 1](docs/architecture.md#1-purpose), has them in full.
+
+- **The product boundary.** PaperCopter is responsible for orchestration, governance, enforcement, and essential monitoring. It doesn't depend on any application built with it.
+- **Minimal Sufficient Engineering.** Each mechanism is the smallest one that reliably meets a real need. Further complexity has to justify what it costs to maintain.
+- **Agent Discretion as an Architectural Capability.** "Prefer semantic instructions where sufficient, and programmatic safeguards where necessary." The agents' own judgement is part of the design, and software provides the integrity, the limits, and the visibility it needs.
+
+---
+
+## Documentation, Versions and Licence
+
+| You want to | Read |
+|---|---|
+| Install, configure, update, or repair PaperCopter | [Deployment guide](docs/deployment.md) |
+| Know which rules apply, and why | [Governance](docs/governance.md) and the [operating charter](src/external-agents/config/charter.md) |
+| Understand how it works | [Architecture](docs/architecture.md) and the [adapter reference](src/external-agents/reference/adapter.md) for `xagent` |
+| Know more about an agent | [Codex](src/external-agents/reference/agents/codex.md), [Gemini](src/external-agents/reference/agents/neon.md), and the [`codex-lab` launcher](tools/codex-lab/README.md) |
+| See what changed, and what was decided | [Changelog](CHANGELOG.md) and [decision log](docs/decisions.md) |
+| See what has been tested | [Test plan](docs/test-plan.md) |
+
+**Versions.** A formal release has a version tag and an entry under [Releases](https://github.com/DAA1109/PaperCopter/releases) on GitHub. Before that, a version is a *development candidate* while it is being worked on, and a *release candidate* once it is offered here for testing. PaperCopter 0.12.0 is meant to be the first formal release. As long as it is not listed under Releases, what you find here is a candidate. The [deployment guide](docs/deployment.md#which-version-is-this) shows how to tell which version you have.
+
+**Licence.** PaperCopter is available under the [MIT License](LICENSE). Material from other projects in the test data keeps its own terms, which are noted [beside it](tests/fixtures/real-cli/README.md). PaperCopter is an independent project and is not affiliated with Anthropic, OpenAI, or Google.

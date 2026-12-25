@@ -6,7 +6,7 @@ import json
 import unittest
 from pathlib import Path
 
-from tests.helpers import CHARTER, Sandbox
+from tests.helpers import CHARTER, Sandbox, import_lib
 
 AWKWARD = ('He said "hi" & it\'s $5 (100%) a|b <ok> `tick`\n'
            'C:\\path\\ and \\"quoted\\" %PATH% !VAR! ^caret\ttab\n'
@@ -20,7 +20,7 @@ class SuccessTests(unittest.TestCase):
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
         d = r.data
-        self.assertEqual(d["schema"], "xagent.result/10")
+        self.assertEqual(d["schema"], "xagent.result/11")
         self.assertEqual((d["outcome"], d["agent"], d["model"], d["access"]),
                          ("success", "neon", "gemini-4-neon-high", "develop"))
         self.assertEqual(d["agent_status"], "SUCCESS")
@@ -32,7 +32,7 @@ class SuccessTests(unittest.TestCase):
         self.assertEqual(d["transcript"]["steps"], 2)
         self.assertEqual(d["transcript"]["models"], ["gemini-4-neon-high"])
         self.assertEqual(d["versions"]["agent_cli"], "1.5.30-fake")
-        self.assertEqual(d["versions"]["charter"]["version"], "8")
+        self.assertEqual(d["versions"]["charter"]["version"], "10")
         self.assertTrue(d["workspace_changes"]["tracked"])
         self.assertEqual(d["workspace_changes"]["changed_count"], 0)
 
@@ -41,7 +41,7 @@ class SuccessTests(unittest.TestCase):
                      "result.json", "response.md"):
             self.assertTrue((run_dir / name).is_file(), name)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertTrue(prompt.startswith("# Operating charter (v8)"))
+        self.assertTrue(prompt.startswith("# Operating charter (v10)"))
         self.assertTrue(prompt.endswith("# Task brief\n\nDo the task.\n"))
         invocation = json.loads((run_dir / "invocation.json").read_text(encoding="utf-8"))
         self.assertNotIn("Do the task.", json.dumps(invocation))  # the prompt is not repeated there
@@ -66,7 +66,12 @@ class SuccessTests(unittest.TestCase):
         r = sb.run("Review module X.", scenario="echo")
         prompt = (sb.run_dir(r) / "prompt.md").read_text(encoding="utf-8")
         self.assertEqual(r.data["response"], prompt)
-        self.assertTrue(prompt.startswith(CHARTER.read_text(encoding="utf-8").strip()))
+        # Since charter v9 (0.12.0) an ordinary prompt carries every section except the Restricted Mode one, which
+        # reaches only a consultation xagent started.
+        charter = CHARTER.read_text(encoding="utf-8")
+        ordinary = import_lib("config").charter_for(charter, consultation=False)
+        self.assertTrue(prompt.startswith(ordinary.strip()))
+        self.assertNotIn("## Restricted Mode: consultation only", prompt)
 
     def test_file_transport_round_trip(self):
         sb = Sandbox(self)

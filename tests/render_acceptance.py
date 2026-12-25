@@ -6,10 +6,9 @@ offline. A case passes only on positive evidence:
 - its references exist and are not empty (an empty set is never a match);
 - the render itself succeeded: the client reported ok and exited 0;
 - it gave exactly as many images as there are references, each a readable PNG file that exists;
-- each image equals its reference exactly (size, every RGBA pixel and, where the reference has one,
-  the canvas's label), one to one.
-The overall result passes only if every mandatory case passed on its own (`passed` is True) and every
-optional case either passed or was explicitly skipped. A skipped case never counts as a pass.
+- image n equals reference n exactly (the canvas's label, size and every RGBA pixel).
+The overall result passes only if every mandatory case passed on its own (`passed` is True) and no other
+case in the report failed. A case that is missing or did not run never counts as a pass.
 """
 
 from __future__ import annotations
@@ -84,26 +83,17 @@ def expected_rgba(image: dict) -> bytes:
 
 
 def references_from_spec(spec: dict) -> list[dict]:
-    return [{"name": i["label"], "label": i["label"], "width": i["width"], "height": i["height"],
-             "rgba": expected_rgba(i)} for i in spec["images"]]
-
-
-def references_from_files(folder: Path) -> list[dict]:
-    """Reference captures (PNG files, by name); none if the folder does not exist."""
-    out = []
-    for path in sorted(folder.glob("*.png")) if folder.is_dir() else []:
-        width, height, rgba = decode(path)
-        out.append({"name": path.stem, "label": None, "width": width, "height": height, "rgba": rgba})
-    return out
+    return [{"label": i["label"], "width": i["width"], "height": i["height"], "rgba": expected_rgba(i)}
+            for i in spec["images"]]
 
 
 def _differing(a: bytes, b: bytes) -> int:
     return sum(1 for i in range(0, min(len(a), len(b)), 4) if a[i:i + 4] != b[i:i + 4])
 
 
-def evaluate_case(report: dict | None, references: list[dict], *, ordered: bool, workdir: Path | None = None) -> dict:
-    """Whether a render case passed, and why not. report: the client's JSON report with exit_code.
-    ordered: image n must be reference n (a fixture in document order); otherwise one-to-one in any order.
+def evaluate_case(report: dict | None, references: list[dict], *, workdir: Path | None = None) -> dict:
+    """Whether a render case passed, and why not. report: the client's JSON report with exit_code; its
+    image n must be reference n (document order).
     workdir: the client's working directory, which its relative image paths are relative to."""
     report = report or {}
     reasons: list[str] = []
@@ -137,45 +127,29 @@ def evaluate_case(report: dict | None, references: list[dict], *, ordered: bool,
         except (OSError, ValueError) as exc:
             reasons.append(f"output_unreadable: image {n} ({path}): {exc}")
             decoded.append(None)
-    used: set[int] = set()
-    for n, (image, pixels) in enumerate(zip(images, decoded), 1):
+    for n, (image, pixels, ref) in enumerate(zip(images, decoded, references), 1):
         if pixels is None:
             continue
         width, height, rgba = pixels
-        if ordered:
-            if n > len(references):
-                continue
-            ref = references[n - 1]
-            problem = ("label" if ref["label"] is not None and image.get("label") != ref["label"]
-                       else "size" if (width, height) != (ref["width"], ref["height"])
-                       else "pixels" if rgba != ref["rgba"] else None)
-            if problem is None:
-                result["matches"].append(ref["name"])
-                used.add(n - 1)
-            else:
-                entry = {"image": n, "expected": ref["name"], "label": image.get("label"), "problem": problem}
-                if problem == "pixels":
-                    entry["differing_pixels"] = _differing(rgba, ref["rgba"])
-                result["mismatches"].append(entry)
+        problem = ("label" if image.get("label") != ref["label"]
+                   else "size" if (width, height) != (ref["width"], ref["height"])
+                   else "pixels" if rgba != ref["rgba"] else None)
+        if problem is None:
+            result["matches"].append(ref["label"])
         else:
-            same = [i for i, ref in enumerate(references) if i not in used
-                    and (ref["width"], ref["height"], ref["rgba"]) == (width, height, rgba)]
-            if same:
-                used.add(same[0])
-                result["matches"].append(references[same[0]]["name"])
-            else:
-                result["mismatches"].append({"image": n, "label": image.get("label"), "problem": "no_reference_match"})
+            entry = {"image": n, "expected": ref["label"], "label": image.get("label"), "problem": problem}
+            if problem == "pixels":
+                entry["differing_pixels"] = _differing(rgba, ref["rgba"])
+            result["mismatches"].append(entry)
     if result["mismatches"]:
         reasons.append(f"content_mismatch: {len(result['mismatches'])} image(s) differ from their reference")
-    result["passed"] = not reasons and len(used) == len(references) == len(images) > 0
+    result["passed"] = not reasons and len(result["matches"]) == len(references) == len(images) > 0
     return result
 
 
 def aggregate(cases: dict[str, dict], mandatory: tuple[str, ...]) -> dict:
-    """The overall result: every mandatory case passed (passed is True; a missing or skipped case does
-    not), and no optional case that ran failed. Skipped cases are listed, never counted as passes."""
+    """The overall result: every mandatory case passed (passed is True; a case that is missing or did not
+    run does not), and no other case in the report failed."""
     failed = [name for name in mandatory if (cases.get(name) or {}).get("passed") is not True]
-    failed += [name for name, case in cases.items() if name not in mandatory
-               and case.get("status") != "skipped" and case.get("passed") is not True]
-    skipped = [name for name, case in cases.items() if case.get("status") == "skipped"]
-    return {"passed": not failed, "failed_cases": failed, "skipped_cases": skipped}
+    failed += [name for name, case in cases.items() if name not in mandatory and case.get("passed") is not True]
+    return {"passed": not failed, "failed_cases": failed}

@@ -1,19 +1,24 @@
-# Governance of the AI development environment
+# PaperCopter: governance
 
-Status: adopted 2026-12-16 from the user's instructions, revised the same day for Phase 3, and
-revised on 2026-12-17 for operational permission parity (xagent 0.7.0). It applies to Claude, to Neon,
-to Codex and to every future external agent, in every project, not only in Agent-Lab. It is
-implemented in:
+Status: adopted 2026-12-16 from the user's instructions, revised the same day for Phase 3, revised on
+2026-12-17 for operational permission parity (xagent 0.7.0), extended by Restricted Mode in the 0.12.0
+candidate (§2.5), and made independent of any one user's rules there on 2026-12-25 (D206), with a place for
+the user's own rules for every agent (§2.6, D208). It applies to Claude, to Neon, to Codex and to every
+future external agent, in every project. It is implemented in:
 
-- operating charter v7 (`src/external-agents/config/charter.md`);
-- xagent 0.7.0;
+- the operating charter (`src/external-agents/config/charter.md`): v8 in the installed release 0.11.4, v10
+  in the 0.12.0 candidate;
+- xagent, in the same two versions;
 - the `external-agents` skill (`src/external-agents/SKILL.md`).
 
 Decisions are recorded as D41–D48 and D49 onwards in [decisions.md](decisions.md).
 
-The user holds final decision-making authority throughout. The user's global CLAUDE.md is the
-authoritative source of the common operating rules. The charter only communicates them to agents that
-do not read CLAUDE.md, and a consistency check keeps the two in step (§7).
+The user holds final decision-making authority throughout. Since charter v10 (D206) the charter is the
+common framework of every agent, Claude included. The user adopts it in a first review, and every later
+change of it is reviewed (§7). The user's global CLAUDE.md is optional: it holds the user's own
+instructions for Claude and is never sent to another agent. Up to v9 it was the authoritative source of
+the common rules, which the charter only passed on. Rules of the user's own that every agent should follow
+go into a second optional file, the shared rules (§2.6).
 
 ## 1. The three dimensions
 
@@ -21,7 +26,8 @@ do not read CLAUDE.md, and a consistency check keeps the two in step (§7).
 
 All agents work under one permission framework:
 
-- the user's global CLAUDE.md;
+- the charter's common rules;
+- the user's shared rules, if there are any (§2.6);
 - the applicable project instructions;
 - the user's explicit instructions for the task.
 
@@ -32,9 +38,9 @@ its native subagents.
 **Standing principle (the user, 2026-12-17; D89).** Any ordinary development operation that Claude is
 authorised to perform should, in principle, also be available to Codex and Neon under equivalent
 circumstances, and to their native subagents. The only deliberately asymmetric operational
-responsibility is the administration and maintenance of DCGG's own infrastructure, reserved for Claude
+responsibility is the administration and maintenance of the environment's infrastructure, reserved for Claude
 (§1.2). Project deliverables, including application backends, databases, CI pipelines and
-infrastructure code, are open to all agents. The global CLAUDE.md and the user's approval requirements
+infrastructure code, are open to all agents. The common rules and the user's approval requirements
 apply to everyone equally. Claude's coordination and delivery accountability confer no superior
 development permissions. Each harness decides for itself whether to use its native subagents, and
 chooses their models and reasoning efforts from those available to it (charter v7, D93).
@@ -63,7 +69,9 @@ its own mechanism:
 
 | | Claude | External agent |
 |---|---|---|
-| Global rules | The global CLAUDE.md, loaded by Claude Code | The "Common rules" section of the charter, which Claude keeps consistent with CLAUDE.md (§7) |
+| Common rules | The charter's section of that name, which the skill has Claude read and follow in all work under it | The same section, in the first prompt of every conversation |
+| The user's shared rules | `rules/papercopter-shared.md`, if there is one, loaded by Claude Code | The reviewed text: after the charter in the first prompt, and again when it has changed (§2.6) |
+| The user's own instructions | The global CLAUDE.md, if there is one, loaded by Claude Code | Not sent. Claude puts what matters to a task into its brief |
 | Project instructions | Project CLAUDE.md files, loaded by Claude Code | Listed in the Environment section of the first prompt. The charter says to follow them, including instructions addressed to Claude, except those about reserved infrastructure |
 | Task instructions | The user's message | The brief Claude writes |
 | An action that needs the user's approval | Claude asks the user | The agent reports a requirement; Claude asks the user for that specific operation |
@@ -142,17 +150,20 @@ This is organisational policy for the initial deployment.
 
 ## 2. Where each limit comes from
 
-### 2.1 The user's policy: applies to all agents equally
+### 2.1 The common rules: apply to all agents equally
+
+The source of these rules is the charter's section "Common rules". Until v9 it was the user's global
+CLAUDE.md, which the charter passed on (§7.3).
 
 | Rule | Source | For an external agent |
 |---|---|---|
-| Protected installations (ArcGIS Pro, its environment, its clones and tooling): read-only inspection is allowed; execution and modification need approval | Global CLAUDE.md | Inspect freely; for anything else, report a requirement and Claude asks the user |
-| System software, system settings, persistent environment variables, registry, user-level configuration files: changes need approval | Global CLAUDE.md | Report a requirement |
-| Credentials and other secrets: names and locations may be seen; contents need approval | Global CLAUDE.md | Same |
-| Raw research data is read-only; outputs are kept separate; research data leaves the machine only with approval | Global CLAUDE.md | Same, applied provider-neutrally (§5) |
-| Analytical integrity; errors and anomalies reported, never hidden; anomaly log in batch work | Global CLAUDE.md | Same |
-| Modular, documented code; dependencies documented | Global CLAUDE.md | Same. Dependency declarations themselves are reserved, so new dependencies are handed over |
-| A plan before substantial changes in complex work | Global CLAUDE.md | Same. The agent replies with its plan and pauses, unless the brief says the plan is agreed. Claude presents it to the user where the user would expect a plan |
+| Installations and environments that a user protects | The user's shared rules (§2.6); not in the charter since v10 (§7.7) | As the shared rule says |
+| System software, system settings, persistent environment variables, registry, user-level configuration files: changes need approval | Common rules | Report a requirement |
+| Credentials and other secrets: names and locations may be seen; contents need approval | Common rules | Same |
+| Raw research data is read-only; outputs are kept separate; research data leaves the machine only with approval | Common rules | Same, applied provider-neutrally (§5) |
+| Analytical integrity; errors and anomalies reported, never hidden; anomaly log in batch work | Common rules | Same |
+| Modular, documented code; dependencies documented | Common rules | Same. Dependency declarations themselves are reserved, so new dependencies are handed over |
+| A plan before substantial changes in complex work | Common rules | Same. The agent replies with its plan and pauses, unless the brief says the plan is agreed. Claude presents it to the user where the user would expect a plan |
 | Authorised directories: the project workspace, Claude's configured additional directories, directories granted for the task | Claude Code's permission model, applied to every agent | Report a requirement for anything else |
 | Shared workspace: keep changes to the task; do not revert others' changes | Shared workspace decision (D06) | Same |
 | Do not circumvent one's own tools' permission controls or sandbox | Follows from the above; Claude is bound the same way | Same |
@@ -169,7 +180,7 @@ This is organisational policy for the initial deployment.
 |---|---|
 | In headless mode, an action that needs approval is refused automatically and ends the turn without a reply | Live P2 |
 | agy's auto mode is the only mode that runs terminal commands headless without approval, and it depends on agy's terminal sandbox. In the sandbox: no reading other files in the user profile, no Git writes, and the `py` launcher finds no Python. Network only for domains the session allows for URL reading: none in Phase 2; every domain since 0.7.0 (§2.4) | agy release notes ("Auto mode can't run because the terminal sandbox is unavailable"); live P1, P2b, H9; agy documentation (terminal sandbox) |
-| File tools read any file the user can read, without asking. Overwriting a file outside the workspace is refused; new files on ordinary paths are allowed | Live P1, P2 (D40) |
+| File tools read any file the user can read, without asking. Overwriting a file outside the workspace is refused; new files on ordinary paths are allowed. Since 0.12.0 xagent reports each such creation the transcript records (`out_of_scope_write`, a warning, not a stop: UD-6, D172) | Live P1, P2 (D40); again with agy 1.6.3 (B4 N1) |
 | One turn per run; a conversation can be resumed; usage is reported cumulatively; agy updates itself | Live C3, P2b; D31, D34; machine notes §4 |
 
 How provider limits are handled:
@@ -186,16 +197,16 @@ How provider limits are handled:
 
 The user's parity decision (D89) removed the avoidable network difference: both agents' `develop`
 terminals get network through their CLIs' own per-invocation settings, without disabling a sandbox or
-bypassing approvals (Codex: verified locally; Neon: documented by the provider, to be confirmed live).
+bypassing approvals (Codex: verified locally; Neon: documented by the provider, observed live in part).
 What still differs, by origin:
 
 | Origin | Restriction | Agents | Equivalent for Claude, or compensation |
 |---|---|---|---|
 | The user's governance | Approval needed for system software, protected installations, credentials, research data outside an authorisation, user-level configuration; a plan before substantial changes in complex work | All, Claude included | Claude asks the user; an external agent reports a requirement and Claude asks the user |
-| The user's organisational allocation | DCGG's infrastructure (Git administration, development environments and dependencies, shared tooling, agent configuration, the orchestration system) | Codex, Neon | Reserved for Claude; reported as a requirement or handover |
+| The user's organisational allocation | The environment's infrastructure (Git administration, development environments and dependencies, shared tooling, agent configuration, the orchestration system) | Codex, Neon | Reserved for Claude; reported as a requirement or handover |
 | The user's organisational allocation | Participation only on the user's explicit request; cross-harness involvement likewise | Codex, Neon | — |
 | Provider (CLI) | Headless sessions cannot ask for approval: Codex declines the action and goes on; Neon's turn ends | Codex, Neon | Interactive Claude can ask. Compensated: requirement, Claude resolves and resumes (no automatic approval reviewer, D90) |
-| Provider (CLI) | Writes only in the workspace, the additional directories and the temporary folder; `.git` read-only | Codex, Neon | Claude's permission settings ask elsewhere. Compensated: `continue --add-dir`, or Claude does the step |
+| Provider (CLI) | Writes only in the workspace, the additional directories and the temporary folder; `.git` read-only. Exception: Neon's file tools may create new files elsewhere (D40), which xagent reports since 0.12.0 (D172) | Codex, Neon | Claude's permission settings ask elsewhere. Compensated: `continue --add-dir`, or Claude does the step |
 | Provider (CLI) | Neon's plan mode (read-only profile) refuses every terminal command | Neon | Neon uses its file tools; Claude runs commands on request |
 | Provider (CLI) | Codex's read-only sandbox has no network setting (its beta permission profiles could give one, but cannot be combined with `--sandbox` and `codex exec` cannot select one) | Codex | Codex's own web search still works; `develop` has network. **Flagged for review** |
 | Provider (CLI) | Neon's sandbox hides other files of the user profile and blocks `AppData\Roaming`; the `py` launcher finds no Python | Neon (Codex: `py` assumed) | Interpreters are named by path; files needed elsewhere are granted or passed on |
@@ -209,8 +220,58 @@ Network details: Codex `develop` passes `-c sandbox_workspace_write.network_acce
 without a model under MXC: HTTPS works; writes outside the workspace and to `.git` still refused).
 Neon's profiles pass `--settings {"permissions":{"allow":["read_url(*)"]}}`: agy documents that
 `read_url` allow rules open the sandbox's outbound network, and the rule also lets Neon read web pages
-without an approval it could not get headless. agy accepts the setting (checked without a model call);
-its live effect is to be confirmed in the three-agent pilot.
+without an approval it could not get headless. agy accepts the setting (checked without a model call). On
+Razer with agy 1.6.1, Python then reached an HTTPS address from Neon's terminal, while PowerShell's
+`Invoke-WebRequest` failed on TLS trust for a reason not known (R-GOV-05).
+
+### 2.5 Restricted Mode (0.12.0 candidate, D169)
+
+Restricted Mode is a temporary operating state, not a rule about an agent, so the test of §1.1 does not
+apply to it. It arises when a provider's read-only control has failed or cannot be verified and file changes
+cannot be observed in the folder concerned. Ordinary delegation through that provider is then suspended
+there, whichever provider it is. The other provider is not affected, and the state ends with its
+conditions.
+
+What remains is a consultation on text alone. It needs the user's informed acceptance: the CLI's tools are
+not isolated, and only the charter asks the agent not to use them. The acceptance holds for that
+conversation and authorises nothing else. The full definition is in the
+[adapter reference](../src/external-agents/reference/adapter.md), "Control and monitoring".
+
+### 2.6 The user's shared rules (0.12.0 candidate, D208)
+
+A user may have rules of their own that every agent should follow, such as the protection of an
+installation or a convention for documents. They go into one optional file, `rules/papercopter-shared.md` in
+the Claude configuration folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Claude Code loads the rules in that
+folder for Claude. xagent sends the text of this one file to every external agent.
+
+**What they can do.** They may narrow what the charter permits and add obligations compatible with it. They
+may not widen a permission, reduce an obligation or override the charter. In a conflict the charter
+prevails, with everything it settles about responsibilities, approvals, requirements and escalation, the
+reply sections the monitoring relies on, and Restricted Mode. A wish for short answers, a language or a
+format is met in the deliverable and in what Claude tells the user. The agents' reply sections stay
+complete, because they are evidence.
+
+**How they are delivered.**
+
+- A new conversation gets them after the charter. An open one is told when they are new, changed or
+  withdrawn. Each message says so until one that did is known to have arrived.
+- What is sent is the text that was reviewed (§7). After a change nothing is sent before the next review.
+- A diagnostic run without the charter gets no shared rules either.
+
+**What they are not.** They are instructions. xagent neither interprets nor enforces them. It notices a
+breach only where it already observes the same thing for the charter, such as a write outside the authorised
+folders. Monitoring, attribution, outcomes and escalation work in the same way with and without them.
+
+**How to write them.**
+
+- For any agent: "needs my approval", not "Claude must ask me". An external agent then reports a
+  requirement, and Claude asks the user.
+- Without anything private: the text goes to the provider of every external agent the user involves.
+- Without imports: an external agent gets an `@path` line, not the file behind it. Also without a `paths:`
+  header: Claude Code would then apply the rules to some files only, and the external agents to everything.
+
+**What withdrawing them does.** It approves nothing, and does not recall what was already sent. xagent decides
+what it puts into a message; a provider's own tools can still read other files that the user can read (§2.3).
 
 ## 3. Review of earlier restrictions against the test (§1.1)
 
@@ -242,8 +303,9 @@ it gives the agent no restriction that Claude does not have.
 
 - **Instruction:** the charter for external agents, and the delegation skill for Claude.
 - **Detection:** Git snapshots before and after each run. Changes to reserved infrastructure are
-  attributed with their evidence (tool call, self-report, or unattributed) and reported
-  (architecture.md §5).
+  attributed with their evidence (tool call, self-report, or unattributed) and reported. In a read-only
+  run, a change that only the agent's own record of its file tools shows is reported too, for example to a
+  file that Git ignores (D190). What is not detected is listed in architecture.md §5.
 - **Provider sandboxes:** both keep `.git` read-only, so Git writes from the agents' terminals fail.
   This backs up the Git allocation but is not relied on. Since 0.7.0 both terminals have network, so
   package installation is no longer blocked technically: the reservation of dependency management
@@ -261,14 +323,14 @@ Known limits:
 3. A dependency added in a project manifest is reported only as a warning.
 4. The orchestration system's own folders (the running skill and the source folder its install
    manifest names, such as `src/external-agents/`) are recognised as reserved by location since 0.7.0,
-   in the workspace and in additional directories alike (D92). Agent-Lab's `tools/` and the DCGG
-   documents are still reserved by instruction only. A project-level installation lies under
+   in the workspace and in additional directories alike (D92). The `tools/` and the documents of
+   PaperCopter's repository are still reserved by instruction only. A project-level installation lies under
    `.claude/`, which is recognised. The user-level copy under
    `~/.claude/skills/` is outside every workspace, where agy refuses overwrites (a provider limit,
    observed in P2).
-5. The consistency check notices changes to the files it watches (the global CLAUDE.md and its
-   imports, and the charter). It cannot notice a change in the user's intentions that is not written
-   down, or project instruction files. Project instruction files reach the agent directly, as
+5. The consistency check notices changes to the files it watches (the global CLAUDE.md and the shared
+   rules, with their imports, and the charter). It cannot notice a change in the user's intentions that is
+   not written down, or project instruction files. Project instruction files reach the agent directly, as
    files to read.
 
 ## 5. Data governance: provider-neutral
@@ -353,50 +415,61 @@ Claude disputes them with evidence. When a disagreement stays unresolved, Claude
 
 Before every `run`, `continue` and `retry` (unless it is a dry run), the adapter:
 
-1. reads the policy sources listed in `config/policy.json`. By default these are the global CLAUDE.md
-   (in `CLAUDE_CONFIG_DIR`, else `~/.claude`) and every file it imports with Claude Code's `@path`
-   syntax, to depth 5, outside code blocks;
+1. reads the policy sources listed in `config/policy.json`: the global CLAUDE.md and the shared rules
+   (in `CLAUDE_CONFIG_DIR`, else `~/.claude`), each of which may be absent, and every file they import with
+   Claude Code's `@path` syntax, to depth 5, outside code blocks;
 2. computes their SHA-256 digests, and the charter's;
-3. compares the digests with the baseline Claude recorded after its last review
-   (`<records>/policy/baseline.json`).
+3. compares the digests, and which file is marked as shared, with the baseline Claude recorded after its
+   last review (`<records>/policy/baseline.json`). A review of private instructions releases nothing, so a
+   file that is now shared, or no longer, is a change even if its text is the same (D210).
 
 | State | What happens |
 |---|---|
-| Unchanged | The invocation proceeds. No model call; the policy file is not sent to the agent |
-| Changed | Refused with exit 12, `policy_review_required`, listing what changed. `xagent policy status` shows unified diffs against the reviewed copies |
-| No baseline yet | Refused with exit 12, `policy_review_required`: an initial review is needed |
-| A required file missing or unreadable, or the baseline unreadable | Refused with exit 12, `policy_unavailable`. Claude reports it to the user; nothing is accepted or recreated automatically |
+| Unchanged | The invocation proceeds. No model call. CLAUDE.md is not sent to the agent; the shared rules are (§2.6) |
+| Changed | Refused with exit 12, `policy_review_required`, listing what was added, modified or removed, and what is now shared or no longer shared. `xagent policy status` shows unified diffs against the reviewed copies |
+| No baseline yet | Refused with exit 12, `policy_review_required`: the user has yet to adopt the framework (§7.2) |
+| A file that cannot be read (the shared rules: as UTF-8 text), a missing import, a missing source that the configuration requires, or an unreadable baseline | Refused with exit 12, `policy_unavailable`. Claude reports it to the user; nothing is accepted or recreated automatically. A file that cannot be read is never taken for an absent one |
 
 The check is local, deterministic and standard-library only: no file watcher, no network, no model
-call. In the pilot its records are in `Agent-Lab/.runtime/policy/`:
+call. Its records are in the folder `policy` of the records home: `%LOCALAPPDATA%\xagent\policy` for the
+installed adapter, and in the repository's `.runtime/policy` for the adapter run from its source (the pilot marker):
 
 - `baseline.json`;
 - `reviews.jsonl`, one line per review;
 - `reviewed/<sha256>.txt`, the content-addressed copies of reviewed files, used for diffs.
 
-All of these are excluded from Git. The machine notes are deliberately not a policy source: they are a
+None of these is in Git. The machine notes are deliberately not a policy source: they are a
 record of the machine, not rules.
 
 ### 7.2 Review procedure (Claude)
 
-When an invocation is refused with `policy_review_required`:
+When an invocation is refused with `policy_review_required`, Claude follows section 6 of the skill:
 
-1. Run `xagent policy status` and read the diffs.
-2. Decide, rule by rule, whether the charter, the skill or the integration instructions must change.
-   The test of §1.1 applies, and changes that are reserved or that need the user's approval follow the
-   usual rules.
-3. Make the changes within Claude's authority, in the skill's source (Agent-Lab's
-   `src/external-agents`, named as `source` in the installed copy's `.install-manifest.json`), never
-   in an installed copy, and reinstall. After user-level deployment the installed copy is under
-   `~/.claude/skills/`, so the reinstall needs the user's approval under the global CLAUDE.md; the
-   delegation stays paused until then. If the charter changes, that changes its digest too, which
-   is part of the same review.
-4. Record the review with `xagent policy accept --review-note "<what was checked and changed>"`. The
-   note is required. A change is never accepted only because it was detected.
-5. Rerun the refused invocation automatically, because the task is still authorised. Tell the user in
-   the final report that a review took place and what it changed.
+1. `xagent policy status` shows what changed. Claude then reads the changed files themselves and works
+   under the new text from there on. An open session is not relied on to pick it up by itself.
+2. **A first review is the user's adoption of the framework.** Claude explains what it settles: Claude's
+   coordination, accountability and reserved infrastructure; participation only on request; native
+   subagents at each agent's own discretion; equal operational permissions; provider-neutral data rules;
+   what needs the user's approval; and that the text of any shared rules goes to the external agents'
+   providers. Claude goes on only when the user agrees, and quotes the user's words in the review note. The
+   adoption authorises no particular delegation, further provider, sensitive data, change outside a task or
+   wider permission. When an update of the skill changes the charter, Claude tells the user what that
+   changes, and asks for agreement in the same way where one of these points is touched.
+3. A changed CLAUDE.md and changed shared rules are checked against the charter and the skill. The user
+   settles a conflict; until then the charter prevails. No personal rule goes into the charter, which is
+   the same for every user: one that every agent should follow belongs in the shared rules. Accepting new
+   or changed shared rules, or a file that is now shared, releases the text to the external agents'
+   providers, so the user sees it and agrees first.
+4. A change of the skill itself is made in its source (named as `source` in the installed copy's
+   `.install-manifest.json`), never in an installed copy, and reinstalled. An installation under
+   `~/.claude/skills/` needs the user's approval; the delegation stays paused until then.
+5. `xagent policy accept --review-note "<what was checked and changed>"` records the review. The note is
+   required. A change is never accepted only because it was detected.
+6. Claude reruns the refused invocation, because the task is still authorised, and tells the user in the
+   final report that a review took place and what it changed.
 
-The adapter never modifies CLAUDE.md. Claude does not either, as part of this mechanism.
+The adapter never creates or modifies either of the user's files. Claude does not either, as part of this
+mechanism.
 
 ### 7.3 Initial consistency review: charter v5 against the global CLAUDE.md
 
@@ -486,6 +559,26 @@ reinstall at 0.9.0, `policy status` with the installed adapter showed only the c
 global CLAUDE.md unchanged, `f62e75e35edb8d6f…`); recorded with `policy accept --review-note` on
 2026-12-18 at 01:18:25 UTC (charter `d0d3fa80acdff3e5…`); `policy status` then reported `consistent`.
 
+### 7.7 Charters v9 and v10 (0.12.0 candidate): not reviewed yet
+
+v9 (D168) added one section, which only a consultation in Restricted Mode switches on (§2.5).
+
+v10 (D206) makes the charter independent of any one user. Compared with v9, word for word:
+
+- **The basis.** The opening and the introduction of the common rules say that the user has adopted these
+  rules for all agents, where v9 passed on the rules of the user's CLAUDE.md.
+- **One rule removed:** the protection of the owner's ArcGIS Pro installation, which is a personal rule.
+  The other thirteen common rules are unchanged.
+- **One clause added** to the reply format: the sections and their fixed English words stay complete
+  whatever an instruction says about brevity, language or format. The monitoring reads them
+  ([architecture.md](architecture.md) §6.1).
+
+As with v8, the review is recorded with `policy accept` once the version that carries it is installed, on
+each machine. Until then delegation there is refused (exit 12). On the owner's computers the ArcGIS
+protection has to be in the owner's shared rules (§2.6) before the first delegation under v10, with its
+complete meaning: the installation, the environment and its clones, the tooling, what may be inspected and
+what needs approval. That is a separate step, which the owner authorises.
+
 ## 8. Remaining inconsistencies and open questions
 
 1. **"Additional external services" in the global CLAUDE.md.** The rule "Do not transmit research data
@@ -496,9 +589,9 @@ global CLAUDE.md unchanged, `f62e75e35edb8d6f…`); recorded with `policy accept
    my explicit approval or a standing authorisation". Claude does not change CLAUDE.md. A change would
    trigger a consistency review automatically. **The user decided on 2026-12-16 to keep CLAUDE.md
    unchanged for now** (§9); the provider-neutral reading continues to apply.
-2. The charter names the ArcGIS installation path relative to the user profile. A deployment for
-   another user, or a moved installation, would need the charter updated. The consistency check would
-   catch that only if CLAUDE.md changes with it.
+2. *Resolved by charter v10 (D206).* The charter named the ArcGIS installation path relative to the user
+   profile, so a deployment for another user, or a moved installation, would have needed the charter
+   updated.
 
 ## 9. Refinement approach (user's decision, 2026-12-16)
 

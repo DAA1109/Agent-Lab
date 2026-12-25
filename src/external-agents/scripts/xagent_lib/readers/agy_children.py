@@ -1,7 +1,8 @@
 """Antigravity CLI native subagents and their usage, from agy's conversation transcripts.
 
-Format confirmed on agy 1.5.32 records (the DCGG LP pilot's conversation cc299da5 and its two children);
-not yet checked against agy 1.6.0.
+Format confirmed on agy 1.5.32 records (the DCGG LP pilot's conversation cc299da5 and its two children) and
+again on agy 1.6.1 (Phase 1 of the DCGG transition, 2026-12-19). VALIDATED_CLI_VERSIONS is the historical
+baseline that a reading reports: versions are no longer promoted (D176).
 
 - A native subagent is started by its parent's invoke_subagent tool call (arguments Role, TypeName,
   Model, Prompt). The call's result step, tied to the call by agy_transcript.pair_results, names the
@@ -37,7 +38,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..drivers.agy_transcript import SUBAGENT_ID_RE, SUBAGENT_TOOL, _decoded_args, pair_results
-from . import COMPLETE, MAX_CHILDREN, MAX_DEPTH, PARTIAL, UNKNOWN, overall_status
+from . import COMPLETE, MAX_CHILDREN, MAX_DEPTH, UNKNOWN, overall_status
 
 READER = "agy-children/1"
 VALIDATED_CLI_VERSIONS = ["1.5.32"]
@@ -47,8 +48,8 @@ TOKEN_KEYS = ("input_tokens", "cache_read_tokens", "output_tokens", "thinking_to
 
 
 def load(path: Path) -> list[dict] | None:
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    try:    # split at newlines only: a step's text may hold other line separators (R-RUN-09)
+        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError:
         return None
     rows = []

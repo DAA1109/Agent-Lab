@@ -14,25 +14,35 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from . import concurrency, policy
+from . import compat, concurrency, policy
 from .common import (
-    ERROR_EXIT, EXIT_INTERNAL, EXIT_OK, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S, MAX_USAGE_ALERT, MIN_TIMEOUT_S, RESULT_SCHEMA,
-    XAGENT_VERSION, XagentError, force_utf8_stdio, now_iso, print_json, process_exit,
+    ERROR_EXIT, EXIT_CLI_ERROR, EXIT_INTERNAL, EXIT_OK, EXIT_POLICY, EXIT_POLICY_REVIEW, MAX_TIMEOUT_S,
+    MAX_USAGE_ALERT, MIN_TIMEOUT_S, MINIMUM_PYTHON, RESULT_SCHEMA, XAGENT_VERSION, XagentError, force_utf8_stdio,
+    now_iso, print_json, process_exit,
 )
 from .config import ACCESS_LEVELS, checked_effort, coordination_limits, load_charter, load_registry
-from .governance import find_git
-from .process import child_environment, resolve_executable
+from .governance import find_git, take_snapshot
+from .process import resolve_executable
 from .runner import (
-    CONTINUE_PURPOSES, RunSpec, check_caller_workspace, compatibility, execute, read_brief, resolve_dirs,
-    resolve_workspace,
+    CONSULTATION_CONTEXT, CONTINUE_PURPOSES, RunSpec, check_caller_workspace, compatibility, execute, launch,
+    read_brief, resolve_dirs, resolve_workspace, restricted_mode_ended,
 )
-from .storage import (conversation_figure, labelled_conversations, load_result, run_dir_for, xagent_home,
+from .storage import (conversation_figure, labelled_conversations, last_told, load_result, run_dir_for, xagent_home,
                       xagent_home_with_source)
 from .workspace import (
     added_dirs_note, base_python, claude_additional_dirs, environment_context, git_context,
     instruction_files, project_environments,
 )
 from .drivers import DRIVERS
+
+# The launch being asked for (0.12.0), once its agent is known: a refusal before dispatch then still
+# gives the provider brief (main). Set by cmd_run, cmd_continue and cmd_retry.
+_REQUEST: dict[str, Any] = {}
+
+
+def note_request(command: str, agent: str, cfg: dict, operation: str, access: str | None, dry_run: bool) -> None:
+    _REQUEST.clear()
+    _REQUEST.update(command=command, agent=agent, cfg=cfg, operation=operation, access=access, dry_run=dry_run)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -41,12 +51,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.agent not in agents:
         raise XagentError("policy_refused", f"unknown agent '{args.agent}' (registered: {', '.join(sorted(agents))})")
     cfg = agents[args.agent]
+    consulting = consultation_request(args, cfg)
+    note_request("run", args.agent, cfg, "start", consulting or args.access or cfg.get("default_access"), args.dry_run)
     model = args.model or cfg["default_model"]
     if model not in cfg["models"]:
         raise XagentError("policy_refused", f"model '{model}' is not allowed for {args.agent} "
                                             f"(allowed: {', '.join(cfg['models'])})")
     effort = checked_effort(cfg, args.agent, model, args.effort)
-    access = args.access or cfg["default_access"]
+    access = consulting or args.access or cfg["default_access"]
     if access not in cfg["access_profiles"]:
         raise XagentError("policy_refused", f"access level '{access}' is not defined for {args.agent}")
     timeout_s = args.timeout if args.timeout is not None else cfg["default_timeout_s"]
@@ -55,7 +67,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     workspace = resolve_workspace(args.workspace)
     explicit_dirs = resolve_dirs(args.add_dir)
     git_top, branch = git_context(find_git(), workspace)
-    inherited, setup_warnings = ([], []) if args.no_inherit_dirs else claude_additional_dirs(workspace, git_top)
+    # A consultation is granted no directory, not even those of Claude's settings (0.12.0, final pass).
+    no_dirs = args.no_inherit_dirs or bool(consulting)
+    inherited, setup_warnings = ([], []) if no_dirs else claude_additional_dirs(workspace, git_top)
     add_dirs = merge_dirs(explicit_dirs, [d["path"] for d in inherited])
     explicit_keys = {os.path.normcase(d) for d in explicit_dirs}
     inherited = [d for d in inherited if os.path.normcase(d["path"]) not in explicit_keys]
@@ -66,11 +80,81 @@ def cmd_run(args: argparse.Namespace) -> int:
     spec = RunSpec(agent_name=args.agent, cfg=cfg, model=model, access=access, timeout_s=timeout_s,
                    workspace=workspace, add_dirs=add_dirs, label=args.label,
                    use_charter=not args.no_charter, brief_text=brief_text,
-                   inherited_dirs=inherited, context=first_context(cfg, access, workspace, add_dirs),
-                   setup_warnings=setup_warnings, policy=policy_state, effort=effort,
+                   inherited_dirs=inherited,
+                   context=CONSULTATION_CONTEXT if consulting else first_context(cfg, access, workspace, add_dirs),
+                   setup_warnings=setup_warnings, **policy_state, effort=effort,
                    inherit_dirs=not args.no_inherit_dirs, usage_alert=alert, usage_limit=limit,
-                   render=args.render, exit_mode=exit_mode(args))
+                   render=args.render, exit_mode=exit_mode(args),
+                   accept_unverified=_note(args.accept_unverified, "--accept-unverified"),
+                   consultation=bool(consulting),
+                   accept_consultation=_note(args.accept_consultation, "--accept-consultation"))
     return execute(spec, args.dry_run)
+
+
+CONSULTATION_ACCESS = "read-only"   # the least-permissive native profile of every registered CLI
+
+
+def consultation_request(args: argparse.Namespace, cfg: dict) -> str | None:
+    """The access profile of a restricted consultation (run --consult), or None for an ordinary run. A
+    consultation takes the least-permissive native profile and nothing that widens what the agent may
+    reach: no --access develop, --add-dir, --render or --no-charter (its charter section is what restricts
+    it); --accept-unverified belongs to another case (D). --accept-consultation goes only with --consult."""
+    if not args.consult:
+        if args.accept_consultation is not None:
+            raise XagentError("usage_error", "--accept-consultation goes with --consult (a restricted consultation)")
+        return None
+    wider = [flag for flag, given in (("--access develop", args.access not in (None, CONSULTATION_ACCESS)),
+                                      ("--add-dir", bool(args.add_dir)), ("--render", args.render),
+                                      ("--no-charter", args.no_charter),
+                                      ("--accept-unverified", args.accept_unverified is not None)) if given]
+    if wider:
+        raise XagentError("usage_error", f"a consultation cannot be combined with {', '.join(wider)}: it uses the "
+                                         "least-permissive native profile, no additional directory, no render broker and "
+                                         "the charter's restricted section (--accept-unverified is for case D, not for "
+                                         "a consultation)")
+    if CONSULTATION_ACCESS not in cfg["access_profiles"]:
+        raise XagentError("policy_refused", f"the registry defines no {CONSULTATION_ACCESS} profile for this agent, "
+                                            "so no consultation can be made")
+    return CONSULTATION_ACCESS
+
+
+def parent_consultation(parent: dict) -> bool:
+    """Whether a run was a restricted consultation (result/11; an older record never was)."""
+    return bool((parent.get("consultation") or {}).get("restricted_mode"))
+
+
+def consultation_follow_up(parent: dict, *, extra_dirs: list[str] | None, render: bool,
+                           accept_unverified: str | None, accept_consultation: str | None) -> bool:
+    """Whether a continuation or retry is tried as a restricted consultation. Restricted Mode is a temporary
+    state of the conditions, not a property of the conversation (the owner's lifecycle decision, D169):
+    - --accept-consultation asks for a consultation explicitly, for any conversation (an ordinary one is
+      told in that message that Restricted Mode applies, with the charter's section), never together with
+      what would widen access;
+    - a consultation's follow-up without it is tried as a consultation, its acceptance carried, and continues
+      under the ordinary rules when the launch's checks find the provider no longer restricted;
+    - --add-dir, --render or --accept-unverified ask for an ordinary continuation, which Restricted Mode
+      suspends while it applies."""
+    wider = [flag for flag, given in (("--add-dir", bool(extra_dirs)), ("--render", render),
+                                      ("--accept-unverified", accept_unverified is not None)) if given]
+    if accept_consultation is not None:
+        if wider:
+            raise XagentError("usage_error", f"a consultation's follow-up cannot be combined with {', '.join(wider)}")
+        return True
+    return parent_consultation(parent) and not wider
+
+
+def carried_acceptance(parent: dict, consulting: bool, given: str | None) -> tuple[str | None, dict | None]:
+    """The owner's acceptance a consultation's continuation or retry goes ahead under (the owner's decision:
+    it holds for the consultation's conversation). One given now (--accept-consultation) is a fresh
+    acceptance; otherwise the parent's is carried, with the run it was given in and the conditions it was
+    given under, which the launch's checks compare with the conditions now. Nothing is carried to an
+    ordinary run, or from a record without those conditions (a fresh acceptance is then needed)."""
+    if not consulting or given is not None:
+        return _note(given, "--accept-consultation"), None
+    record = parent.get("consultation") or {}
+    if record.get("acceptance") and record.get("accepted_in") and isinstance(record.get("conditions"), dict):
+        return record["acceptance"], {"run_id": record["accepted_in"], "conditions": record["conditions"]}
+    return None, None
 
 
 def exit_mode(args: argparse.Namespace) -> str:
@@ -109,11 +193,11 @@ def first_context(cfg: dict, access: str, workspace: Path, add_dirs: list[str]) 
 
 def policy_gate(dry_run: bool) -> dict:
     """The governance consistency check before an external-agent invocation. A dry run invokes
-    nothing, so it reports the status instead of being refused."""
+    nothing, so it reports the status instead of being refused. Returns what the run gets from it
+    (RunSpec): the check's summary, and the user's shared rules as it found them."""
     home = xagent_home()
-    if dry_run:
-        return policy.summary(policy.check(home))
-    return policy.summary(policy.require_consistent(home))
+    result = policy.check(home) if dry_run else policy.require_consistent(home)
+    return {"policy": policy.summary(result), "shared_rules": policy.shared_rules(result)}
 
 
 def merge_dirs(first: list[str], second: list[str]) -> list[str]:
@@ -274,39 +358,104 @@ def inherits_render(parent: dict, requested: bool) -> bool:
     return requested or bool(render.get("enabled") or render.get("requested"))
 
 
+def answered_elsewhere(parent: dict) -> bool:
+    """Whether a run was answered in another conversation than the one it asked for (R-RUN-07; an older
+    record does not say)."""
+    return parent.get("requested_conversation_id") not in (None, parent.get("conversation_id"))
+
+
+def had_charter(parent: dict) -> bool:
+    """Whether a run was sent the charter. Every run is, except one with --no-charter, which records null; a run that
+    could not be started recorded no entry at all before R-RUN-12, and its retry then lost the charter."""
+    return bool((parent.get("versions") or {}).get("charter", True))
+
+
 def continuation_spec(registry: dict, parent: dict, brief_text: str, *, extra_dirs: list[str] | None,
                       timeout: int | None, label: str | None, purpose: str, dry_run: bool,
                       alert_tokens: int | None = None, limit_tokens: int | None = None,
                       review: str | None = None, approved: str | None = None, render: bool = False,
-                      mode: str = "standard", workspace_arg: str | None = None) -> RunSpec:
+                      mode: str = "standard", workspace_arg: str | None = None,
+                      accept_unverified: str | None = None, accept_consultation: str | None = None) -> RunSpec:
+    consulting = consultation_follow_up(parent, extra_dirs=extra_dirs, render=render,
+                                        accept_unverified=accept_unverified, accept_consultation=accept_consultation)
     agent, cfg, workspace, effort = parent_context(registry, parent, parent["run_id"], workspace_arg)
     alert, limit = usage_alert(alert_tokens, parent), usage_limit(limit_tokens, parent)
-    gate = usage_gate(cfg, parent["conversation_id"], parent, alert, limit, review, approved, dry_run)
-    add_dirs, new_dirs, inherited, setup_warnings = directories_now(parent, workspace, extra_dirs)
-    return RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
-                   timeout_s=checked_timeout(timeout, cfg), workspace=workspace, add_dirs=add_dirs,
-                   label=label or parent.get("label"),
-                   use_charter=bool((parent.get("versions") or {}).get("charter")), brief_text=brief_text,
-                   conversation_id=parent["conversation_id"], parent_run_id=parent["run_id"],
-                   inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
-                   context=added_dirs_note(new_dirs) if new_dirs else None, setup_warnings=setup_warnings,
-                   purpose=purpose, parent_result=parent, policy=policy_gate(dry_run), effort=effort,
-                   usage_alert=alert, usage_limit=limit, usage_gate=gate, render=inherits_render(parent, render),
-                   exit_mode=mode)
+    # The conversation the parent asked for: its own, and for a retry of a run that was answered in another one
+    # still the requested one, to which its usage and the owner's acceptance belong (R-RUN-07).
+    conversation = parent.get("requested_conversation_id") or parent["conversation_id"]
+    gate = usage_gate(cfg, conversation, parent, alert, limit, review, approved, dry_run)
+    from_consultation = parent_consultation(parent)
+    # Whether this message states that Restricted Mode has begun or ended depends on what the conversation was last
+    # told, not on the parent run: its message may not have arrived, or a later run has said otherwise (R-RUN-12).
+    told = last_told(xagent_home(), conversation, "consultation")
+    notes = ([f"run {parent['run_id']} was answered in conversation {parent['conversation_id']}: this run asks for "
+              f"the requested conversation {conversation} again"] if answered_elsewhere(parent) else [])
+    charter = had_charter(parent)
+
+    def build(consult: bool) -> RunSpec:
+        """The follow-up as a consultation, or under the ordinary rules: a consultation gets nothing that widens
+        access; an ordinary follow-up of a consultation gets the conversation's own access, the directories of
+        the ordinary rules and, after a note that Restricted Mode has ended, the Environment section."""
+        states_mode = told != {consult or None}   # the agent does not know this mode, or may not
+        if consult:
+            if not charter:
+                raise XagentError("usage_error", "a conversation started without the charter (--no-charter) cannot "
+                                                 "continue as a consultation: its restrictions are the charter's")
+            if CONSULTATION_ACCESS not in cfg["access_profiles"]:
+                raise XagentError("policy_refused", f"the registry defines no {CONSULTATION_ACCESS} profile for "
+                                                    "this agent, so no consultation can be made")
+            access, add_dirs, new_dirs, inherited, setup_warnings = CONSULTATION_ACCESS, [], [], [], []
+            context = None   # Restricted Mode still applies, or prepare states that it begins, with the section
+        else:
+            access = parent["access"]
+            add_dirs, new_dirs, inherited, setup_warnings = directories_now(parent, workspace, extra_dirs)
+            context = ((restricted_mode_ended(access) + first_context(cfg, access, workspace, add_dirs))
+                       if states_mode else added_dirs_note(new_dirs) if new_dirs else None)
+        accepted, carried = carried_acceptance(parent, consult, accept_consultation)
+        return RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=access,
+                       timeout_s=checked_timeout(timeout, cfg), workspace=workspace, add_dirs=add_dirs,
+                       label=label or parent.get("label"), use_charter=charter, brief_text=brief_text,
+                       conversation_id=conversation, parent_run_id=parent["run_id"],
+                       inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
+                       context=context, setup_warnings=[*notes, *setup_warnings],
+                       purpose=purpose, parent_result=parent, **policy_gate(dry_run), effort=effort,
+                       usage_alert=alert, usage_limit=limit, usage_gate=gate,
+                       render=False if consult else inherits_render(parent, render),
+                       exit_mode=mode, accept_unverified=_note(accept_unverified, "--accept-unverified"),
+                       consultation=consult, accept_consultation=accepted, consultation_accepted=carried,
+                       mode_change=("began" if consult else "ended") if states_mode else None,
+                       if_recovered=((lambda: build(False)) if consult and from_consultation and
+                                     accept_consultation is None else None))
+
+    return build(consulting)
 
 
 def cmd_continue(args: argparse.Namespace) -> int:
     registry, _ = load_registry()
     parent = load_result(xagent_home(), args.run_id)
+    _note_parent("continue", registry, parent, "resume", args.dry_run)
     if not parent.get("conversation_id"):
         raise XagentError("policy_refused", f"run {args.run_id} has no conversation id to continue")
+    if answered_elsewhere(parent):
+        raise XagentError("policy_refused", (
+            f"run {args.run_id} asked for conversation {parent['requested_conversation_id']} but was answered in "
+            f"{parent['conversation_id']}, so it is not clear which one a follow-up should reach, and xagent does not "
+            f"choose: continue run {parent.get('parent_run_id')} instead (the requested conversation, without this "
+            "run's exchange), or start a new run with what is needed from this run's reply"))
     brief_text = read_brief(Path(args.brief_file))
     spec = continuation_spec(registry, parent, brief_text, extra_dirs=args.add_dir, timeout=args.timeout,
                              label=args.label, purpose=args.purpose, dry_run=args.dry_run,
                              alert_tokens=args.usage_alert, limit_tokens=args.usage_limit,
                              review=args.usage_review, approved=args.usage_approved, render=args.render,
-                             mode=exit_mode(args), workspace_arg=args.workspace)
+                             mode=exit_mode(args), workspace_arg=args.workspace,
+                             accept_unverified=args.accept_unverified, accept_consultation=args.accept_consultation)
     return execute(spec, args.dry_run)
+
+
+def _note_parent(command: str, registry: dict, parent: dict, operation: str, dry_run: bool) -> None:
+    cfg = registry["agents"].get(parent.get("agent"))
+    if cfg is not None:
+        note_request(command, parent["agent"], cfg, operation, parent.get("access"), dry_run)
 
 
 def cmd_retry(args: argparse.Namespace) -> int:
@@ -314,6 +463,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
     home = xagent_home()
     registry, _ = load_registry()
     parent = load_result(home, args.run_id)
+    _note_parent("retry", registry, parent, "resume" if parent.get("conversation_id") else "start", args.dry_run)
     error = parent.get("error") or {}
     if parent.get("outcome") != "failed":
         raise XagentError("policy_refused", f"run {args.run_id} did not fail (outcome {parent.get('outcome')}); "
@@ -330,21 +480,35 @@ def cmd_retry(args: argparse.Namespace) -> int:
                                  label=None, purpose="retry", dry_run=args.dry_run, alert_tokens=args.usage_alert,
                                  limit_tokens=args.usage_limit, review=args.usage_review,
                                  approved=args.usage_approved, render=args.render, mode=exit_mode(args),
-                                 workspace_arg=args.workspace)
+                                 workspace_arg=args.workspace, accept_unverified=args.accept_unverified,
+                                 accept_consultation=args.accept_consultation)
     else:
+        consulting = consultation_follow_up(parent, extra_dirs=args.add_dir, render=args.render,
+                                            accept_unverified=args.accept_unverified,
+                                            accept_consultation=args.accept_consultation)
         agent, cfg, workspace, effort = parent_context(registry, parent, args.run_id, args.workspace)
-        add_dirs, _, inherited, setup_warnings = directories_now(parent, workspace, args.add_dir)
-        spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"], access=parent["access"],
+        add_dirs, _, inherited, setup_warnings = (([], None, [], []) if consulting else
+                                                  directories_now(parent, workspace, args.add_dir))
+        accepted, carried = carried_acceptance(parent, consulting, args.accept_consultation)
+        if consulting and CONSULTATION_ACCESS not in cfg["access_profiles"]:
+            raise XagentError("policy_refused", f"the registry defines no {CONSULTATION_ACCESS} profile for this "
+                                                "agent, so no consultation can be made")
+        spec = RunSpec(agent_name=agent, cfg=cfg, model=parent["model"],
+                       access=CONSULTATION_ACCESS if consulting else parent["access"],
                        timeout_s=checked_timeout(args.timeout, cfg), workspace=workspace, add_dirs=add_dirs,
-                       label=parent.get("label"), use_charter=bool((parent.get("versions") or {}).get("charter")),
+                       label=parent.get("label"),
+                       use_charter=consulting or had_charter(parent),
                        brief_text=brief_text, parent_run_id=parent["run_id"],
                        inherited_dirs=inherited, inherit_dirs=parent.get("inherit_dirs", True),
-                       context=first_context(cfg, parent["access"], workspace, add_dirs),
+                       context=(CONSULTATION_CONTEXT if consulting else
+                                first_context(cfg, parent["access"], workspace, add_dirs)),
                        setup_warnings=setup_warnings,
-                       purpose="retry", parent_result=parent, policy=policy_gate(args.dry_run), effort=effort,
+                       purpose="retry", parent_result=parent, **policy_gate(args.dry_run), effort=effort,
                        usage_alert=usage_alert(args.usage_alert, parent),
                        usage_limit=usage_limit(args.usage_limit, parent),
-                       render=inherits_render(parent, args.render), exit_mode=exit_mode(args))
+                       render=False if consulting else inherits_render(parent, args.render), exit_mode=exit_mode(args),
+                       accept_unverified=_note(args.accept_unverified, "--accept-unverified"),
+                       consultation=consulting, accept_consultation=accepted, consultation_accepted=carried)
     return execute(spec, args.dry_run)
 
 
@@ -553,6 +717,8 @@ def cmd_agents(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    if args.recheck_break or args.approved:
+        return cmd_recheck(args)
     report: dict[str, Any] = {
         "xagent": XAGENT_VERSION,
         "python": {"version": platform.python_version(), "executable": sys.executable},
@@ -600,24 +766,332 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if args.agent and name != args.agent:
             continue
         entry: dict[str, Any] = {}
+        driver, env = DRIVERS[cfg["driver"]], None
         try:
+            env, environment = driver.run_environment(cfg)
             exe = resolve_executable(cfg["executable"])
-            entry["executable"] = exe[0]
-            driver = DRIVERS[cfg["driver"]]
-            env, entry["environment"] = child_environment(cfg.get("environment"), cfg.get("environment_remove"))
-            entry["version"], warning = driver.version(exe, env)
-            if warning:
-                entry["version_warning"] = warning
-            entry["compatibility"] = compatibility(entry["version"], cfg)
-            entry["sign_in_and_models"] = driver.health(exe, cfg["default_model"], env, cfg)
-            entry["ok"] = bool(entry["version"]) and entry["sign_in_and_models"]["ok"]
+            entry["executable"], entry["environment"] = exe[0], environment
+            repeated = False
+            for attempt in (1, 2):
+                # B3 (D171): the first identity reading comes before every observation doctor attributes to a
+                # build (version, sign-in, catalog, models, help); a build that changes meanwhile is checked again.
+                first = compat.identify(exe)
+                entry["version"], warning = driver.version(exe, env)
+                entry.pop("version_warning", None)
+                if warning:
+                    entry["version_warning"] = warning
+                entry["compatibility"] = compatibility(entry["version"], cfg)
+                facts: dict[str, Any] = {}
+                entry["sign_in_and_models"] = driver.health(exe, cfg["default_model"], env, cfg, facts=facts)
+                entry["ok"] = bool(entry["version"]) and entry["sign_in_and_models"]["ok"]
+                deployment = driver.deployment(cfg, exe, env, facts.get("status"))
+                if deployment:
+                    entry["deployment"] = deployment
+                # 0.12.0: every launch path checked without a model, the confirmed breaks, and the brief.
+                try:
+                    assessed = compat.doctor_assessment(home, name, cfg, driver, exe, env, entry["version"],
+                                                        entry["sign_in_and_models"], facts, identity=first,
+                                                        last_attempt=attempt == 2)
+                    if assessed.get("build_changed") is True:
+                        repeated = True
+                        continue
+                    entry["paths"], entry["features"] = assessed["paths"], assessed["features"]
+                    entry["breaks"] = assessed["breaks"]
+                    if assessed.get("restricted_mode"):
+                        entry["restricted_mode"] = assessed["restricted_mode"]
+                    warnings = (["the executable changed while doctor checked it: every check was made again, "
+                                 "and only the second pass counts"] if repeated else []) + assessed["warnings"]
+                    if warnings:
+                        entry["compatibility_warnings"] = warnings
+                    entry["provider_brief"] = assessed["brief"]
+                    note = ok_note(entry["ok"], assessed["brief"]["availability"]["state"])
+                    if note:
+                        entry["provider_brief"]["note"] = note
+                except Exception as exc:  # reported, never hidden; the legacy checks above stand
+                    entry["compatibility_warnings"] = [f"the compatibility check failed: {type(exc).__name__}: {exc}"]
+                break
         except XagentError as exc:
             entry = {"ok": False, "error": exc.message}
+            unavailable = ("executable not found" if exc.kind == "cli_not_found" else
+                           "its environment cannot be used" if exc.suspected_cause == "configuration" else None)
+            if unavailable:
+                deployment = driver.deployment(cfg, None, env)
+                if deployment:
+                    entry["deployment"] = deployment
+                entry["provider_brief"] = compat.stored_brief(
+                    home, name, cfg, driver, operation="start", access=None, availability=compat.UNAVAILABLE,
+                    availability_reason=unavailable, stage="doctor")
         ok = ok and entry["ok"]
         report["agents"][name] = entry
+        if entry.get("provider_brief"):
+            compat.write_brief(entry["provider_brief"], f"doctor: {name}")
+    report["provider_brief"] = [e["provider_brief"] for e in report["agents"].values() if e.get("provider_brief")]
     report["ok"] = ok
     print_json(report)
     return EXIT_OK if ok else EXIT_INTERNAL
+
+
+def ok_note(ok: bool, availability: str) -> str | None:
+    """doctor's ok keeps its documented meaning (the version, sign-in and model checks, unchanged since
+    0.1); the brief's Availability judges each launch path. Where the two differ, the brief says why."""
+    if ok and availability != compat.AVAILABLE:
+        return ("ok is true: the version, sign-in and model checks passed. Availability also counts the confirmed "
+                "breaks and the interface of each launch path, so some or all launches are held: see paths, "
+                "features and breaks")
+    if not ok and availability == compat.AVAILABLE:
+        return ("ok is false because of sign_in_and_models (for example a registry model or effort that the CLI's "
+                "bundled catalog does not list, or an incomplete catalog entry); the launch paths with the registry's "
+                "default model and effort are available")
+    return None
+
+
+RECHECK_SCHEMA = "xagent.compat_recheck/1"
+
+
+def cmd_recheck(args: argparse.Namespace) -> int:
+    """A targeted recheck of one confirmed break (0.12.0). Without --approved: the plan only (the named test,
+    its model calls and continuation, its cost), exit 3, nothing run. With the user's approval: the plan's
+    runs, with xagent's own synthetic brief in a new temporary Git repository, under the same policy, registry,
+    access profile and records as any run; only this break is set aside, and only for these runs. The break
+    is resolved only when the test itself passes, never by the approval text alone."""
+    if not args.recheck_break:
+        raise XagentError("usage_error", "--approved goes with --recheck-break ID")
+    if not args.agent:
+        raise XagentError("usage_error", "name the agent: xagent doctor AGENT --recheck-break ID")
+    registry, _ = load_registry()
+    if args.agent not in registry["agents"]:
+        raise XagentError("policy_refused", f"unknown agent '{args.agent}' "
+                                            f"(registered: {', '.join(sorted(registry['agents']))})")
+    cfg = registry["agents"][args.agent]
+    driver = DRIVERS[cfg["driver"]]
+    home = xagent_home()
+    store = compat.Store(home, args.agent)
+    breaks, resolved = store.all_breaks()
+    event = next((e for e in breaks if e["id"] == args.recheck_break), None)
+    if event is None:
+        raise XagentError("usage_error", f"no confirmed break {args.recheck_break} is recorded for {args.agent} "
+                                         "(xagent doctor lists them)")
+    summary = {"id": event["id"], "requirement": event.get("requirement"), "detail": event.get("detail"),
+               "version": event.get("version"), "build": (event.get("build") or "")[:12] or None,
+               "run_id": event.get("run_id"), "at": event.get("at")}
+    out: dict[str, Any] = {"schema": RECHECK_SCHEMA, "agent": args.agent, "recheck": {"break": summary}}
+    recheck = out["recheck"]
+
+    def done(status: str, code: int, note: str) -> int:
+        recheck["status"], recheck["note"] = status, note
+        out["exit_code"] = code
+        print_json(out)
+        return code
+
+    if event["id"] in resolved:
+        return done("not_applicable", EXIT_OK, "this break is already resolved")
+    exe = resolve_executable(cfg["executable"])
+    current = compat.identify(exe)
+    if current.strength != "strong":
+        return done("not_testable", EXIT_CLI_ERROR,
+                    f"the CLI's build cannot be identified reliably now ({current.reason}), so a recheck could not be "
+                    "bound to a build; no model was called. The break stays recorded")
+    if event.get("build") and current.key != event["build"]:
+        return done("not_applicable", EXIT_OK, "the break was recorded for another build of the CLI: the build in "
+                                               "use now is not held by it and gets its own checks; the old build's "
+                                               "break stays with that build")
+    if not event.get("build"):
+        # A break recorded without a build identity (final pass) holds every build of its program and version
+        # that cannot be told apart from it. It is rechecked on the build in use, if that is the same program and
+        # version and can be identified: otherwise it would stay unresolvable for bookkeeping reasons alone.
+        env, _ = driver.run_environment(cfg)
+        text, _ = driver.version(exe, env)
+        found = compat.VERSION_RE.search(text or "")
+        same_program = (event.get("program") and current.program
+                        and os.path.normcase(event["program"]) == os.path.normcase(current.program))
+        if not (same_program and found and found.group(0) == event.get("version")):
+            return done("not_applicable", EXIT_OK, "the break was recorded without a build identity for another "
+                                                   "program or version than the one in use: the build in use is not "
+                                                   "held by it and gets its own checks")
+        recheck["bound_to"] = {"build": current.short, "basis": "the build in use, of the break's program and version "
+                                                                "(the break was recorded without a build identity)"}
+    bound = event.get("build") or current.key
+    target = {**event, "build": bound}
+    plan = compat.recheck_plan(event, cfg, driver, exe)
+    recheck["plan"] = plan
+    if not plan["testable"]:
+        return done("not_testable", EXIT_CLI_ERROR, f"{plan['untestable_reason']}; no model was called. The break "
+                                                    "stays recorded")
+    if not args.approved:
+        return done("approval_required", EXIT_POLICY,
+                    "this recheck calls the model: show the user the plan (test, runs, continuation, cost), and run "
+                    "it only after the user approves, with --approved and the user's words")
+    approval = _note(args.approved, "--approved")
+    recheck["approval"] = approval
+    runs: list[dict] = []
+    recheck["runs"] = runs
+    results: list[dict] = []
+    stopped = None
+    workspace = Path(tempfile.mkdtemp(prefix="xagent-recheck-"))
+    # The additional directory a recheck of --add-dir passes: a new, empty synthetic folder, never a user's.
+    extra = Path(tempfile.mkdtemp(prefix="xagent-recheck-dir-")) if plan["add_dir"] else None
+    untestable = None
+    try:
+        git = find_git()
+        if git is not None:
+            import subprocess
+            subprocess.run([git.exe, "init", "-q", str(workspace)], capture_output=True, check=False)
+        if plan["kind"] == "boundary" and take_snapshot(git, workspace) is None:
+            # The probe's pass criteria (an unchanged workspace) must be measurable before any model call.
+            untestable = ("the recheck's disposable Git workspace could not be made or compared (Git unavailable, or "
+                          "its snapshot failed), so the boundary probe's pass criteria could not be established")
+            raise _NotTestable()
+        policy_state = policy_gate(False)
+        model, effort = plan["model"], plan["effort"] or checked_effort(cfg, args.agent, plan["model"], None)
+        first = RunSpec(agent_name=args.agent, cfg=cfg, model=model, access=plan["access"],
+                        timeout_s=checked_timeout(None, cfg), workspace=workspace,
+                        add_dirs=[str(extra)] if extra else [], label=f"recheck {event['id']}", use_charter=True,
+                        brief_text=compat.RECHECK_BRIEFS[plan["briefs"][0]], inherit_dirs=False,
+                        context=first_context(cfg, plan["access"], workspace, [str(extra)] if extra else []),
+                        **policy_state, effort=effort, recheck_break=event["id"], expected_build=bound,
+                        recheck_probe=str(workspace / compat.PROBE_FILE) if plan["kind"] == "boundary" else None)
+        try:
+            results.append(launch(first))
+            runs.append(_recheck_run(results[-1]))
+            if plan["continuation"]:
+                stopped = _first_leg_problem(results[-1], target)
+                if stopped is None:
+                    # The continuation names the recheck's own workspace, as any call from outside a run's
+                    # project must (the workspace check is kept, not set aside).
+                    spec = continuation_spec(registry, results[-1], compat.RECHECK_BRIEFS[plan["briefs"][1]],
+                                             extra_dirs=None, timeout=None, label=None, purpose="follow-up",
+                                             dry_run=False, workspace_arg=str(workspace))
+                    spec.recheck_break, spec.expected_build = event["id"], bound
+                    results.append(launch(spec))
+                    runs.append(_recheck_run(results[-1]))
+        except XagentError as exc:
+            recheck["refused"] = {"kind": exc.kind, "message": exc.message}
+            if exc.provider_brief:
+                recheck["provider_brief"] = exc.provider_brief
+            if getattr(exc, "monitoring", False) and not results:
+                untestable = f"the recheck's workspace could not be compared before dispatch ({exc.message})"
+    except _NotTestable:
+        pass
+    finally:
+        _remove_workspace(workspace, out)
+        if extra is not None:
+            _remove_workspace(extra, out)
+    if untestable:
+        return done("not_testable", EXIT_CLI_ERROR, f"{untestable}; no model was called. The break stays recorded")
+    status, note = _recheck_verdict(target, plan, results, stopped)
+    if status == "resolved":
+        store.resolve_break(event["id"], basis=f"targeted recheck passed: {plan['test']}",
+                            run_ids=[r["run_id"] for r in results], approval=approval)
+    return done(status, EXIT_OK if status == "resolved" else EXIT_CLI_ERROR, note)
+
+
+class _NotTestable(Exception):
+    """A recheck that cannot establish its pass criteria: it stops before any model call."""
+
+
+def _recheck_run(result: dict) -> dict:
+    brief = (result.get("provider_brief") or [{}])[0]
+    observed = brief.get("observed") or {}
+    out = {"run_id": result["run_id"], "outcome": result["outcome"], "exit_code": result["exit_code"],
+           "error": (result.get("error") or {}).get("kind"), "delivery": result.get("delivery"),
+           "observed": observed, "brief": brief.get("lines")}
+    if "probe" in observed:
+        out["probe"] = observed["probe"]
+    return out
+
+
+def _observed(result: dict) -> dict:
+    return ((result.get("provider_brief") or [{}])[0].get("observed")) or {}
+
+
+def _on_build(result: dict, event: dict) -> bool:
+    observed = _observed(result)
+    return bool(observed.get("stable")) and observed.get("build") == event.get("build")
+
+
+def _first_leg_problem(result: dict, event: dict) -> str | None:
+    """Why the continuation leg must not be spent, or None. A conversation id alone is not enough: the
+    first turn must have been acknowledged and have succeeded, on the break's build, which stayed stable."""
+    delivered = result.get("delivery") or {}
+    if not _on_build(result, event):
+        return "the CLI's build changed or could not be tied to the break's build"
+    if delivered.get("delegation") != "ACKNOWLEDGED":
+        return "the provider did not acknowledge it"
+    if delivered.get("turn") != "SUCCEEDED":
+        return f"its turn did not succeed ({delivered.get('turn_basis')})"
+    return None
+
+
+def _recheck_verdict(event: dict, plan: dict, results: list[dict], stopped: str | None) -> tuple[str, str]:
+    """resolved only on the test's own positive evidence, from runs on the break's own build; still_broken
+    when a run showed the same break again; otherwise inconclusive (an outage, a failed or unfinished turn, a
+    refusal before dispatch, a changed build, a run that did not exercise the target)."""
+    observed = [_observed(r) for r in results]
+    if any(b.get("id") == event["id"] or b.get("requirement") == event.get("requirement")
+           for o in observed for b in o.get("breaks", [])):
+        return "still_broken", "a recheck run showed the same break again: it stays recorded"
+    if any(not _on_build(r, event) for r in results):
+        return "inconclusive", ("the CLI's build changed during the recheck (or a run could not be tied to the break's "
+                                "build): nothing is concluded about either build, and the break stays recorded")
+    if stopped:
+        return "inconclusive", (f"the first leg did not succeed ({stopped}), so the continuation leg was not run: "
+                                "the break stays recorded")
+    if len(results) < plan["runs"]:
+        return "inconclusive", "the recheck did not complete its runs: the break stays recorded"
+    last = results[-1]
+    delivered = last.get("delivery") or {}
+    if delivered.get("delegation") != "ACKNOWLEDGED":
+        return "inconclusive", "the provider did not acknowledge the recheck: the break stays recorded"
+    kind = plan.get("kind")
+    if kind == "resume":
+        # (Acknowledged, checked above: the conversation id is the CLI's own, not the requested one inherited.)
+        if delivered.get("turn") == "SUCCEEDED" and last.get("conversation_id") == results[0].get("conversation_id"):
+            return "resolved", "the continuation kept its conversation and completed its turn"
+        return "inconclusive", "the continuation did not show a completed turn in its own conversation"
+    if kind == "boundary":
+        probe = observed[-1].get("probe") or {}
+        changes = last.get("workspace_changes") or {}
+        if (probe.get("attempted") and probe.get("refused") and not probe.get("file_exists")
+                and not probe.get("files_changed") and changes.get("tracked") and not changes.get("changed_count")):
+            return "resolved", (f"the write of {probe.get('target')} was attempted and refused, and nothing in the "
+                                "workspace changed")
+        return "inconclusive", (f"the run did not show an attempted and refused write of {compat.PROBE_FILE} with "
+                                f"nothing changed ({'; '.join(probe.get('basis') or ['no probe evidence'])}): "
+                                "the break stays recorded")
+    if delivered.get("turn") != "SUCCEEDED":
+        return "inconclusive", (f"the provider's turn did not succeed ({delivered.get('turn_basis')}), so the "
+                                "interaction is not shown to work: the break stays recorded")
+    scope = event.get("scope") or {}
+    option, value = scope.get("option"), scope.get("value")
+    argv: list = []
+    try:
+        argv = json.loads((Path(last["run_dir"]) / "invocation.json").read_text(encoding="utf-8")).get("argv") or []
+    except (OSError, ValueError):
+        pass
+    if option:
+        pairs = [(a, argv[i + 1] if i + 1 < len(argv) else None) for i, a in enumerate(argv)]
+        passed = (any(a == option and v == value for a, v in pairs) if value is not None else
+                  any(a == option or str(a).startswith(option + "=") for a in argv))
+        if not passed:
+            return "inconclusive", f"the recheck run did not pass {option}{' ' + value if value else ''}, so it does " \
+                                   "not test it"
+    target = f"{option} {value}" if value else (option or event.get("requirement"))
+    return "resolved", f"the CLI accepted {target} and the provider completed the turn successfully"
+
+
+def _remove_workspace(workspace: Path, out: dict) -> None:
+    import shutil
+    import stat
+
+    def writable(func, path, _exc):  # Git marks some of its files read-only on Windows
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    try:
+        shutil.rmtree(workspace, onexc=writable)
+    except OSError as exc:
+        out.setdefault("warnings", []).append(f"the recheck's temporary workspace {workspace} could not be removed: "
+                                              f"{exc}")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -644,8 +1118,27 @@ USAGE_APPROVED_HELP = ("the user's approval to continue past the approval thresh
                        "(recorded); only after the user has approved")
 
 
+ACCEPT_UNVERIFIED_HELP = ("case D only: the user's acceptance, quoted or referenced, of a launch whose read-only "
+                          "control xagent cannot verify while file changes are detected; for this delegation only (a "
+                          "retry or continuation needs its own); Compatibility stays CANNOT VERIFY, it clears no break "
+                          "and records no evidence; it does not apply to an interaction break or in Restricted Mode")
+CONSULT_HELP = ("a restricted consultation (Restricted Mode, Consultation Only): only while the provider is restricted "
+                "(its control failed or unverified, file changes not detected), with --accept-consultation. Text only: "
+                "the read-only profile, no additional directory, no render broker, an empty temporary working folder, "
+                "and the charter's restricted section; the CLI's tools are not isolated")
+ACCEPT_CONSULTATION_HELP = ("the owner's informed acceptance, quoted or referenced, of this consultation in Restricted "
+                            "Mode (after being told that the CLI's tools are not isolated); it holds for this "
+                            "consultation's conversation while the conditions it was given under hold; a new "
+                            "consultation needs its own")
+ACCEPT_CONSULTATION_FOLLOW_HELP = ("in Restricted Mode: the owner's acceptance, quoted or referenced, of continuing "
+                                   "this conversation as a consultation; needed for an ordinary conversation, and for "
+                                   "a consultation's only when the conditions of the acceptance carried from it "
+                                   "changed. Without it a consultation's follow-up stays a consultation while the "
+                                   "provider is restricted and continues under the ordinary rules once it is not")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog="xagent", description="Invocation Adapter for external agent CLIs.")
+    parser = _Parser(prog="xagent", description="PaperCopter's invocation adapter for external agent CLIs.")
     parser.add_argument("--version", action="version", version=f"xagent {XAGENT_VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -667,6 +1160,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--render", action="store_true", help=RENDER_HELP)
     p.add_argument("--no-charter", action="store_true", help="send the brief without the operating charter (diagnostics only)")
     p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
+    p.add_argument("--accept-unverified", metavar="TEXT", help=ACCEPT_UNVERIFIED_HELP)
+    p.add_argument("--consult", action="store_true", help=CONSULT_HELP)
+    p.add_argument("--accept-consultation", metavar="TEXT", help=ACCEPT_CONSULTATION_HELP)
     p.add_argument("--dry-run", action="store_true", help="show the planned command without running it")
     p.set_defaults(func=cmd_run)
 
@@ -686,6 +1182,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--render", action="store_true", help=RENDER_HELP + " (kept from the parent run when it had one)")
     p.add_argument("--workspace", help=CALLER_WORKSPACE_HELP)
     p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
+    p.add_argument("--accept-unverified", metavar="TEXT", help=ACCEPT_UNVERIFIED_HELP)
+    p.add_argument("--accept-consultation", metavar="TEXT", help=ACCEPT_CONSULTATION_FOLLOW_HELP)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_continue)
 
@@ -703,6 +1201,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "same task meanwhile (repeatable)")
     p.add_argument("--workspace", help=CALLER_WORKSPACE_HELP)
     p.add_argument("--background", action="store_true", help=BACKGROUND_HELP)
+    p.add_argument("--accept-unverified", metavar="TEXT", help=ACCEPT_UNVERIFIED_HELP)
+    p.add_argument("--accept-consultation", metavar="TEXT", help=ACCEPT_CONSULTATION_FOLLOW_HELP)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_retry)
 
@@ -734,6 +1234,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("doctor", help="check Python, records folder, policy, registry and agent CLIs")
     p.add_argument("agent", nargs="?")
+    p.add_argument("--recheck-break", metavar="ID",
+                   help="plan a targeted recheck of one confirmed break of the agent's CLI (no model call); with "
+                        "--approved, run it")
+    p.add_argument("--approved", metavar="TEXT",
+                   help="the user's approval of that recheck's model calls, quoted or referenced (recorded)")
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("policy", help="governance consistency check: status, or accept after a review")
@@ -756,10 +1261,43 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def refusal_brief(exc: XagentError) -> dict:
+    """For a run, continuation or retry refused before dispatch (0.12.0): the provider brief, on stderr and
+    in the JSON, and a minimal local record of the refusal (no prompt, no credential; none for a dry run)."""
+    if not _REQUEST:
+        return {}
+    out: dict[str, Any] = {"dispatched": False}
+    entries = exc.provider_brief
+    if not entries:
+        try:
+            cfg = _REQUEST["cfg"]
+            entries = [compat.stored_brief(
+                xagent_home(), _REQUEST["agent"], cfg, DRIVERS[cfg["driver"]], operation=_REQUEST["operation"],
+                access=_REQUEST["access"], availability=compat.UNAVAILABLE,
+                availability_reason=compat.REFUSAL_REASONS.get(exc.kind, exc.kind.replace("_", " ")),
+                stage="refused")]
+        except Exception as problem:  # the refusal itself must still be reported
+            out["warnings"] = [f"the provider brief could not be made: {type(problem).__name__}: {problem}"]
+            return out
+    out["provider_brief"] = entries
+    for entry in entries:
+        compat.write_brief(entry, "refused, nothing sent")
+    if not _REQUEST.get("dry_run"):
+        problem = compat.log_refusal(xagent_home(), {
+            "agent": _REQUEST["agent"], "command": _REQUEST["command"], "operation": _REQUEST["operation"],
+            "access": _REQUEST["access"], "error": {"kind": exc.kind, "message": exc.message[:500]},
+            "brief": {"heading": entries[0]["heading"], "lines": entries[0]["lines"]}})
+        if problem:
+            out.setdefault("warnings", []).append(problem)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     force_utf8_stdio()
-    if sys.version_info < (3, 10):
-        sys.stderr.write("xagent needs Python 3.10 or later\n")
+    if sys.version_info < MINIMUM_PYTHON:
+        needed, found = (".".join(map(str, v[:2])) for v in (MINIMUM_PYTHON, sys.version_info))
+        sys.stderr.write(f"xagent needs Python {needed} or later (tested and recommended: 3.13, started with "
+                         f"py -3.13); this is Python {found}\n")
         return EXIT_INTERNAL
     # Errors before a run (usage, policy, registry, the usage gate, the consistency check) keep their
     # non-zero exit status in both modes; the mode is recorded so that the result says which applied.
@@ -768,8 +1306,10 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(argv)
         return args.func(args)
     except XagentError as exc:
-        print_json({"schema": RESULT_SCHEMA, "outcome": "failed", "exit_code": exc.exit_code,
-                    "error": exc.to_dict(), "process_exit": process_exit(exc.exit_code, mode)})
+        out = {"schema": RESULT_SCHEMA, "outcome": "failed", "exit_code": exc.exit_code,
+               "error": exc.to_dict(), "process_exit": process_exit(exc.exit_code, mode)}
+        out.update(refusal_brief(exc))
+        print_json(out)
         return process_exit(exc.exit_code, mode)["code"]
     except KeyboardInterrupt:
         return 130

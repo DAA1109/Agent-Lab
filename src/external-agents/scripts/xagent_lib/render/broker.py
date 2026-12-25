@@ -41,7 +41,7 @@ from . import core
 from .browser import age_s, remove_tree, sweep_profiles
 from .request import REQUEST_ID_RE, RequestError, parse
 
-GITIGNORE = ("# Temporary files of DCGG's render broker (xagent): never part of the project.\n"
+GITIGNORE = ("# Temporary files of xagent's render broker: never part of the project.\n"
              "# Created and deleted by xagent for runs started with --render.\n*\n")
 CLIENT_SOURCE = Path(__file__).resolve().parent / "client.py"
 STALE_SPOOL_S = 3600.0

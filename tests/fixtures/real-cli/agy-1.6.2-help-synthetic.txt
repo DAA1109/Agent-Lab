@@ -1,0 +1,54 @@
+Usage of agy.exe:
+  --add-dir                       One more folder for the agent to work in; can be given several times (default [])
+  --agent                         Which agent answers in this session
+  -c                              Short for --continue
+  --continue                      Pick up where the latest conversation ended
+  --conversation                  Pick up an earlier conversation, given its ID
+  --dangerously-skip-permissions  Let every tool run without asking the user first
+  --disable-slash-commands        In print mode, treat slash commands and skill names as ordinary text
+  --effort                        How hard the model should think (none|low|medium|high|xhigh|max)
+  --hub                           Work in the browser rather than in the terminal
+  --hub-port                      Where --hub listens; 0 means 4400 (default 0)
+  -i                              Short for --prompt-interactive
+  --input-format                  What print mode reads (text, stream-json). Choose stream-json, together with --output-format stream-json, when a program holds the conversation: it can then send several prompts, each as a line of JSON (default text)
+  --json-schema                   For replies that a program reads: they follow this JSON schema, typed in place or kept in a file. While a reply is streamed, only its end is bound by the schema
+  --log-file                      Write the log to this file
+  --mode                          How freely the agent may act (accept-edits, auto, plan)
+  --model                         Which model answers in this session
+  --new-project                   Open the session in a project of its own
+  --no-server                     Work without the server that several sessions share
+  --output-format                 What print mode writes (text, json, stream-json) (default text)
+  -p                              Short for --print
+  --print                         Answer one prompt, write the reply, and exit
+  --print-timeout                 How long print mode may take; 0 sets no limit (default 0s)
+  --project                       Which project the session belongs to, given its name or its ID
+  --prompt                        Another name for --print
+  --prompt-interactive            Send a first prompt, then stay open for more
+  -r                              Short for --conversation
+  --remote-agent                  The agents of this session work on another computer and not on this one. The project has to exist there: it is the one given with --project, or the one set aside for this computer
+  --remote-control                Let this session be operated from another device
+  --resume                        Another name for --conversation
+  --sandbox                       Limit what terminal commands can reach
+  --server                        Rely on the server that several sessions share; it has to be running already
+  --settings                      Overrides for one run, for example other permissions. They have the form of settings.json, are typed in place or read from a file, and leave the stored settings as they are
+
+Available subcommands:
+  acp             Talk to an editor through standard input and output, using the Agent Client Protocol (ACP)
+  agent           Show which agents can be chosen
+  agents          Show which agents can be chosen
+  agentview       Begin with a list of all conversations, to see where an answer is due
+  changelog       Show what is new in each version
+  conversations   Look after stored conversations (list, clean, compact)
+  help            Explain a subcommand
+  install         Prepare the shell and its PATH for this program
+  login           Connect an account
+  logout          Disconnect the account and delete its stored sign-in
+  mcp             Look after MCP servers (add, remove, list, enable, disable)
+  mic-serve       Share the microphone of this computer for use from another one
+  models          Show which models can be chosen
+  plugin          Look after plugins (install, uninstall, list, enable, disable)
+  plugins         Another name for plugin
+  remote-control  Let a browser or a phone operate this computer (start, status, stop)
+  server          Look after the shared server on this computer (start, status, stop, restart, run)
+  update          Install the newest version
+  usage           Show how much of the account's allowance is used

@@ -1,6 +1,6 @@
 ---
 name: external-agents
-description: Collaborate with external AI agents, currently Neon (Gemini 4 Neon through the Antigravity CLI) and Codex (OpenAI Codex CLI), via the xagent adapter. Use only when the user explicitly asks to involve Neon, Codex or another registered external agent in the current task, for example "ask Neon what it thinks", "tell Codex to do B", "let Neon lead or implement this", "both of you analyse this independently", "have Codex review it" or "ask Neon to challenge your assumptions". Do not use it for questions or discussion about these agents, their capabilities or this integration, for tasks in which the user did not ask for them, or when the user says not to involve them.
+description: Collaborate with external AI agents, currently Neon (Gemini 4 Neon through the Antigravity CLI) and Codex (OpenAI Codex CLI), via PaperCopter's xagent adapter. Use only when the user explicitly asks to involve Neon, Codex or another registered external agent in the current task, for example "ask Neon what it thinks", "tell Codex to do B", "let Neon lead or implement this", "both of you analyse this independently", "have Codex review it" or "ask Neon to challenge your assumptions". Mentioning PaperCopter is not such a request. Do not use it for questions or discussion about these agents, their capabilities, PaperCopter or this integration, for tasks in which the user did not ask for them, or when the user says not to involve them.
 allowed-tools: Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)
 ---
 
@@ -8,8 +8,9 @@ allowed-tools: Bash(py -3.13 -I "${CLAUDE_SKILL_DIR}/scripts/xagent.py" *)
 
 You (Claude) remain the user's primary interface and orchestrator. External agents are independent,
 fully capable development agents that you delegate to and work with. Each runs in its own native
-harness. You reach them through the **xagent** adapter in this skill folder; it adds an operating
-charter that tells them the user's rules and their role.
+harness. You reach them through the **xagent** adapter in this skill folder; it adds the operating
+charter, which sets the common rules and the division of responsibilities the user has adopted for
+every agent, and the user's own shared rules, if there are any (section 6).
 
 Registered agents (agent-specific facts in each file):
 
@@ -53,7 +54,12 @@ authorise involving another external agent, which still needs the user's explici
 
 ## 2. Governance you apply (summary of [reference/governance.md](reference/governance.md))
 
-- **Equal operational permissions.** Every agent works under the user's global CLAUDE.md, the project
+- **The common rules bind you too.** Read them before the first delegation of a session: "Common rules"
+  in [config/charter.md](config/charter.md), and the user's shared rules, if there are any (section 6).
+  Follow them in all work under this skill. Where a rule tells an agent to report a requirement, ask the
+  user for the approval, or do the step yourself if it is yours and already authorised. The Environment
+  section, the reply format, the handover procedures and Restricted Mode are for the external agents.
+- **Equal operational permissions.** Every agent works under the same common rules, the project
   instructions and the user's instructions for the task. Do not restrict an external agent beyond what
   would restrict you in the same situation, the user's organisational allocations, or its provider's
   technical limits. Do not try to anticipate and grant every file it might need: it works in the shared
@@ -103,7 +109,8 @@ command line.
 | `show RUN_ID [--part response]`, `list` | Read records |
 | `policy status`, `policy accept --review-note "..."` | Governance consistency check (section 6) |
 | `data-auth check --path P --agent AGENT`, `data-auth grant/revoke/list` | Standing data authorisations |
-| `doctor AGENT` | Health check (no model call) |
+| `doctor AGENT` | Health check (no model call), with the provider brief and which launch paths are ready |
+| `doctor AGENT --recheck-break ID [--approved "..."]` | Targeted recheck of a confirmed CLI break: the plan without `--approved`; runs the model only with the user's approval (section 5) |
 | `render --page P --out F.png [--query Q] [--size WxH] [--capture canvas --selector S]` | Your own render of a page (no agent involved) |
 
 Exit codes and result fields: [reference/adapter.md](reference/adapter.md). The **semantic exit code**
@@ -165,7 +172,7 @@ is waiting.
    objective in their own words.
 2. **Pre-flight.** Note which files and data the task will expose. Apply the data rule (section 2).
    Check that nothing reserved is being delegated without the user's reassignment. For complex
-   implementation work, the user's rule "a plan before substantial changes" applies to whoever leads:
+   implementation work, the common rule "a plan before substantial changes" applies to whoever leads:
    ask the lead for a plan first, unless the user already agreed one.
 3. **Brief.** Use [reference/brief-template.md](reference/brief-template.md). State the role, the
    objective, the scope and file ownership, the context to read, the definition of done and the
@@ -193,7 +200,95 @@ to verify it and continue. Do not wait for the user to tell you to resume an aut
 | `12` policy review required or unavailable | Section 6. Then rerun the same command |
 | `13` incomplete | Find out why from the reply and transcript summary; `continue` with what it needs, or report |
 | `5` timeout, `6`/`8` CLI or agent failure | If `error.retryable`, one `retry RUN_ID`. Otherwise diagnose first. Never loop |
+| `6` with `dispatched: false` (`cli_incompatible`, `cli_unverified`, or Codex not signed in) | Nothing was sent. Do not retry and do not switch provider, model or version: tell the user the brief's reason, what remains available and the next action (below) |
 | `7` invalid output, `4` CLI not found | Do not retry blindly: run `doctor AGENT`, report to the user |
+
+**Provider brief.** Every `run`, `continue`, `retry` and `doctor` gives a four-line brief per provider
+(`provider_brief`; also on stderr): a heading with the CLI version and its recorded baseline, then
+Compatibility, Validation coverage, Health and Availability. Relay it to the user once per provider
+for each delegation or doctor check, verbatim, even when nothing changed or the launch was refused. Do
+not add commentary about unvalidated versions or checks not yet covered: coverage is informational. A
+run gives a second brief (`actionable_change: true`) only when compatibility or availability changed
+or a break was recorded during it; relay that one too. When a launch is refused before dispatch, add one
+short line each for the reason, that nothing was sent, what stays available (the other provider, fresh
+starts, other efforts: `unaffected`) and the next action (`next_action`). When the brief has a
+`diagnosis` (a held launch, a new break, a failed start; on stderr as `Diagnosis (...)`), relay it
+compactly: what changed or failed, the cause and whether it is confirmed or likely, whether anything
+was sent, what remains available, the smallest remedy and what needs authorisation. A rename or
+relocation it mentions is a
+hypothesis: never use another option yourself, and adapting xagent to an interface change needs the
+user's authorisation. For a confirmed break (`INCOMPATIBLE`), `doctor AGENT` shows its evidence and
+recovery; `--recheck-break ID` without `--approved` shows the plan (test, runs, model, cost), or
+`not_testable` when no launch can exercise it (no model call). It calls the model, so run it with
+`--approved "<the user's words>"` only after the user approves that plan. Never replay or reroute the
+original task yourself.
+
+**Warnings and acceptance.** `PARTLY AVAILABLE` (`doctor` only) means that some kinds of launch are ready
+and others held, each with its reason; it is not Restricted Mode. `AVAILABLE WITH WARNING` means the
+delegation went ahead without a guarantee or an observation: tell the user which (for example, a read-only
+run whose restriction this build does not enforce, with file changes detected afterwards, not prevented;
+or file changes that cannot be observed outside a Git repository), so that they can choose another access
+level or provider. `CANNOT VERIFY` for a control (exit 6 `cli_unverified`, `next_action` names
+`--accept-unverified`): explain what cannot be verified and what is still observed, and ask the user. Only
+after the user accepts, rerun that one delegation with `--accept-unverified "<the user's words>"`; the
+brief stays `CANNOT VERIFY`. Ask again for a retry or continuation, and never pass it on your own
+judgment. It applies to nothing else: not to an interaction that may be broken (an option, a value, a
+continuation: a targeted recheck settles that) and not in Restricted Mode. Never grant permissions, switch
+read-only to develop, weaken the sandbox or bypass the policy to get round any of these.
+
+**A follow-up answered in another conversation.** The limitation `conversation_mismatch` (with
+`requested_conversation_id` other than `conversation_id`) means that continuity cannot be confirmed: the
+agent may not have had the earlier turns or the charter. Tell the user, and check the reply before relying on
+them. xagent sends no follow-up to such a run and holds further continuations with this CLI build, while new
+conversations and the other provider stay available. To go on, start a new run whose brief carries the
+context it needs, or offer the recheck plan of the break.
+
+**Restricted Mode (Consultation Only).** `Availability: RESTRICTED — Consultation Only` (with `Control`,
+`Core monitoring: UNAVAILABLE` and `Tool isolation: NOT GUARANTEED` under the four lines) means that
+the provider's read-only control failed or cannot be verified and file changes here cannot be observed.
+Every ordinary delegation through that provider is suspended here: develop, read-only, continuations,
+retries and background runs alike. The other provider is not affected, and the state ends when the
+conditions change (in a Git workspace, or after a targeted recheck clears the break). Explain this to
+the user, with the brief's evidence and what stays available, and offer: a consultation, Claude doing
+the work, the other provider, working inside a Git repository, or the recheck plan (`doctor AGENT
+--recheck-break ID`, which calls the model only after the user approves it; never run it on your own).
+A consultation needs the user's informed acceptance, given for it: tell them first that the CLI's
+tools are not isolated, and that xagent only uses the least-permissive profile, grants no directory and
+asks the agent, through the charter, to work on text alone. Then:
+`xagent run AGENT --consult --accept-consultation "<the user's words>" --brief-file PATH`.
+
+In a consultation, you do every operation and the agent only reasons. You gather the authorised
+material, read the files and put what the agent needs into the brief as text (code, diffs, test output,
+the relevant project instructions); you evaluate its textual answer, apply any change yourself, run the
+commands and tests, verify, and report the limits. Ask it to reason, analyse, review code, advise on
+architecture or research, and to return implementations, code and patches as text. Never ask it to
+inspect the repository, open a local file, modify files, run tests, install a dependency or commit. For
+example: "Review the following Python source, supplied in this message. Identify the defect, explain
+its cause and return a proposed correction as text. Claude will apply and test the correction." The
+user's acceptance holds for that consultation's conversation: continue it (`continue`, `retry`) without
+asking again while xagent carries it (the result's `consultation.accepted_in` names the run it was
+given in), and a retry of the same task that failed before it had a conversation carries it too. A
+changed task is a new consultation, not a retry. xagent refuses a follow-up when the conditions it was given under changed (another build or
+version, a control now failed where it was unverified, a fault it did not cover): then tell the user
+what changed and ask again (`--accept-consultation`). A new consultation needs its own acceptance;
+usage thresholds keep their own approvals. Never get round Restricted Mode: no direct native CLI call,
+no `--access develop`, no additional directories, no rendering. Restricted Mode follows the conditions,
+not the conversation. An ordinary conversation that meets it is suspended, whatever its access; with
+the user's acceptance you may continue it as a consultation (`continue RUN --accept-consultation`), and
+xagent tells the agent in that message that Restricted Mode applies. When the provider recovers, the
+conversation is not ended: its next follow-up continues under the ordinary rules, with the
+conversation's own access (read-only after a consultation) and the agent told that Restricted Mode has
+ended. The consultation's acceptance authorises nothing more: ask the user before any work it had
+withheld, and start a new conversation for develop work (a continuation keeps its access). If the
+material is too long, shorten it or divide it over follow-ups. A successful consultation clears
+nothing and does not restore ordinary delegation.
+
+**Delivery.** Report the run's three states separately: Delegation (`delivery.delegation`: `NOT_SENT`,
+`SENT`, `ACKNOWLEDGED`, `UNKNOWN`), Turn (`delivery.turn`: `NOT_STARTED`, `SUCCEEDED`, `FAILED`,
+`INTERRUPTED`, `UNKNOWN`) and Task (the run's `outcome`), for example "Delegation ACKNOWLEDGED, Turn
+SUCCEEDED, Task needs input". A process exit of 0, an earlier conversation id or a run folder do not
+show that the provider completed the turn, and a completed task (`success_with_limitations` included)
+is not an accepted deliverable: review it.
 
 **Requirement timing.** Each requirement has an importance (`blocking`, `quality`, `optional`) and a
 timing: `current` (needed for the task you assigned) or `future` (needed for a later stage or task).
@@ -217,19 +312,19 @@ affected part (exit 11). Resolve it within the existing authorisations (grant ac
 data, do the step) and resume the same conversation. A technically equivalent alternative may be adopted
 where evidence shows it does not compromise the result: say so to the agent and in your report. Neither
 you nor the agent may accept a material reduction in the agreed quality or methodological standards
-unless the user has already authorised that trade-off; otherwise put the trade-off to the user. The
-user's global approval requirements are unchanged.
+unless the user has already authorised that trade-off; otherwise put the trade-off to the user. What
+needs the user's approval is unchanged.
 
 **Declined actions are visible even after success.** Codex's turn goes on after its CLI declines an
 action, so a successful run can carry `denied_actions` and `permission` limitations (basis
 `event_stream`). Check whether the result relies on a workaround; if the declined step mattered, do it
 or grant what it needed, and continue the conversation.
 
-**What needs the user.** If resolving a requirement needs the user's approval under their rules
-(system software, protected environments, credentials, research data outside an authorisation, a
-reserved responsibility the user has not reassigned), ask for that specific operation, and after
-approval do it and resume automatically. Never use a provider limit as a route around an
-organisational rule (for example, doing for the agent a step the user's rules require approval for).
+**What needs the user.** If resolving a requirement needs the user's approval under the common rules or
+the user's own instructions (system software, protected environments, credentials, research data outside
+an authorisation, a reserved responsibility the user has not reassigned), ask for that specific
+operation, and after approval do it and resume automatically. Never use a provider limit as a route
+around an organisational rule (for example, doing for the agent a step that needs the user's approval).
 
 **Stop and consult the user** when `coordination_alerts` report `repeated_failure`,
 `repeated_requirement`, `no_progress`, `long_chain` or `usage_limit`, when the user cancels, or when a
@@ -281,25 +376,55 @@ or corresponds directly to subscription usage.
 Distinguish in your notes and report: intentional continuation (follow-up), requirement resolution,
 permission interruption, execution failure and retry.
 
-## 6. Governance consistency check
+## 6. Governance review
 
-Every `run`, `continue` and `retry` first compares the user's global CLAUDE.md (and its imports) and
-the charter with the last reviewed baseline. If it exits `12` with `policy_review_required`:
+The operating charter (`config/charter.md`) is the framework the user adopts for all agents. Two optional
+files of their own, in the Claude configuration folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`), may add to it:
 
-1. `policy status`: read what changed (diffs included).
-2. Decide whether the charter, this skill or the integration instructions must change so that they
-   still communicate the user's rules faithfully. Such changes are yours to make, in the skill's
-   source (the `source` folder in `.install-manifest.json` next to this file), never in this
-   installed copy: then reinstall with that repository's `tools/install.py`. Writing to an
-   installation under `~/.claude/` needs the user's approval: ask for that step, and keep the
-   delegation paused until the updated copy is installed. If nothing needs to change, go on.
-3. `policy accept --review-note "<what you checked and changed>"`. Never accept merely because a
+- `CLAUDE.md`: their instructions for you, never sent to an external agent.
+- `rules/papercopter-shared.md`, the **shared rules**: their own rules for every agent. You get them from
+  Claude Code; xagent sends their text, as reviewed, to every external agent with the charter, and tells
+  an open conversation when they have changed or are withdrawn. They may narrow permissions and add
+  obligations compatible with the charter. They never widen a permission, reduce an obligation or override
+  the charter, which prevails in a conflict. A wish for brevity, a language or a format is yours to meet in
+  what you tell the user; an external agent's reply sections stay complete. xagent delivers these rules,
+  it does not monitor or enforce them.
+
+Every `run`, `continue` and `retry` first compares all of these, with what the user's files import, with
+the last reviewed baseline. If it exits `12` with `policy_review_required`:
+
+1. `policy status`: see what changed (diffs included), then read the changed files themselves. You work
+   under the new text from now on; do not rely on this session picking it up by itself.
+2. **A first review** (no baseline yet) is the user's adoption of the framework, which you cannot give for
+   them. Explain briefly, in plain words, what it settles: you coordinate and are accountable for the
+   delivery, and only you change the environment's infrastructure (section 2); an external agent takes
+   part only when the user asks for one; every agent decides for itself about its own native subagents
+   and their models; external agents have the same operational permissions as you; the data rule is the
+   same for every provider; what needs the user's approval; and that they may add shared rules, whose text
+   goes to the external agents' providers. Go on only when the user agrees, and quote their words in the
+   review note. The adoption authorises no particular delegation, further provider, sensitive data, change
+   outside the task or wider permission: each still needs its own request or approval. When an update of
+   this skill changed the charter, tell the user what that changes, and get their agreement in the same way
+   if it touches one of these points.
+3. **A changed CLAUDE.md or changed shared rules:** check them against the charter and this skill. A
+   conflict is the user's to settle; until then the charter prevails. The charter is the same for every
+   user, so no personal rule goes into it: a rule that every agent should follow belongs in the shared
+   rules, and anything else an external agent needs to know goes into its brief. Accepting new or changed
+   shared rules, or a file that is `now shared` (even if its text was reviewed before), releases the text
+   to the external agents' providers: show it to the user and get their agreement first, unless they have
+   just given it.
+4. If this skill itself must change, that is yours to do, in its source (the `source` folder in
+   `.install-manifest.json` next to this file), never in this installed copy: then reinstall with that
+   repository's `tools/install.py`. Writing to an installation under `~/.claude/` needs the user's
+   approval: ask for that step, and keep the delegation paused until the updated copy is installed.
+5. `policy accept --review-note "<what you checked and changed>"`. Never accept merely because a
    change was detected.
-4. Rerun the refused command, and tell the user in your report that a review took place and what it
+6. Rerun the refused command, and tell the user in your report that a review took place and what it
    changed.
 
-`policy_unavailable` (a policy file missing or unreadable): do not accept anything; report it to the
-user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
+`policy_unavailable` (a policy file that cannot be read, shared rules that are not UTF-8 text, or an
+imported file that is missing): do not accept anything; report it to the user and pause the delegation.
+Both files are the user's: never create or edit them as part of this, and otherwise only when they ask.
 
 ## 7. Shared workspace, Git and reporting
 
@@ -325,6 +450,13 @@ user and pause the delegation. Never edit the user's CLAUDE.md as part of this.
   files' `concurrent_claims` name the overlapping runs; `xagent changes RUN_ID...` combines finished
   records per file (shared, ambiguous, agent, possible, unknown, unattributed). Your own changes leave
   no record: they appear as `unattributed`.
+- An `out_of_scope_write` limitation (listed in `workspace_changes.outside_scope`) means the agent's own
+  record shows a successful write outside the workspace and the additional directories. xagent does not
+  block or undo it: check whether it was intended and tell the user. Writes by shell commands are not
+  read from their text, so their absence is no proof that nothing was written outside.
+- A `governance` limitation with basis `agent_actions` means that the agent's own record shows a change
+  inside these folders during a read-only run which the comparison did not show, for example to a file that
+  Git ignores. Treat it like any other change in a read-only run.
 
 **Final report to the user** (accountability and explainability): what was done and by whom; how it
 works; why the main decisions were made, with alternatives and trade-offs; how the parts relate; what
@@ -333,4 +465,5 @@ decisions needed from them. Include the run ids, model, time and tokens used (`t
 conversation, the agent's own and with its native subagents (`combined`), whether the subagent figures
 are complete, and the processed total where it helps; `timing`).
 Explain in accessible terms without losing accuracy. Present the agent's conclusions faithfully, mark
-where you disagree and why.
+where you disagree and why. The user's wishes for a short answer, a language or a format are yours to
+meet, here and in the deliverable: never ask an agent for thinner reply sections, which are evidence.

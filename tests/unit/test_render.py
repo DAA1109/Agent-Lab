@@ -28,6 +28,7 @@ from pathlib import Path
 
 from tests.helpers import Sandbox, git_available, import_lib, remove_tree, run_git, wait_until
 from tests.pngdecode import decode, pixel
+from tests.render_acceptance import FIXTURE, evaluate_case, load_expected, references_from_spec
 
 render_pkg = import_lib("render")
 request = import_lib("render.request")
@@ -1100,6 +1101,7 @@ alert('a dialog');
                   "'profile': str(b.profile)}), flush=True); time.sleep(120)")
         owner = subprocess.Popen([sys.executable, "-I", "-B", "-c", script, str(Path(browser_mod.__file__).parents[2])],
                                  stdout=subprocess.PIPE)
+        self.addCleanup(owner.stdout.close)
         self.addCleanup(lambda: owner.poll() is None and owner.kill())
         state = json.loads(owner.stdout.readline())
         self.assertTrue(state["pids"])
@@ -1327,6 +1329,19 @@ class DirectModeTests(unittest.TestCase):
         r = self.sb.xagent("render", "--page", "site/away.html", "--out", str(out))
         self.assertEqual((r.code, r.data["error"]["code"]), (8, "navigated_away"))
         self.assertFalse(out.exists())
+
+    def test_the_tracked_fixture_is_drawn_exactly(self):
+        """Three canvases of a page with a script file and a query, from an authorised folder outside the
+        workspace: every pixel is the one that the fixture's expected.json defines (D204)."""
+        spec = load_expected(FIXTURE / "expected.json")
+        site = str(FIXTURE / "site")
+        r = self.sb.xagent("render", "--add-dir", site, "--root", site, "--page", spec["page"], "--query",
+                           spec["query"], "--capture", "canvas", "--selector", spec["selector"], "--max-images", "8",
+                           "--out", str(self.sb.ws / "previews" / "fixture.png"))
+        result = evaluate_case({**r.data, "exit_code": r.code}, references_from_spec(spec))
+        self.assertTrue(result["passed"], (result, r.stdout))
+        self.assertEqual([Path(i["path"]).name for i in r.data["images"]],
+                         ["fixture-1.png", "fixture-2.png", "fixture-3.png"])
 
 
 if __name__ == "__main__":

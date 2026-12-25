@@ -3,17 +3,66 @@ driver makes of one run's output (the contract between a driver and the runner).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..common import first_line
 from ..diagnostics import stderr_findings
+from ..process import child_environment
 from ..tokens import UsageSemantics
 
 
 # Normalised outcome of the agent's turn, as the CLI reported it.
 SUCCESS, FAILED, INTERRUPTED = "SUCCESS", "FAILED", "INTERRUPTED"
+
+OPTION_NAME_RE = re.compile(r"^-{1,2}[A-Za-z0-9][\w-]*$")
+
+
+def option_names(args: list[str], value_flags: set[str], stop: str | None = None) -> list[str]:
+    """The option names in a command line's arguments (after the executable), in order, without
+    repeats. The value after a value-taking option is skipped, so no value (a prompt, a path, a
+    model, a session id) is ever taken for an option name. Stops at the token stop, if given."""
+    names: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if stop is not None and tok == stop:
+            break
+        if OPTION_NAME_RE.match(tok):
+            if tok not in names:
+                names.append(tok)
+            i += 2 if tok in value_flags else 1
+            continue
+        i += 1
+    return names
+
+
+def option_pairs(args: list[str], value_flags: set[str], stop: str | None = None) -> list[tuple[str, str | None]]:
+    """The options of a command line with their values ((name, value), or (name, None) for a switch),
+    in order, so that a refused value can be told apart from a refused option (0.12.0). A value is read
+    only as the value of its own option, never as an option name."""
+    pairs: list[tuple[str, str | None]] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if stop is not None and tok == stop:
+            break
+        if OPTION_NAME_RE.match(tok):
+            takes_value = tok in value_flags and i + 1 < len(args)
+            pairs.append((tok, args[i + 1] if takes_value else None))
+            i += 2 if takes_value else 1
+            continue
+        i += 1
+    return pairs
+
+
+def matched_line(text: str, match: re.Match) -> str:
+    """The whole line on which a match begins (at most 200 characters): the CLI's own error, as evidence."""
+    start = text.rfind("\n", 0, match.start()) + 1
+    end = text.find("\n", match.start())
+    return text[start:None if end < 0 else end].strip()[:200]
 
 
 @dataclass
@@ -101,6 +150,43 @@ class AgentReport:
     evidence_gap: str | None = None     # warning when evidence_checked is False
     warnings: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+    # 0.12.0: the conversation id the CLI itself reported in this run's own output (None when it
+    # reported none; conversation_id may then still hold the id that was asked to be continued), and
+    # the facts of the output that the passive compatibility checks use (compat.py). Not recorded as such.
+    own_conversation_id: str | None = None
+    compat_facts: dict = field(default_factory=dict)
+    # 0.12.0 (final): False when the CLI's own output shows that no turn started (Codex: an error event
+    # before any turn); None when the output does not say. A turn that never started has not ended.
+    turn_started: bool | None = None
+
+
+def conversation_mismatch(requested: str | None, report: AgentReport) -> dict | None:
+    """The requested conversation and the one the CLI's own output named instead of it (R-RUN-07), or None.
+    An output that names no conversation proves nothing: report.conversation_id may then still hold the
+    requested id, which is neither continuity nor a mismatch."""
+    returned = report.own_conversation_id
+    return {"requested": requested, "returned": returned} if requested and returned and returned != requested else None
+
+
+@dataclass
+class RunFacts:
+    """What the passive compatibility checks of one dispatched run may use (compat.observe_run,
+    0.12.0): data the adapter already holds for the run. No transcript or record is read for it."""
+    argv: list[str]
+    access: str
+    operation: str                      # "start" (a new conversation) or "resume" (a continuation)
+    profile_args: list[str]
+    requested_conversation: str | None
+    prompt: str
+    returncode: int | None
+    timed_out: bool
+    interrupted: bool
+    stderr_text: str
+    limitations: list[dict]
+    # 0.12.0 (final): what the comparison of the whole monitored scope (the workspace and the approved
+    # additional directories) found: no_changes, unattributed_changes, agent_changes or incomplete (see
+    # governance.monitoring_state). "Nothing changed" counts as evidence only for no_changes.
+    monitoring: str | None = None
 
 
 class Driver:
@@ -130,6 +216,22 @@ class Driver:
     # How the CLI's usage object is to be read for provider-neutral token accounting (tokens.py);
     # None: usage is recorded as reported, without threshold tokens.
     usage_semantics: UsageSemantics | None = None
+    # 0.12.0 (compat.py). The CLI's name in the provider brief's heading.
+    cli_label: str = "agent CLI"
+    # The registry's fixed compatibility checklist, in its order: (check id, the start of the registry
+    # entry's text for that check). Coverage counts these checks' current passes.
+    CHECKLIST: tuple[tuple[str, str], ...] = ()
+    # Checks made of several clauses: a full pass needs every clause observed.
+    CHECK_CLAUSES: dict[str, tuple[str, ...]] = {}
+    # The options of build_command that take a value (never read as option names).
+    value_options: frozenset[str] = frozenset()
+    # The checklist entry a confirmed boundary violation contradicts (its clause is the access level when the
+    # check has clauses).
+    BOUNDARY_CHECK: str = "sandbox"
+    # Other help scopes whose listing may show where a missing option went (diagnosis only, 0.12.0 B2).
+    DIAGNOSTIC_SCOPES: dict[str, tuple[str, ...]] = {}
+    # How the user restores a sign-in the CLI's status command reports as unusable (diagnosis only).
+    SIGN_IN_REMEDY: str | None = None
 
     @classmethod
     def check_profile_args(cls, args: list[str]) -> str | None:
@@ -143,11 +245,6 @@ class Driver:
 
     def before_run(self, options: dict, conversation_id: str | None) -> dict:
         """Record what the output reading needs from before the run (none by default)."""
-        return {}
-
-    def preflight(self, exe: list[str], env: dict[str, str] | None) -> dict:
-        """Checks before a run that spend no model tokens (none by default). Raise XagentError
-        to refuse the run; the returned facts join before_run()'s record."""
         return {}
 
     def read_output(self, stdout_text: str, ctx: ReadContext) -> AgentReport:
@@ -170,8 +267,9 @@ class Driver:
         """The stderr line that best describes a failed run (by default the first non-empty one)."""
         return first_line(stderr_text)
 
-    def stderr_findings(self, stderr_text: str) -> tuple[list[dict], list[str]]:
-        """Limitations and warnings from the CLI's stderr."""
+    def stderr_findings(self, stderr_text: str, report: "AgentReport | None" = None) -> tuple[list[dict], list[str]]:
+        """Limitations and warnings from the CLI's stderr. report is the driver's reading of the run's own output,
+        for a driver whose stderr findings hold only together with it (Codex, R-RUN-03); others ignore it."""
         return stderr_findings(stderr_text)
 
     def version(self, exe: list[str], env: dict[str, str] | None = None) -> tuple[str | None, str | None]:
@@ -179,10 +277,80 @@ class Driver:
         raise NotImplementedError
 
     def health(self, exe: list[str], model: str, env: dict[str, str] | None = None,
-               cfg: dict | None = None) -> dict:
+               cfg: dict | None = None, facts: dict | None = None) -> dict:
         """Check sign-in and model availability without spending model tokens. cfg is the agent's
-        registry entry."""
+        registry entry; facts, if given, receives raw results for the compatibility record (0.12.0)."""
         raise NotImplementedError
+
+    # -- compatibility (0.12.0, compat.py) -------------------------------------------------
+    # The help checks run plain help of a command or subcommand, never with a task's arguments.
+
+    def help_scopes(self, args: list[str]) -> dict[str, dict]:
+        """The interface a launch with these arguments (the command line after the executable) needs,
+        per help scope: {scope: {"options": [...], "subcommands": [...]}}. The arguments are read only
+        for the names of the options they use; none of their values reaches a help check."""
+        return {}
+
+    def help_args(self, scope: str) -> list[str]:
+        """The plain help command of a scope (the arguments after the executable)."""
+        raise NotImplementedError
+
+    def usage_matches(self, scope: str, usage: str) -> bool:
+        """Whether a help text's usage line names this scope's own command."""
+        return False
+
+    def status_check(self, exe: list[str], env: dict[str, str] | None) -> dict | None:
+        """The CLI's own status command without model tokens: {"state", "recognised", "credit",
+        "detail"} (credit: the answer is one the registry's check names exactly), or None when the
+        CLI has none (the default). Optional: "warnings" for the run; and for a state that something
+        other than the status command established, its "basis" and "remedy" (0.12.0, D201)."""
+        return None
+
+    def run_environment(self, cfg: dict) -> tuple[dict[str, str] | None, dict]:
+        """The environment in which the CLI is started, for a check as for a run, and its record (child_environment).
+        A driver refuses here, with an XagentError, what must not even be asked for its version."""
+        return child_environment(cfg.get("environment"), cfg.get("environment_remove"))
+
+    def deployment(self, cfg: dict, exe: list[str] | None, env: dict[str, str] | None,
+                   status: dict | None = None) -> dict | None:
+        """How the CLI is deployed on this computer (its program and its environment), with what needs attention,
+        for doctor: read from files, without starting anything. exe is None when the CLI is not installed; status is
+        status_check's answer, if there is one. None (the default): the driver has nothing to report."""
+        return None
+
+    @staticmethod
+    def status_health(status: dict) -> tuple[str, str | None]:
+        """The provider brief's Health value (and a short reason) for a recognised status."""
+        return "OK", None
+
+    @staticmethod
+    def status_refusal(status: dict) -> Any:
+        """The XagentError that refuses a run in this recognised status before dispatch, or None."""
+        return None
+
+    def catalog_check(self, exe: list[str], env: dict[str, str] | None, cfg: dict) -> dict | None:
+        """The CLI's local model catalog against the registry, without model tokens or network:
+        {"catalog": {model: [efforts] or None} or None, "problem", "mismatches": [...], "incomplete": [...]};
+        a model's efforts are None when the catalog gives none that can be read (missing, empty or
+        malformed: unknown, never "unsupported"). None when the driver has no local catalog (the default)."""
+        return None
+
+    def observe(self, report: AgentReport, facts: RunFacts) -> list[dict]:
+        """Passive observations of the compatibility checks from one dispatched run: dicts with
+        "check" and "result" ("pass", "clause" with "clause", or "partial"), or "break" (a confirmed
+        break: requirement, check, scope, detail). Only what this run's own output establishes."""
+        return []
+
+    def launch_rejection(self, report: AgentReport, facts: RunFacts) -> dict | None:
+        """A confirmed break when the CLI refused, by name, one of the options xagent passed or one of their
+        values, before it did anything else: {"requirement", "check", "scope", "detail", "evidence"}, the
+        scope {"option"} for a refused option and {"option", "value"} for a refused value (the option
+        itself still works with other values); None otherwise."""
+        return None
+
+    def option_values(self, args: list[str]) -> list[tuple[str, str | None]]:
+        """The (option, value) pairs of a launch's command line (after the executable)."""
+        return option_pairs(args, set(self.value_options))
 
     @staticmethod
     def environment_notes(profile_args: list[str]) -> list[str]:

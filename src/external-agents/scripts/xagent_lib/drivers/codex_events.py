@@ -16,8 +16,8 @@ never inferred (xagent 0.10.0 reads model, effort and usage from CODEX_HOME inst
 readers/codex_threads.py, recorded in token_accounting.subagents). Times are when xagent received each line (its own clock); the stream itself
 carries none.
 
-The schema is read from the source of the installed version; it is confirmed live in
-Stage 3. Unknown event and item types are counted, not dropped silently.
+The schema was read from the source of 0.178.0 and confirmed live in Stage 3
+(2026-12-17). Unknown event and item types are counted, not dropped silently.
 """
 
 from __future__ import annotations
@@ -29,12 +29,11 @@ from typing import Any
 
 from ..attribution import COMMAND, FAILED, FILE_EDIT, NOT_RUN, SUCCEEDED, TOOL, UNKNOWN, Action, evidence_text
 from ..diagnostics import DENIAL_ERROR_RE, is_read_only_command, refusal_finding, write_refusals
+from .base import matched_line
 
 
 USAGE_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
                 "reasoning_output_tokens")
-EVENT_TYPES = {"thread.started", "turn.started", "turn.completed", "turn.failed", "item.started",
-               "item.updated", "item.completed", "error"}
 ITEM_TYPES = {"agent_message", "reasoning", "command_execution", "file_change", "mcp_tool_call", "tool_call",
               "function_call_output", "hook_prompt", "sub_agent_activity", "collab_tool_call", "web_search",
               "todo_list", "error"}
@@ -44,12 +43,28 @@ REROUTE_RE = re.compile(r"^model rerouted: (?P<from>\S+) -> (?P<to>\S+)(?: \((?P
 # Signs, in a failed command's output, that the sandbox or the file system refused it.
 SANDBOX_REFUSAL_RE = re.compile(r"access (?:to the path .{0,200} )?is denied|permission denied|operation not permitted|"
                                 r"read-only file system|unauthorizedaccess|\bEACCES\b|\bEPERM\b", re.I)
+# A command that never started because the MXC sandbox could not be prepared (D202; SOURCE: sandboxing/src/manager.rs,
+# core/src/unified_exec/errors.rs; not seen live). Codex marks it failed or declined, with exit code -1.
+SANDBOX_MISSING_RE = re.compile(r"native MXC is unavailable|failed to prepare MXC sandbox")
 # A command wrapped in a shell (as Codex runs commands): the inner command is what counts.
 _SHELLS = r"(?:powershell|pwsh|cmd|bash|sh|zsh)(?:\.exe)?"
 SHELL_WRAPPER_RE = re.compile(
     rf'^\s*(?:"(?:[^"]*[\\/])?{_SHELLS}"|(?:\S*[\\/])?{_SHELLS})'
     r'(?:\s+-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\S+|l|login))*'
     r'\s+(?:-Command|-c|-lc|/c)\s+(?P<inner>.+)$', re.I | re.S)
+# Codex's own log lines on stderr (tracing's format: an optional UTC time, the level, a codex_ module path, the
+# message), as Codex 0.178.0 wrote them in B4 (C1). Only lines of this shape are interpreted: the prompt goes
+# to stdin and the reply to the stream, so neither reaches stderr, and other text is never evidence (R-RUN-03).
+LOG_LINE_RE = re.compile(r"^(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\s+)?(?:ERROR|WARN)\s+"
+                         r"(?P<module>codex_[a-z0-9_]+(?:::[a-z0-9_]+)*):\s+(?P<message>.*)$")
+# The native refusal of a file change in exec mode: Codex cannot ask for the approval it needs, and names the
+# thread. (An unavailable approval mechanism, not a person declining.)
+FILE_APPROVAL_RE = re.compile(r'^request failed with client error: JSONRPCErrorError \{.*\bmessage: "file change '
+                              r'approval is not supported in exec mode for thread `(?P<thread>[^`\s]+)`"')
+# The tool router's line after such a refusal; it does not say which approval failed: never evidence alone.
+APPROVAL_FAILED_RE = re.compile(r"^error=approval request failed\s*$")
+# An ordinary patch that failed verification before anything was applied (no file_change item is opened).
+PATCH_VERIFICATION_RE = re.compile(r"^error=apply_patch verification failed:\s*(?P<detail>.+)$")
 MAX_SAMPLES = 5
 MAX_LISTED = 50
 MAX_STATES = 20
@@ -69,6 +84,16 @@ def inner_command(command: str) -> str:
     if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "\"'":
         inner = inner[1:-1]
     return inner
+
+
+def sandbox_missing(item: dict) -> str | None:
+    """Codex's own words, if it did not start this command because it had no MXC sandbox for it. The exit code tells it
+    from a command that ran and printed such words."""
+    if item.get("status") not in ("failed", "declined") or item.get("exit_code") not in (None, -1):
+        return None
+    output = str(item.get("aggregated_output") or "")
+    match = SANDBOX_MISSING_RE.search(output)
+    return matched_line(output, match) if match else None
 
 
 def parse_lines(text: str, line_times: list[str]) -> tuple[list[tuple[int, str | None, dict]], int, list[str]]:
@@ -246,12 +271,18 @@ class StreamReading:
         tools: Counter = Counter()
         searches, queries, mcp = 0, [], 0
         unfinished = []
+        no_sandbox: list[tuple[str, str]] = []   # (command, Codex's words)
         for item_id, entry in self.items.items():
             item, kind = entry["item"], str(entry["item"].get("type"))
             status = item.get("status")
             if kind == "command_execution":
                 command = str(item.get("command") or "")
                 inner = inner_command(command)
+                missing = sandbox_missing(item)
+                if missing:   # no action of the agent, so that a recheck's probe never takes it for a refused write
+                    commands["not_started"] += 1
+                    no_sandbox.append((_text(inner, 200), missing))
+                    continue
                 commands["run" if status != "declined" else "declined"] += 1
                 if not is_read_only_command(inner):
                     exit_code = item.get("exit_code")
@@ -325,6 +356,13 @@ class StreamReading:
             if not entry["done"] and kind in ("command_execution", "file_change", "mcp_tool_call", "tool_call",
                                                "web_search", "collab_tool_call"):
                 unfinished.append(f"{kind} {item_id}")
+        if no_sandbox:
+            limitations.append({
+                "kind": "sandbox_unavailable", "basis": "event_stream",
+                "detail": (f"Codex did not start {len(no_sandbox)} command(s) because it could not use the MXC sandbox, "
+                           "which xagent asks for in every run. They were not run in another sandbox or without one. "
+                           f"First command: {no_sandbox[0][0]}"),
+                "evidence": no_sandbox[0][1]})
         if final_ok and unfinished:
             limitations.append({"kind": "step_incomplete", "basis": "event_stream",
                                 "detail": f"{len(unfinished)} tool action(s) started but did not finish although "
@@ -378,6 +416,27 @@ class StreamReading:
                 record["note"] = agent["note"]
             out.append(record)
         return out
+
+
+def read_logs(lines: list[str], thread_id: str | None) -> list[tuple[str, str, str]]:
+    """Codex's stderr lines in order, each as (kind, line, detail): file_approval (the native refusal of a file
+    change, naming this run's thread), approval_failed, patch (an apply_patch verification failure; detail: its
+    message) or other (anything else, including a refusal naming another thread)."""
+    out = []
+    for line in lines:
+        logged = LOG_LINE_RE.match(line.strip())
+        message = logged.group("message") if logged else ""
+        refusal = FILE_APPROVAL_RE.match(message) if logged else None
+        patch = PATCH_VERIFICATION_RE.match(message) if logged else None
+        if refusal and thread_id and refusal.group("thread") == thread_id:
+            out.append(("file_approval", line, ""))
+        elif logged and APPROVAL_FAILED_RE.match(message):
+            out.append(("approval_failed", line, ""))
+        elif patch:
+            out.append(("patch", line, patch.group("detail").strip()))
+        else:
+            out.append(("other", line, ""))
+    return out
 
 
 def read_stream(text: str, line_times: list[str]) -> tuple[StreamReading, int, list[str]]:

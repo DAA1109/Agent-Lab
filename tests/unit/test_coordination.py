@@ -266,7 +266,12 @@ class VersionBaselineTests(unittest.TestCase):
         compat = r.data["compatibility"]
         self.assertEqual((compat["observed"], compat["status"]), ("1.5.30-fake", "unvalidated"))
         self.assertEqual(compat["recommended_checks"], ["prompt fidelity", "soft denial"])
-        self.assertTrue(any("not one validated" in w and "soft denial" in w for w in r.data["warnings"]))
+        # Changed in 0.12.0 (D168): no "not one validated" warning; the provider brief gives the assessment,
+        # and the legacy field above keeps its meaning for existing readers.
+        self.assertFalse(any("not one validated" in w for w in r.data["warnings"]))
+        (brief,) = r.data["provider_brief"]
+        self.assertEqual(brief["heading"], "agy 1.5.30-fake | baseline 1.5.32")
+        self.assertEqual(brief["launch_lines"][0], "Compatibility:         COMPATIBLE")
         entry = json.loads((sb.home / "runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual(entry["agent_cli_version"], "1.5.30-fake")
 

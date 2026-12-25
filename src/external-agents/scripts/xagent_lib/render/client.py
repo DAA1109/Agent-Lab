@@ -1,4 +1,4 @@
-"""dcgg_render: render a page through this run's render broker (DCGG infrastructure, xagent H6).
+"""dcgg_render: render a page through this run's render broker (xagent infrastructure, H6).
 
 Your terminal's sandbox cannot start a browser. This client hands the page to the broker, which
 renders it outside the sandbox with headless Microsoft Edge (no network, a throwaway profile) and

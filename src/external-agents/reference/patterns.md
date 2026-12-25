@@ -45,7 +45,7 @@ included), with the agent's own facts from `reference/agents/`. Involve only the
   infrastructure, integration and delivery accountability; reviewer only where accountability needs it.
 - First run: ask for a plan (architecture, steps, risks, what it needs), status paused, unless the user
   has already agreed a plan. For complex work, show the plan to the user before substantial changes,
-  as their CLAUDE.md asks of whoever leads.
+  as the common rules ask of whoever leads.
 - Then: continue the conversation with "plan agreed" (and the user's changes, if any). Resolve its
   requirements promptly (directories, dependencies, environment, commits) and resume automatically.
 - Where you disagree with a technical decision, argue it with evidence in a follow-up; the lead

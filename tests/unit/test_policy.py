@@ -29,7 +29,7 @@ class ConsistencyCheckTests(unittest.TestCase):
         r = sb.run("Do the task.")
         self.assertEqual(r.code, 0, r.stdout)
         self.assertEqual(r.data["versions"]["policy"]["status"], "consistent")
-        self.assertEqual(r.data["versions"]["policy"]["sources"], 1)
+        self.assertEqual(r.data["versions"]["policy"]["sources"], 2)      # with the shared rules file, absent here
         prompt = (sb.run_dir(r) / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("Rule one: test rule.", prompt)   # the policy file itself is never transmitted
         self.assertNotIn(str(sb.policy_file), prompt)
@@ -80,25 +80,41 @@ class ConsistencyCheckTests(unittest.TestCase):
         self.assertEqual(r.code, 0, r.stdout)
         self.assertEqual(r.data["policy"]["status"], "changed")
 
-    def test_missing_policy_is_reported_and_blocks_acceptance(self):
-        sb = Sandbox(self)
+    def test_the_users_claude_md_is_optional_and_every_change_of_it_is_reviewed(self):
+        """Absent from the beginning it is no problem, and xagent creates none. A file that appears (even an empty
+        one), changes or disappears is a change, which is reviewed before the next delegation (D206)."""
+        sb = Sandbox(self, policy=False)
         sb.policy_file.unlink()
         r = sb.run("x")
-        self.assertEqual((r.code, r.data["error"]["kind"]), (12, "policy_unavailable"), r.stdout)
-        self.assertIn("missing", r.data["error"]["message"])
-        self.assertIn("report the problem to the user", r.data["error"]["message"])
-        a = sb.xagent("policy", "accept", "--review-note", "trying to accept a missing policy file")
-        self.assertEqual((a.code, a.data["error"]["kind"]), (12, "policy_unavailable"))
+        self.assertEqual((r.code, r.data["error"]["kind"]), (12, "policy_review_required"), r.stdout)
+        self.assertIn("no reviewed policy baseline", r.data["error"]["message"])    # the charter's first review
+        sb.accept_policy()
+        self.assertEqual(sb.run("x").code, 0)
+        self.assertEqual(list(sb.claude_dir.iterdir()), [])
+        for change, act in (("added", lambda: sb.policy_file.write_text("", encoding="utf-8")),
+                            ("modified", lambda: sb.policy_file.write_text("- A rule.\n", encoding="utf-8")),
+                            ("removed", sb.policy_file.unlink)):
+            with self.subTest(change=change):
+                act()
+                r = sb.run("x")
+                self.assertEqual((r.code, r.data["error"]["kind"]), (12, "policy_review_required"), r.stdout)
+                self.assertIn(f"CLAUDE.md ({change})", r.data["error"]["message"])
+                self.assertEqual([c["change"] for c in sb.accept_policy()["changes_reviewed"]], [change])
+                self.assertEqual(sb.run("x").code, 0)
 
-    def test_unreadable_policy_is_reported(self):
+    def test_unreadable_policy_is_reported_and_blocks_acceptance(self):
+        """A file that exists but cannot be read is never taken for an absent one, optional or not (R-GOV-10)."""
         sb = Sandbox(self)
         sb.policy_file.unlink()
         sb.policy_file.mkdir()   # a folder where the file should be: reading it fails
         r = sb.run("x")
         self.assertEqual((r.code, r.data["error"]["kind"]), (12, "policy_unavailable"), r.stdout)
         self.assertIn("unreadable", r.data["error"]["message"])
+        self.assertIn("report the problem to the user", r.data["error"]["message"])
         status = sb.xagent("policy", "status")
         self.assertEqual((status.code, status.data["status"]), (12, "unavailable"))
+        a = sb.xagent("policy", "accept", "--review-note", "trying to accept an unreadable policy file")
+        self.assertEqual((a.code, a.data["error"]["kind"]), (12, "policy_unavailable"))
 
     def test_no_baseline_requires_an_initial_review(self):
         sb = Sandbox(self, policy=False)
@@ -130,7 +146,8 @@ class ConsistencyCheckTests(unittest.TestCase):
         with sb.policy_env() as pol:
             state, problems = pol.current_state(pol.load_policy_config())
         self.assertEqual(problems, [])
-        self.assertEqual([Path(s["path"]).name for s in state["sources"]], ["CLAUDE.md", "data.md"])
+        self.assertEqual([Path(s["path"]).name for s in state["sources"]],
+                         ["CLAUDE.md", "papercopter-shared.md", "data.md"])
         sb.accept_policy()
         (rules / "data.md").write_text("Data rule, changed.\n", encoding="utf-8")
         self.assertEqual(sb.run("x").code, 12)
@@ -155,16 +172,30 @@ class ConsistencyCheckTests(unittest.TestCase):
         sb = Sandbox(self, policy=False)
         team = sb.dir / "team-rules.md"
         team.write_text("Team rule.\n", encoding="utf-8")
-        cfg = sb.dir / "policy.json"
-        cfg.write_text(json.dumps({"schema": "xagent.policy/1", "sources": [
-            {"path": "{claude_config_dir}/CLAUDE.md", "required": True},
-            {"path": str(team), "role": "team rules", "required": True},
-            {"path": str(sb.dir / "optional.md"), "required": False}]}), encoding="utf-8")
+        cfg, optional = sb.dir / "policy.json", sb.dir / "optional.md"
+        sources = [{"path": "{claude_config_dir}/CLAUDE.md", "required": True},
+                   {"path": str(team), "role": "team rules", "required": True}]
+
+        def configure(*sources: dict) -> None:
+            cfg.write_text(json.dumps({"schema": "xagent.policy/1", "sources": sources}), encoding="utf-8")
+
         with sb.policy_env() as pol, mock.patch.dict(os.environ, {"XAGENT_POLICY_CONFIG": str(cfg)}):
+            configure(*sources)
             pol.accept(sb.home, "review with an extra team rules source")
-            self.assertEqual(pol.check(sb.home)["status"], "consistent")  # optional file missing: no problem
+            configure(*sources, {"path": str(optional), "required": False})
+            self.assertEqual(pol.check(sb.home)["status"], "consistent")  # a new source with no file: nothing to review
             team.write_text("Team rule, changed.\n", encoding="utf-8")
             self.assertEqual(pol.check(sb.home)["status"], "changed")
+            pol.accept(sb.home, "the changed team rule reviewed")
+            optional.write_text("Optional rule.\n", encoding="utf-8")
+            self.assertEqual(pol.check(sb.home)["changes"], [{"path": str(optional), "change": "added"}])
+            optional.unlink()
+            optional.mkdir()
+            self.assertEqual(pol.check(sb.home)["status"], "unavailable")   # unreadable, although optional
+            optional.rmdir()
+            team.unlink()
+            result = pol.check(sb.home)                                     # required, and missing
+        self.assertEqual((result["status"], result["problems"]), ("unavailable", [f"{team} (team rules): missing"]))
 
     def test_invalid_policy_configuration_is_an_error(self):
         sb = Sandbox(self)

@@ -2,21 +2,70 @@
 
 Provider: OpenAI. Driver: `codex`. CLI version 0.178.0. **Status: validated offline (Stage 2) and
 live (Stage 3, 2026-12-17, 9 calls; report `docs/test-reports/2026-12-17-codex-stage-3.md` in the
-Agent-Lab repository).** Evidence labels: **live** (observed in Stage 3), **source** (read in the
+PaperCopter repository).** Evidence labels: **live** (observed in Stage 3), **source** (read in the
 source code of Codex CLI 0.178.0), **local** (seen on this machine without a model call), **assumed**
 (not verified).
 
 ## Invocation
 
 - xagent starts the trusted native executable `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`
-  directly, not the `codex-lab` launcher, with `CODEX_HOME=%USERPROFILE%\.codex-cli` (the isolated CLI
-  home: sign-in in Windows Credential Manager, explicit MXC sandbox, no self-updates).
+  directly, not the `codex-lab` launcher, with `CODEX_HOME=%USERPROFILE%\.codex-cli`: the dedicated
+  environment, which `codex-lab` uses too (below). It never uses the user's own `.codex` instead.
+- Every run asks for the MXC sandbox itself, with `-c windows.sandbox="mxc"` (0.12.0, D200; below).
 - `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` and `OPENAI_BASE_URL` are removed from its
   environment. Before each run the adapter checks `codex login status`. It refuses the run unless Codex
   is signed in with ChatGPT (the user's subscription) (local, source). An API-key sign-in is refused.
-  Sign the user in again only on their instruction (`codex-lab login`).
+  Sign the user in again only on their instruction (`codex-lab login`). From 0.12.0 the refusal comes
+  before dispatch: nothing is sent and no run is recorded (exit 6, or 3 for an API key), and the
+  provider brief shows the state as Health (`NOT SIGNED IN`, `API KEY SIGN-IN`).
+- 0.12.0: before each launch the adapter also identifies the executable (content hash), reads
+  `codex --version` and, once per build, the plain help of `codex exec` and `codex exec resume`
+  (every option it passes must be listed) and the bundled catalog. No model is called. A catalog entry
+  whose efforts are missing or malformed proves nothing and holds nothing. The registry's `approvals`
+  check is credited only from a command declined by its status, followed by further items and a
+  completed turn; a refused file change or any other denied action never credits it. A refusal of a
+  value (`error: invalid value ... for '--sandbox'`) is told apart from a refusal of the option
+  (clap's format, from the source; not yet observed live). The read-only sandbox is no text-only mode
+  (commands still run and files are read). In Restricted Mode (Consultation Only, D169) it is only the
+  least permissive profile a consultation runs with, with `-C` an empty temporary folder and no
+  `--add-dir`: that the agent runs no command is asked by the charter's restricted section, not
+  enforced (tool isolation: NOT GUARANTEED). An `error` before any `turn.started` is reported as no
+  turn having run, never as a turn that ended (D169). See
+  [../adapter.md](../adapter.md), "CLI compatibility and the provider brief".
 - The prompt goes through stdin. Each run is one turn of `codex exec --json`; `continue` resumes the
-  thread (`resume <thread id>`, every option before it, source).
+  thread (`resume <thread id>`, every option before it, source). A continuation that comes back in another
+  thread is reported, and holds further continuations with this build, as for Neon (0.12.0, D185; not
+  observed).
+
+## The dedicated environment (0.12.0, D200, D201, D203)
+
+`%USERPROFILE%\.codex-cli` holds the settings, the sign-in and the history of `codex-lab` and of xagent's
+runs. PaperCopter's set-up (`tools/install.py --user --setup` in its repository) makes the folder and its
+`config.toml` if they are missing, from `examples/codex-cli/config.toml`. An existing file is the user's:
+neither the set-up nor xagent changes it, and settings that are not in this table are not mentioned.
+
+| State | A run | `doctor codex` (`deployment.findings`) |
+|---|---|---|
+| The registry's `CODEX_HOME` is missing or blank, or is the user's default `.codex`, itself or through a link | Refused, Codex not started at all: exit 6 | configuration error |
+| The folder or `config.toml` is missing | Refused, nothing sent: exit 6, Health `INCOMPLETE DEPLOYMENT` | incomplete deployment |
+| Codex cannot load `config.toml` | Refused, nothing sent: exit 6, Health `CONFIGURATION ERROR` | configuration error |
+| `windows.sandbox` is missing or not `mxc` | Goes ahead with a warning: the run asks for MXC itself. `codex-lab` follows the file | configuration needs attention |
+| `cli_auth_credentials_store` is missing or not `keyring` | Goes ahead with a warning. Without it Codex keeps the sign-in in a plain file (source) | warning |
+
+- **Whether the file can be loaded is for Codex to say.** xagent reads it with Python, which knows TOML 1.0;
+  Codex reads TOML 1.1 (source). A file that only Codex can read is a warning. A setting whose name this CLI
+  does not know stops a run with Codex's own error (`--strict-config`, exit 6); `login status`, and so
+  `doctor`, does not notice it (source).
+- **MXC** (Codex's Windows sandbox): `mxc`, `elevated` and `unelevated` are the documented values. A `-c`
+  value outranks `config.toml`, and one given before `resume` also holds for the continuation (source). It
+  says how commands are confined; what they may reach is still the access profile's. No profile can set it.
+- **If MXC is not available**, Codex starts no command and uses no other sandbox (documented, source; not
+  seen live). The result then has a `sandbox_unavailable` limitation (exit 10). If it is forbidden
+  (`windows.allow_mxc = false`), Codex ends before the turn (source): exit 6. xagent makes no second attempt
+  without MXC. That a run asked for it is no proof that it was enforced.
+- **Where the program comes from is another matter.** On the two known computers the path above leads
+  through a junction into the package store of `.codex-cli` on one and of `.codex` on the other. Both are in
+  order: `doctor` names the store, and the runs use the dedicated environment on both.
 
 ## Models and effort
 
@@ -46,9 +95,14 @@ source code of Codex CLI 0.178.0), **local** (seen on this machine without a mod
 
 Network with `network_access=true` was checked locally with `codex sandbox` (no model) under the MXC
 sandbox: HTTPS to a public site worked, while writes outside the workspace and to `.git` were still
-refused. `-c` is marked deprecated in 0.178.0 but has no replacement flag for this setting; recheck
-on upgrades. Codex's beta permission profiles could give the read-only sandbox network, but they
-cannot be combined with `--sandbox` and `codex exec` has no flag to select one: not adopted.
+refused. `-c` is marked deprecated in 0.178.0 but has no replacement flag for this setting or for the
+Windows sandbox; recheck on upgrades. `codex sandbox` takes other options than `codex exec`, so the
+repository's live sandbox check (`tests/live/render_sandbox_check.py`, no model) selects the same sandbox
+through a permission profile that it defines on the command line: `codex sandbox -P dcggnet`, which extends
+`:workspace` and turns the network on (local, 0.178.0; also run with 0.179.0 on Razer). From 0.12.0 it takes
+the program, the environment and the MXC request from the same code as a run (not yet run live like this).
+Codex's beta permission profiles could give the read-only sandbox network, but they cannot be combined with
+`--sandbox` and `codex exec` has no flag to select one: not adopted.
 
 On `continue`, xagent passes the model, effort and access profile again; an `--add-dir` given there
 takes effect in the resumed turn (live).
@@ -57,14 +111,15 @@ takes effect in the resumed turn (live).
 |---|---|
 | Headless, an action that needs approval is **declined**, and the turn goes on (source: exec rejects approval requests; assumed: the agent continues; not seen live, because Codex reports known refusals as requirements instead of attempting them). The adapter keeps every declined action as a `permission` limitation and in `denied_actions`, even when the run succeeds | Check whether the result relies on a workaround; do the step or grant what it needed, then `continue` |
 | A write outside the sandbox fails: `Access to the path … is denied` (PermissionDenied), exit 1; the agent goes on with the rest (live, in a subagent) | Grant the folder with `continue --add-dir` |
-| A file change Codex refused looks the same as a patch that did not apply: `change_failed` (source) | Read the reply; ask in a follow-up if unclear |
+| A file change that needs a file-change approval (outside the writable folders) is refused by Codex itself: `codex exec` cannot request the approval. In the event stream it looks like a patch that did not apply (`file_change`, status `failed`); only Codex's log on stderr says why ("file change approval is not supported in exec mode", then "approval request failed"), without naming the file (live, 0.178.0, B4 C1; Razer X2). A patch that fails verification (for example a missing file) leaves no `file_change` at all, only "apply_patch verification failed" on stderr (live, B4 C1). 0.12.0 (D172): the refusal is one `permission` limitation for the run (basis `stderr`), each failed change stays `change_failed`, and a failed patch is a warning, not a refusal | Read the reply; grant the folder with `continue --add-dir`, or do the step yourself |
 | No network for terminal commands in `read-only` | Fetch what is needed yourself, or use `develop`. Codex's own web search works without it (live: `open_page`), but gives extracted text, not raw files |
 | Git writes fail in the sandbox | Git is yours anyway: Codex hands commits over (live) |
 | On Windows the `py` launcher may find no Python in the sandbox (assumed, by analogy with Neon; Codex used full paths and never tried it) | The Environment section names interpreters by full path |
+| No command runs without the MXC sandbox, which needs a current Windows 11 (documented) and can be switched off by a policy | Read the limitation `sandbox_unavailable`; update Windows or have the policy changed. Never fall back to another sandbox on your own |
 | No timeout of its own | xagent stops the process tree at `--timeout`, with no grace period (live). The partial stream and the last message so far are kept, and `retry` resumes the same thread |
 | A shell command can exit 0 although a step was refused (PowerShell runs on after a failed step; seen with Neon, the same shells run Codex's commands) | The adapter reads a completed command's output for the structural form of a refused write and reports a `permission` limitation with basis `command_output` (0.10.0). None of the 128 completed commands in the recorded Codex runs showed one |
 | The sandbox's process facts (`codex sandbox`, H6/H7 probe, no model): commands run in an AppContainer at low integrity with `TEMP` and `LOCALAPPDATA` redirected into the container's folder; the workspace is writable without any permission entry on it; a sibling directory outside the authorised ones is readable but not writable; environment variables set for `codex sandbox` reached the command (for `codex exec`, which applies its `shell_environment_policy`, not checked); a sandboxed process can wait for a file a host process writes into the workspace (observed) | — |
-| The sandbox cannot start a browser (Edge aborts, as for Neon; reproduced with `codex sandbox`, H6 assessment) | Run with `--render` (0.10.0). Checked with `codex sandbox` under MXC, no model: the client in the sandbox rendered a test canvas and the Monitor's studies (identical to the reference captures); without the ticket and with a forged one it was refused. Under `codex exec` the ticket reaches commands through `shell_environment_policy` (source: inherit all; its name, `DCGG_RENDER_TICKET`, also avoids the KEY, SECRET and TOKEN patterns of the default excludes); not yet observed in a model run |
+| The sandbox cannot start a browser (Edge aborts, as for Neon; reproduced with `codex sandbox`, H6 assessment) | Run with `--render` (0.10.0). Checked with `codex sandbox` under MXC, no model: the client in the sandbox rendered a test canvas and the Monitor's studies (identical to the reference captures); without the ticket and with a forged one it was refused. Under `codex exec` the ticket reaches commands through `shell_environment_policy` (source: inherit all; its name, `DCGG_RENDER_TICKET`, also avoids the KEY, SECRET and TOKEN patterns of the default excludes). Used in model runs since DCGG-Monitor's round 1 (2026-12-18: 78 of Codex's 78 requests rendered) |
 | `danger-full-access`, approval bypasses, `--ignore-user-config`, `--ignore-rules`, profiles | Never used (the adapter's allow-list refuses them) |
 
 ## What the adapter records (`result.codex`)

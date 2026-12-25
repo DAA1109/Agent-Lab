@@ -16,6 +16,12 @@ separate project. It does **not** yet show that the harness works as a global sk
 From here on, infrastructure maintenance continues in Agent-Lab and product development in
 DCGG-Monitor.
 
+*2026-12-24 (D204):* what sections 7 and 10.3 place in `pilot/` is no longer in Agent-Lab. The folder was moved
+whole, 536 files, to `%USERPROFILE%\DCGG-Projects\_backups\2026-12-24_agent-lab-pilot-folder\`, which
+has a checksum list and a recovery note. 535 of the files are also in the backup of 2026-12-18; the other is the
+folder's own `README.txt`. Of the two live probes named in section 10.1, `render_monitor_check.py` is retired, and
+`render_sandbox_check.py` no longer renders the Monitor. Git has both as they were up to `c31bbab`.
+
 ## 1. The two baselines
 
 | Repository | Baseline (local, annotated tag) | Commit | Recorded in |
@@ -172,6 +178,12 @@ broke the numbered list; its text is unchanged.
   **Since Phase 4B**, a project copy is inactive while the user-level copy exists ("personal over
   project"). **Since Phase 4D** Agent-Lab has none (D159). README §12 gives the current procedures:
   restoring the retired copy, verifying it against its tag, and rolling the user-level copy back.
+
+  *2026-12-25 (D214):* the README no longer has these procedures. In their general form they are in the
+  [deployment guide](deployment.md#updating-recovery-and-removal). The retired copy is restored in this order:
+  `git worktree add <folder> xagent-v0.11.1`; the installer of that worktree as above, dry run first; then the check
+  `py -3.13 -I -B tools/verify_install.py --target "$HOME/Agent-Lab/.claude/skills/external-agents" --ref xagent-v0.11.1`,
+  with fingerprint `da662be9…`. Its project settings are in Git, at `991021d:.claude/settings.json`.
 - **The state before the close:** `a209a95`, with xagent 0.11.0 (manifest `e5ccf8f7968b…`), installed
   the same way from a worktree of `a209a95`.
 - **`main`:** unchanged at `74c3ece`.
@@ -292,7 +304,7 @@ deleted from `.runtime/`.
   `.runtime/runs.jsonl`. This covers the Monitor runs too: their workspace was DCGG-Monitor, but the
   records home is Agent-Lab's (`xagent.pilot.json`).
 - **Reading them** (from Git Bash, in Agent-Lab, no model call). Until Phase 4D this went through the
-  project copy; it now uses either of two routes (README §12):
+  project copy; it now uses either of two routes (until 2026-12-25 also in README §12):
   - the source adapter, which finds the pilot marker:
     `py -3.13 -I src/external-agents/scripts/xagent.py list --last 20`;
   - the installed adapter, with the records home set for that command only:
@@ -306,3 +318,23 @@ deleted from `.runtime/`.
 - **Paths named in older records.** The pilot runs of 2026-12-17 name files under
   `pilot/prototype/app/` that no longer exist in Agent-Lab. The backup has each one at the same
   relative path under `_backups\2026-12-18_monitor-pilot\`.
+
+## 11. What the pilot found (added 2026-12-25, D214)
+
+Until 2026-12-25 this overview was section 11 of the README. The table is unchanged.
+
+The DCGG LP Monitor, a read-only desktop view of the three agents' activity, was the first real project built through
+this infrastructure. Building it served as the joint pilot, in place of a synthetic test with three agents. On 2026-12-18
+it became an independent project with a repository of its own.
+
+| | Problem | Status at the close |
+|---|---|---|
+| H1 | Future-stage requirements reported as blocking the current task | Fixed in 0.9.0 (timing tags, charter v8); validated in real tasks |
+| H2 | Neon's plan mode cannot list folders | Provider limit; briefs name the files |
+| H3 | Usage thresholds counted tokens differently per provider | Fixed in 0.9.0/0.10.0; validated in real tasks, with an exact recount |
+| H4 | Codex's effective reasoning effort cannot be verified | Provider limit; open |
+| H5 | Change attribution credited same-named files to the wrong agent | Fixed in 0.8.0; validated in real tasks |
+| H6 | Agents could not render their own visual work in their sandboxes | Render broker in 0.10.0; validated in real tasks |
+| H7 | Neon's terminal could not write to a directory granted on continuation | Fixed in 0.10.0; validated live |
+| R4-1 | Background runs with limitations or a request for input were labelled "failed" | `--background` in 0.11.0; validated live |
+| R4-2 | A few Neon requests with almost nothing cached made most of a turn's usage | Explained (D140); cause unverified; cache diagnostics in 0.11.0 |

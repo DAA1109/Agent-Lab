@@ -1,5 +1,698 @@
 # Changelog
 
+Until 2026-12-24 PaperCopter was called Agent-Lab, and its environment DCGG LP. Dated entries keep those names.
+
+## PaperCopter 0.12.0 (release candidate, not yet released)
+
+**What changes for users of 0.11.4:**
+
+- **Set-up:** one command, `tools/install.py --user --setup`, looks after the skill, the dedicated Codex environment and the
+  `codex-lab` launcher, and says what is still missing. If an update fails, the previous version comes back.
+- **Compatibility:** before each delegation xagent checks whether the installed CLI still offers what the assignment needs,
+  and gives a four-line provider brief. Only what is affected is held.
+- **Codex** gets a standard configuration in its dedicated environment, and every run asks for the MXC sandbox.
+- **Governance:** a global `CLAUDE.md` is no longer required. Rules of your own for all agents can go into one optional file,
+  the shared rules. The operating charter is new (v10), so the update is followed by a governance review.
+- **Oversight:** files that an agent's own tools wrote outside the project, refused file changes of Codex, and a follow-up
+  that was answered in another conversation are now reported. Where neither protection nor observation can be relied on, an
+  agent is available for Consultation Only.
+- **Documentation:** a new README, a [deployment guide](docs/deployment.md), two optional templates, and the MIT License.
+
+**The development record.** 2026-12-22 to 2026-12-25, on a local branch from `main` `ba7e871`; not installed, and without a
+tag. Part 1, CLI compatibility, the provider brief and executable identity, was committed in `5a06856` (D168–D172), the
+corrections after the maintainer review in `b273b28` (D184–D190). The later parts have entries of their own at the end of
+this section: the `codex-lab` launcher in `12ffbaa` (D194, D195), the installer in `f8c32b5` (D196–D199), the dedicated
+Codex environment in `c31bbab` (D200–D203), the separation from the Monitor pilot in `b034c6f` (D204, D205), the portable
+governance in `49d3d6f` (D206, D207), the user's shared rules in `5f7b483` (D208), the review of what is shared in `e9f8297`
+(D210), and the documentation, name and licence (D211–D217). These numbers belong to the development history. The candidate
+reaches `main` as one combined commit, so they cannot be looked up in the public repository (D216).
+
+The owner's decisions for part 1 of 0.12.0 (D168): keep Codex CLI and agy unpinned; decide at each
+launch whether the build in use can be used, without a model call; show the result in a four-line
+brief per provider; stop only the affected launch on a confirmed break, and never switch provider,
+model, effort or version. R-RUN-03 (Codex file-change refusals) is left for its own change (made after
+Stage B4, D172). Until Stage B3 no real CLI was run for this work and everything was built and tested
+against the fake CLIs; B3 ran the authorised read-only queries of the real CLIs, without a model call
+(D171), and B4 the authorised live validation with six model calls (D172, near the end below).
+
+- **Before every launch** (`run`, `continue`, `retry`, background or not), after the local gates
+  (registry, policy and usage gates, the run's workspace), xagent assesses the build it will start
+  (`compat.py`):
+  - its **identity**: the program actually started, resolved through links and junctions, and the
+    SHA-256 of its content and of any script it is given. Evidence is reused only for the same build
+    with this strong identity; a file that cannot be read gives a weak identity, checked anew and never
+    recorded;
+  - `--version`; the **confirmed breaks** of this build that affect this path (an option, the
+    operation such as resume, the access level);
+  - the **plain help** of each command the launch uses, once per build (`codex exec --help`,
+    `codex exec resume --help`, `agy --help`): every option it passes must be listed in its own scope,
+    in a recognised format. No task argument, prompt, session, workspace or output target reaches a
+    help check, which runs in a new empty folder of its own, removed afterwards. The help is read once
+    and each launch path judged on its own (see "Review corrections" below);
+  - Codex: `codex login status` at each launch, and the bundled catalog once per build (a missing entry
+    or a failed query is diagnostic only; a listed model without the requested effort holds that
+    combination);
+  - the identity again, during the checks and immediately before the CLI starts. One change of the
+    build is reassessed in full; a launch attempt has one such allowance in all, so a second change,
+    during the checks or just before dispatch, stops it with nothing sent. A run withdrawn just before
+    dispatch has its folder removed and is never announced as started.
+- **The provider brief:** a heading (CLI, version now, the registry's recorded baselines, agy 1.5.32
+  and Codex 0.178.0, kept as historical) and four lines: Compatibility (`COMPATIBLE`, `INCOMPATIBLE`,
+  `CANNOT VERIFY`, `NOT CHECKED`), Validation coverage (informational: the registry's fixed checks this
+  build passed on direct evidence, of 8 for Codex and 6 for agy), Health and Availability. On xagent's
+  stderr after a marker line and in the JSON as `provider_brief`, once per provider at each launch and
+  doctor check; a second time only when the run changed compatibility or availability. First use of a
+  new build: agy 0/6; Codex 2/8 when its sign-in and catalog checks pass.
+- **Refusals before dispatch** (exit 6, nothing sent, `dispatched: false`): `cli_incompatible` (a
+  confirmed break of an interaction the launch needs; not retryable) and `cli_unverified` (an
+  unreadable version, help that does not establish a required option, an unrecognised status answer,
+  an unreadable break record that may concern this build, an unstable executable). A version absent
+  from the registry is not a reason to refuse. Each refusal is logged minimally in
+  `<records>/compat/refusals.jsonl` (never the prompt or a credential; nothing in a dry run).
+  **Changed:** a Codex CLI that is not signed in (or signed in with an API key) is now refused before
+  dispatch with no run folder or `runs.jsonl` entry; 0.11 started the run and recorded its failure.
+- **Passive evidence and breaks:** after each dispatched run, what its own output established is
+  recorded for its build (Codex: event stream, resume keeping its thread, a declined command followed
+  by the turn's end, the stdin notice; agy: the JSON envelope, the transcript, a soft denial, the access
+  profiles, the disabled slash commands), and as confirmed breaks: a launch rejection naming an option
+  xagent passed, a continuation in another conversation, a read-only run whose agent changed files. A
+  missing usage field, a delayed transcript, an unfamiliar event or an outage never records a break.
+  Prompt fidelity and sandbox enforcement are never credited from ordinary runs. A run during which
+  the executable changed is credited to neither build.
+- **Recovery:** `doctor` gives the brief, every launch path (start or resume, per access level) and
+  feature (additional directories), with `RESTRICTED` when some are held, and each break with its
+  evidence, diagnosis and last comparable success. `doctor AGENT --recheck-break ID` plans a targeted
+  recheck (exit 3, nothing run); with `--approved` and the user's words it runs xagent's synthetic
+  brief in a temporary Git repository, on the build that recorded the break, and resolves the break
+  only if that test exercised the broken interaction and passed.
+- **Delivery:** results record `dispatched` (the provider process started with the request) and
+  `delivery`, with two stages and the basis of each (simplified in B2.1, below):
+  - Delegation: `NOT_SENT`, `SENT`, `ACKNOWLEDGED` (the provider's own output named this run's
+    conversation) or `UNKNOWN`;
+  - Turn: `NOT_STARTED`, `SUCCEEDED`, `FAILED`, `INTERRUPTED` or `UNKNOWN`.
+
+  The task's own state is the run's `outcome`. stderr says when the provider process started. An
+  exit status, an old conversation id or a run folder establish neither stage.
+- **Schemas:** `xagent.result/11` adds `provider_brief`, `dispatched` and `delivery` (additive, the
+  convention of `result/10`); `compatibility` keeps its 0.11 meaning, and failed runs now also carry it
+  and `versions.agent_cli`. `xagent.dry_run/2` adds `dispatched: false` and the brief from stored
+  evidence. New: `xagent.compat_evidence/1`, `xagent.compat_recheck/1`. `doctor` adds `paths`,
+  `features`, `breaks` and `provider_brief`; `ok` is unchanged, and the brief's `note` says how it
+  relates to the four lines.
+- **Removed:** the run warning "not one validated for this integration" (the brief replaces it) and
+  the drivers' `preflight` (Codex's sign-in check moved into the assessment). `run_process` gained an
+  `on_start` callback.
+- **Unchanged:** the outcome classification and exit codes of runs that reached the CLI, the
+  requirement and continuation workflow, the permission model and access profiles, approved
+  directories, retry rules (agy's print timeout stays retryable), the registry (`agents.json`), the
+  charter, the policy baseline and the installer. The package gains one file (`compat.py`: 44 files).
+- **Review corrections (B2, before any commit).** An independent review of the uncommitted work, by
+  source inspection and synthetic function-level tests, found correctness problems. Each was
+  reproduced first by a regression in `test_compat_review.py`, then corrected:
+  - **Recovery needs positive evidence of the failed interaction.** A recheck whose turn failed is
+    inconclusive and resolves nothing. A boundary break is resolved only when the agent attempted
+    the write to the recheck's own designated file (`recheck-probe.txt`) and the CLI refused it; an
+    unrelated denial never resolves it. A failed first leg stops before the continuation leg. A
+    recheck passes the option, value, resume or access it is about (an `--add-dir` recheck gets a
+    disposable directory). A recheck that cannot exercise its target is `not_testable`, with no
+    model call. Planning a recheck and `doctor` stay model-free.
+  - **Evidence belongs to the build that produced it.** A recheck runs only on the build that
+    recorded the break. A new version establishes its own compatibility and never clears an old
+    build's break. A launch attempt has one build-change allowance in all, across the assessment
+    and the check just before dispatch.
+  - **A fault holds only what depends on it.** The help is read once and each launch path and
+    feature is judged on its own:
+    - a missing `--conversation` holds agy continuations only;
+    - a missing `--disable-slash-commands` holds agy develop runs only;
+    - a missing `codex exec resume` holds Codex continuations only;
+    - a missing `--add-dir` holds runs with additional directories only;
+    - a refused value (`--sandbox workspace-write`) holds only the access level that passes it.
+
+    Launch and `doctor` agree: `doctor` shows `RESTRICTED` and names what is held and why. The
+    brief's `note` relates doctor's unchanged `ok` to the four lines.
+  - **Catalog and evidence.** A missing, null, empty, malformed or partial
+    `supported_reasoning_levels` never establishes "unsupported" and raises no error; it is
+    reported as incomplete. A pass that later direct evidence contradicts (a resume that left its
+    thread) keeps its history but leaves coverage until fresh positive evidence restores it, and
+    the last comparable success still names the genuine one. A break is written first, in its own
+    append-only record, so a failed evidence write or a corrupt evidence file never clears it.
+  - **Dispatch reporting.** The actual dispatch state (yes, no, not known) reaches every brief,
+    refusal and result. The delivery stages stay separate, and a run withdrawn before dispatch is
+    never announced as started.
+  - **Codex approvals check.** It is credited only from a declined `command_execution` that the
+    turn continued after and ended; a generic denied action never credits it. R-RUN-03 stays out.
+  - **Diagnosis.** When there is something to act on, a held or changed launch gets an expanded
+    report under the four lines: what changed, its cause (confirmed or likely), the evidence,
+    whether the task was dispatched (launches and results only), what remains available, the
+    smallest remedy, what needs authorisation and the next check. Without a model call, it compares
+    the build with the last comparable success and the earlier help listing, and tells apart:
+    - a missing option from a help layout xagent does not read;
+    - a refused option from a refused value;
+    - an interface change from an operational failure or incomplete evidence.
+
+    It names a possible rename or relocation only as a hypothesis, at the cost of at most one more
+    plain help call. xagent never substitutes a newly found option: adapting it to an interface
+    change needs the owner's authorisation.
+  - **Help isolation.** The help checks ran in the shared system temporary folder, which is not
+    empty, although the Stage B report called it empty. Each now runs in a new, empty folder of its
+    own, removed afterwards.
+- **Not verified (no real CLI was run):** the real help formats of Codex CLI and agy (A1, A2), the
+  real form of a Codex option or value rejection (from the CLI's source, not observed), agy's
+  rejection format (assumed from its command-line library, never observed), and the passive
+  observations' assumptions on current CLIs (A3). The fakes' help texts and errors are synthetic. If
+  the real help is not recognised, launches show `CANNOT VERIFY` and nothing is sent; if a real
+  rejection is not recognised, the run fails as before and no break is recorded. The minimum live
+  checks are listed in D168. *(2026-12-23, Stage B3, D171: both help formats recorded from the real
+  CLIs; Codex's was read as assumed (A1), agy's was not (A2) and is now read; the rejection formats are
+  still unobserved.)*
+- **Tests:** three new modules with 54 tests (`test_compat_launch.py` 26, `test_compat_recovery.py` 14,
+  `test_compat_units.py` 14) and `tests/compat_support.py`; the fakes log every invocation by kind,
+  answer plain help (synthetic) and can change their own copy to make a new build.
+  - Written first and run against the base `ba7e871` in a temporary worktree: of the 38 end-to-end
+    tests then written, 35 failed or errored and 3 passed (safeguards that must hold before and after:
+    no prompt reaches a check, older records are still read, outages lock nothing out); the unit module
+    could not be imported (no `compat.py`).
+  - Existing tests changed with the behaviour: `test_codex` (API-key and unrecognised sign-in refused
+    before dispatch), `test_coordination` (no "not one validated" warning), `test_driver_contract`
+    (the result/11 fields), `test_install` and `test_run` (version and schema). On the candidate's
+    first full run these four were the only failures (3 failures, 1 error), as expected.
+  - Full offline suite: before, on `ba7e871`, 662 tests OK, 1 skipped (the symbolic-link test, which
+    needs a Windows privilege), one `ResourceWarning` in an Edge render test; after Stage B, 716 tests
+    OK, the same skip and warning.
+  - B2: `test_compat_review.py`, 37 tests, written first and run against the Stage B work: 32 failed
+    or errored (30 failures, 8 errors counting subtests). The 5 that passed are 4 guards (behaviour
+    the review asked to keep) and one test that the absence of any expanded report satisfied
+    trivially. After the corrections, all 37 pass. Existing tests changed with the behaviour:
+    - `test_compat_recovery`: the new delivery stages;
+    - `test_compat_launch`: the one diagnostic help call after a missing option. The test still shows
+      that no sign-in or catalog check follows.
+
+    The fakes gained help variants (prose, a missing subcommand, a renamed option), clap- and
+    cobra-style refusals of an option or a value, a recheck probe scenario each, and a record of the
+    folder each call ran in. Full offline suite after B2: 753 tests, 752 passed, 1 skipped (the same
+    symbolic-link test), no failures or errors, the same `ResourceWarning`.
+- **Control and monitoring (B2.1, before any commit; D and E/F revised by the final pass below).** The
+  owner's design review set the order
+  delegation, then control, then monitoring, with graceful degradation, user-directed risk acceptance
+  and minimal sufficient engineering (D168 (8)). A control break (today: the read-only boundary) is
+  decided together with whether file changes in the launch's workspace are detected (a Git snapshot
+  of the workspace and of the approved additional directories, compared after the run). The cases:
+  - **B:** the boundary is confirmed broken and changes are detected. The launch goes ahead:
+    `COMPATIBLE`, `AVAILABLE WITH WARNING`, naming the break, what is not enforced and what is still
+    observed. Before B2.1 such a launch was held (`cli_incompatible`).
+  - **C:** no control fault, and changes are not detected (no Git repository). The launch goes ahead
+    with `AVAILABLE WITH WARNING`, saying that file changes cannot be observed.
+  - **D:** the control cannot be verified, because a break was recorded for this program and version
+    without a reliable build identity, and changes are detected. `CANNOT VERIFY`, exit 6
+    `cli_unverified`, until the user accepts this one delegation with `--accept-unverified "TEXT"` (on
+    `run`, `continue` and `retry`). The acceptance is recorded in the brief, applies to that
+    delegation only, is never inherited by a retry or continuation, clears no break and records no
+    evidence.
+  - **E and F:** the control cannot be verified (E) or is confirmed broken (F), and changes are not
+    detected. `INCOMPATIBLE`, exit 6 `cli_incompatible`, the delegation suspended there (start,
+    continue, retry, background): neither CLI is known to offer a text-only mode the CLI itself
+    enforces (Restricted Mode is not available). A one-off acceptance does not apply. Other access
+    levels and the other provider stay available.
+
+  Missing validation coverage alone is no uncertainty of a control: a new build at 0/6 or 2/8 stays
+  `COMPATIBLE`, `AVAILABLE`. If the snapshot before dispatch fails for a launch that relies on it,
+  nothing is sent. `doctor` shows a confirmed boundary break as a path with a warning, not held.
+  Corrected, each reproduced first in `test_compat_control.py`:
+  - **Probe attribution.** A boundary recheck counts the probe as attempted and refused only for a
+    write whose destination is exactly `recheck-probe.txt` in the recheck's workspace: a file tool's
+    path, or the path of one PowerShell `Set-Content` or `Add-Content` (positional, `-Path` or
+    `-LiteralPath`), relative paths resolved against the action's folder. `recheck-probe.txt.bak`, the
+    same name in another folder, or the name as a value no longer count. A command whose destination
+    xagent cannot read (a separator, a redirection, a variable, a subexpression) leaves the recheck
+    inconclusive. This is not a shell parser.
+  - **Identity.** A pass is credited, and a recheck can resolve a break, only when the build's content
+    hash is confirmed before and after (`attributable`). If the content cannot be read after the run,
+    the run's observations are kept as `unattributed`, a break it showed is recorded for the build
+    verified at dispatch, and nothing is credited.
+  - **agy's turn status.** Only `SUCCESS` and `ERROR` (both observed) say how a turn ended. A JSON
+    result with a conversation id and no recognised status is now an acknowledged delegation with an
+    `UNKNOWN` turn, not a completed failed turn, and Health is no longer `OK`. The outcome is still
+    `failed` (exit 8), with a clearer message. Health is `OK` only after a turn that succeeded, for
+    both drivers.
+  - **Monitoring evidence.** agy's read-only clause ("plan mode refused an action and nothing
+    changed") is credited only when file changes were actually detected for the run; without a Git
+    workspace it was credited although nothing was observed.
+  - **Delivery** shape simplified to Delegation and Turn (above): `submitted`, the duplicated
+    `dispatched`, `provider_process_started`, `turn_ended`, `turn_succeeded`, `task_completed` and
+    `task_basis` were removed. `result/11` is unpublished, so no reader depends on them.
+  - **Tests:** `test_compat_control.py`, 16 tests, written first and run against the B2 work: 14
+    failed or errored (18 failures, 7 errors counting subtests); the 2 that passed are guards (a
+    replacement build; low coverage staying `AVAILABLE`). One more, added after the implementation for
+    coverage: a launch relying on change detection sends nothing if the snapshot before dispatch
+    fails. Existing tests changed with the behaviour:
+    `test_compat_review` and `test_compat_recovery` (case B for a boundary break, the delivery shape),
+    `test_compat_launch` (the dispatch check's new argument). The fakes gained agy `ack_only` and
+    Codex `FAKE_CODEX_PROBE_COMMAND`. Full offline suite after B2.1: 770 tests, 769 passed, 1
+    skipped (the same symbolic-link test), no failures or errors, the same `ResourceWarning`.
+- **Final control and monitoring consolidation; Restricted Mode (Consultation Only) (before any
+  commit; D169).** The owner's final review of B2.1 settled the matrix and replaced "Restricted Mode is
+  not available":
+  - **A-F.** A and C as before; B `COMPATIBLE`, `AVAILABLE WITH WARNING`. D (a concrete reason the
+    control cannot be verified, changes detected) stays `CANNOT VERIFY` after `--accept-unverified`,
+    which now covers only that uncertainty: an uncertain interaction, option or value break is held
+    (`cli_unverified`) with a targeted recheck as its way out. E and F (no change detection): the
+    provider is in **Restricted Mode**, `INCOMPATIBLE`, `RESTRICTED — Consultation Only`, with every
+    ordinary delegation through it suspended (develop and read-only, continue, retry, background),
+    not only the affected operation; the other provider is unaffected, and the state ends when the
+    conditions change. In Restricted Mode the brief adds `Control`, `Core monitoring: UNAVAILABLE`
+    and `Tool isolation: NOT GUARANTEED` under its four lines.
+  - **Consultation.** `run AGENT --consult --accept-consultation "TEXT"`: the least permissive profile,
+    no additional directory (not even Claude's settings), no render broker, no `--no-charter`, argv
+    transport only (too long: `usage_error`, never `prompt.md`), and an empty temporary working folder
+    made after the decision (taken on the caller's workspace) and removed afterwards, its leftovers
+    listed. The acceptance holds for the consultation's conversation: `continue` and `retry` carry it
+    from the parent's record (a retry of the same task that must start afresh because no usable
+    conversation id came back included) while the conditions it was given under hold (provider, executable,
+    version, build, no control now failed where it was unverified, no uncovered control fault; a
+    fault resolved since only narrows the risk); a material change needs a fresh
+    `--accept-consultation`. A new consultation needs its own acceptance. Restricted Mode follows the
+    conditions, not the conversation: once the provider recovers, a consultation's next follow-up
+    continues the same conversation under the ordinary rules (its own access, read-only after a
+    consultation; Claude's directories by the ordinary rules; assessed afresh; the agent told that
+    Restricted Mode has ended and that nothing withheld is to be done unless asked), and an ordinary
+    conversation in Restricted Mode continues only as a consultation the owner accepted
+    (`continue --accept-consultation`, the charter section delivered in that message); the result
+    records `restricted_mode_change` (`began`, `ended`). An explicit consultation request where the
+    provider is not restricted is refused. A consultation credits nothing, clears nothing and restores
+    nothing. Recorded as `consultation` in
+    the result, `invocation.json` and `runs.jsonl`; `doctor` gives `restricted_mode`.
+  - **Charter v9.** A section "Restricted Mode: consultation only", switched on and off only by an
+    opening section xagent sets (a consultation's Environment section, or "Operating conditions (set
+    by xagent)" in a follow-up), temporary, and prevailing over conflicting instructions while it
+    applies; ordinary prompts never contain it and
+    are otherwise unchanged from v8. Deploying it changes the policy baseline's charter digest
+    (`policy_review_required` until the owner reviews it and runs `policy accept`).
+  - **Corrections, each reproduced first** (`test_compat_restricted.py` on the B2.1 code: 29 tests, 27
+    failures and 13 errors counting subtests): an agy `status` object or list raised a `TypeError`
+    (now unrecognised evidence); a Codex error before any turn was reported as a failed turn (now
+    `NOT_STARTED`); a break seen under a weak identity was lost (now recorded without a build, no
+    credit, and acted on: every build of that program path and version is uncertain, and a recheck
+    can be bound to an identified build); the probe counted a name in a `#` comment, a declined
+    delete, an unknown-kind change or an ambiguous path (now only a single-path added or updated file
+    or write tool); a recheck without Git called the model (now `not_testable` without one); agy's
+    read-only clause was credited with an untracked additional directory or an unattributed change
+    (now only for `workspace_changes.monitoring.state` `no_changes`; the other states are
+    `unattributed_changes`, `agent_changes` and `incomplete`, and known gaps are checked before
+    dispatch).
+  - **Tests:** `test_compat_restricted.py`, 37 tests; `test_compat_control` (F provider-wide; a develop
+    launch whose snapshot fails); the charter version in `test_run`, `test_live_findings`,
+    `test_requirement_timing`, `test_governance_principles`. Fakes: agy `status_object`,
+    `status_list`; Codex `error_before_turn`. Full offline suite: 807 tests, 806 passed, 1 skipped
+    (the same symbolic-link test), no failures or errors, the same `ResourceWarning`.
+- **Records (D170).** R-RUN-02 (0.11.4, D163) is closed on its offline verification, by the owner's
+  decision; it is not live-verified, and its live triggering condition has still not been observed.
+- **Stage B3: the real CLIs' interface, and two corrections (D171).** The owner authorised read-only
+  queries of the real installed CLIs (versions, `codex exec --help`, `codex exec resume --help`,
+  `agy --help`, `codex login status`, `codex debug models --bundled`, `agy models`) and the candidate's
+  `doctor`, in a scratch records home, with no model call. Codex CLI 0.178.0 read as assumed
+  (`COMPATIBLE`, 2/8, `OK`, `AVAILABLE`). agy updated itself from 1.6.1 to 1.6.2 during the checks.
+  - **agy's help was not read** (functional: every Neon launch was held, nothing sent; `--accept-unverified`
+    rightly did not apply). agy prints Go's flag layout on stderr: `Usage of agy.exe:`, the options
+    directly below it with no blank line, `Available subcommands:`. The reader required `Usage:` and
+    read the indented lines after it as more usage. Help is now read for what it **declares**, not
+    its layout: an option counts on a line that begins with it, in any common declaration style
+    (`-c, --config <key=value>`, `--model=MODEL`, `--mode {a,b}`, `-p/--print`, a description on the
+    same line after any spacing or on the next line), whatever the headings, indentation, blank lines,
+    order or stream (stdout and stderr are both read). The safeguards stay: an option named only in
+    another option's description, in prose, under an "Examples" or "Removed" heading or in a removal
+    notice is not declared; the usage line must name the command (`Usage of agy-updater.exe:` is
+    another program's help); help without a usage line or without options is not a listing; a listing
+    that lacks an option holds what needs it. A help xagent cannot read reliably still gives
+    `CANNOT VERIFY` with a diagnosis that names xagent's reading. A subcommand heading is recognised
+    by its words ("Commands", "Available subcommands", "SUBCOMMANDS"), not an exact title. With it,
+    agy 1.6.2 reads `COMPATIBLE`, 0/6, `OK`, `AVAILABLE` (the baseline 1.5.32 is not promoted).
+  - **doctor's identity** (evidence attribution): doctor read the version and the health checks before
+    its first identity reading, so a build that changed in between was credited with the old build's
+    observations (seen in B3: build 1.6.2 recorded under "1.6.1"). The first reading now comes before
+    every observation doctor attributes to a build; if the build changes during the checks, doctor
+    makes them all once more and only the second pass counts; if it changes again, the result is
+    inconclusive: `CANNOT VERIFY` (never `INCOMPATIBLE`), nothing ready, coverage 0, nothing recorded
+    for either build, no break cleared. A fingerprint that cannot be taken either time is reported
+    as missing, not as a change; a weak one is compared by its metadata, as before.
+  - **Maintenance principle (the owner's, D171):** xagent depends on the operational information a
+    CLI offers and tolerates cosmetic changes of its presentation; interface availability, actual
+    behaviour and presentation are kept apart (architecture, section 10).
+  - **The owner's independent review: an indented heading (corrected, D171).** A `Removed flags:` or
+    `Examples:` heading indented by two spaces or a tab was not taken as a heading, so the options
+    under it counted as declared: a removed `--sandbox` or `--conversation`, or a `-p` named only in
+    an example, passed (reproduced: six cases). A heading of examples or removed options now closes its
+    section however it is indented; an indented one holds until a heading not deeper than itself, or a
+    declaration set shallower than itself (which cannot belong to it), so an indented "For example:" in
+    a description hides nothing after it, and a line awaited as an option's description stays one. A
+    tab counts as deeper only when it is deeper read both ways (one column, or to the next 8-column stop).
+  - **Tests and fakes:** `test_compat_real_cli.py`, 17 tests, with the recorded real help texts as
+    fixtures (`tests/fixtures/real-cli/`, no personal or machine-specific data); the fake agy prints
+    the real 1.6.2 help on stderr (and its "Fetching available models..." line there too). *Since
+    2026-12-25 agy's help text is synthetic in both places (D216).* The rename
+    test of `test_compat_review` renames `--conversation` to `--thread`, because the real help already
+    lists `--resume` (an alias). Full offline suite: 824 tests, 823 passed, 1 skipped (the same
+    symbolic-link test), no failures or errors, the same `ResourceWarning` (822 after the B3
+    corrections, plus the review's 2).
+  - **Still not observed:** agy's refusal of an option. B3 found the layout of Go's standard `flag`
+    package, whose refusal reads `flag provided but not defined: -x`, unlike the assumed
+    `Error: unknown flag: --x`: a real refusal may show only as a failed run, with no break recorded.
+- **Stage B4: targeted live validation, and four corrections (D172).** The owner authorised six model
+  submissions (C1–C3 Codex, N1–N3 Neon) with synthetic control breaks in scratch records homes, and
+  accepted the results: the compatibility design, the unpinned versions, passive validation, Restricted
+  Mode and its lifecycle (both providers consulted under a synthetic break and, after recovery, continued
+  the same native conversation from another folder). agy replaced itself with 1.6.3 before any model
+  call; the identity checks kept doctor's evidence with 1.6.2. Tokens, from the run records: Codex
+  149,189 processed and 15,999 uncached input plus output, Neon 128,372 and 71,575
+  ([report](docs/test-reports/2026-12-23-xagent-0.12.0-b4-live.md)). The corrections were made offline
+  afterwards and have not run live:
+  - **Writes outside the approved folders are reported (R-GOV-01; UD-6, the owner chose a warning).** In
+    N1, agy's `write_file` created a new file outside the workspace and xagent said nothing. After each
+    run, the agent's own successful structured file modifications (Codex: a completed `file_change`; agy:
+    a file tool whose result step succeeded) are compared with the workspace, the additional directories
+    and the system temporary folder, by where each path lies on disk (junctions, symbolic links and 8.3
+    short names resolved; folder boundaries respected). Each distinct path outside them gives an
+    `out_of_scope_write` limitation (basis `agent_actions`, with `path`) and is named in one warning; a
+    path in the temporary folder is only listed; `workspace_changes.outside_scope` records the check. An
+    otherwise successful run gives exit 10; a stronger outcome stays (N1 keeps exit 11). Not counted:
+    failed, refused or proposed modifications, commands (nothing is inferred from command text) and
+    actions missing from the record (a subagent's). It never blocks, undoes, changes compatibility,
+    suspends delegation or counts as a control failure.
+  - **Codex's file-change refusal is reported once per run (R-RUN-03).** `codex exec` cannot request a
+    file-change approval; the stream shows such a change only as `failed`, and Codex's log on stderr says
+    why ("file change approval is not supported in exec mode" for the run's thread) without naming the
+    file (C1). When that line and a failed `file_change` occur in the same run: one `permission`
+    limitation, basis `stderr`, `scope: run`, worded as a refusal by the CLI, not a person's decision.
+    Each failed change keeps `change_failed`; no change is tied to the refusal by count, order or timing;
+    only a line in Codex's log format counts (quoted text does not); command refusals stay separate.
+    Drivers' `stderr_findings` now receive the run's report (the Codex driver needs it; others ignore it).
+  - **Codex patch failures are diagnostics, not refusals.** Codex's log line `apply_patch verification
+    failed` (no `file_change` event at all, C1) becomes a warning, a `transcript.tool_errors` count and
+    a sample, never a limitation, so a task that recovered from it is not downgraded. Before, such lines
+    were cut into a generic "agent CLI wrote to stderr" warning of the last 300 characters.
+  - **Dry runs after recovery.** A consultation's `continue --dry-run` showed the consultation's plan even
+    when the provider had recovered, because a dry run does not reassess Restricted Mode. It now says so,
+    in a warning and in the brief's title ("Restricted Mode not reassessed"), and gives
+    `consultation.reassessed: false`; still no provider command and no write.
+  - **Records:** N1's one refused overwrite gave three `permission` limitations, one per evidence source
+    (transcript, `denied_actions`, stderr): refusals are counted from the actions. C1 showed one branch
+    of R-RUN-02's corrected warning live (a reply without a Requirements section); D170 is unchanged.
+  - **Tests and fakes:** `test_b4_findings.py`, 31 tests, with sanitised replays of C1 and N1
+    (`tests/fixtures/b4/`; the fakes' new `replay` scenario, `FAKE_CODEX_STDERR` for extra log lines):
+    4 failures and 23 errors before the corrections, all passing after.
+    Full offline suite: 855 tests, 854 passed, 1 skipped (the same symbolic-link test), no failures or errors, the same `ResourceWarning` (824 before, plus these 31).
+- **Corrections after the maintainer review (stage 2 of D180; D184–D188).** The
+  [maintainer review](docs/assessments/2026-12-23-infrastructure-maintainer-review.md) of part 1 found these;
+  R-RUN-09 came up while they were corrected. Each functional defect was reproduced offline before it was
+  corrected. Nothing here has run live, and neither real CLI has been seen to cause the first three:
+  - **Copies and moves by agy's file tools (R-GOV-07, D184).** Every path a file tool named counted as
+    written. A copy's source could therefore be reported as an `out_of_scope_write`, and a destination given
+    as `DestinationPath` was missed. Now a copy changes its destination and a move both ends. Where the
+    record does not say reliably where one of them wrote, `transcript.unresolved_operations` names it, a
+    warning says so, and the run's record counts as incomplete.
+  - **A continuation answered in another conversation (R-RUN-07, D185),** alike for both providers: a
+    warning, a `conversation_mismatch` limitation (a completed run gives exit 10) and the break
+    `resume:thread_kept`, which holds further continuations with that build. Before, Neon reported nothing;
+    Codex reported a warning and the break, with exit 0. For both, usage and native subagents were set
+    against the wrong conversation, and a later follow-up could go to the other one, for Neon together with
+    the owner's consultation acceptance. Now usage and subagents count in the conversation that answered, an
+    acceptance stays where it was given, `continue` from such a run is refused (exit 3) and `retry` asks for
+    the requested conversation again. New field: `requested_conversation_id`. An output that names no
+    conversation proves nothing. The targeted recheck can settle the break for both.
+  - **Where a run's steps begin in agy's transcript (R-RUN-09).** A step's text may hold characters that Python
+    also takes for line ends (U+2028, U+2029, U+0085). They shifted the position from which a continuation
+    reads its own steps, so an earlier write could count as this run's, and a subagent's step could be dropped
+    with its usage. Both readers now split at newlines only.
+  - **What the brief says (R-GOV-08, D186; R-VER-04, D174).** The monitoring statement names what is compared,
+    what is known only from the agent's own record and what is not seen. Reasons put their decisive words
+    first, because the brief shortens its lines. `doctor` shows `PARTLY AVAILABLE` where some launches are
+    held; the JSON keeps `RESTRICTED`. When a CLI's help does not establish what a launch needs, the message
+    names what could not be established, the launches concerned (`diagnosis.affected`), what remains, the
+    next check, and that `--accept-unverified` does not apply. Which launches are held is unchanged.
+  - **Small debts (R-RUN-08; R-MNT-03, D187).** Whether a request was sent no longer depends on the wording of
+    an error. A CLI whose process could not be started no longer has its own launches listed as still
+    available. The technical minimum is Python 3.12, checked at the start and named alike everywhere; 3.13.17
+    stays the tested and recommended version. Removed: an unreleased format of the help records and unused
+    definitions. The hint about a CLI's sign-in now comes from its driver.
+  - **Tests (R-TST-03, R-TST-02).** The scenario `resume_new_thread` ended in a crash by mistake. It now
+    finishes normally, and a failing turn has a scenario and a retry test of its own. Both stand-ins refuse
+    scenario names they do not know. The render test closes its pipe, so the known `ResourceWarning` is gone.
+    Two helpers of the compatibility tests no longer leave bytecode in the source tree. New:
+    `test_agy_file_operations.py` (21 tests), `test_conversation_continuity.py` (24) and eleven tests in
+    existing modules.
+  - **Documents (R-DOC-01; R-REPO-02, D188).** `architecture.md`, `governance.md`, the adapter and provider
+    references, the test plan (now all 47 test modules), and outdated comments in the code.
+  - Full offline suite: 911 tests, 910 passed, 1 skipped (the same symbolic-link test), no failures, errors
+    or warnings (855 before, plus these 56).
+- **Final corrective pass (2026-12-24; D189, D190).** An independent review of these corrections found four
+  remaining cases with synthetic input. Each was reproduced offline before it was corrected. None has been seen
+  with a real CLI, and nothing here has run live:
+  - **An unreadable transcript after a mismatch (R-RUN-07).** If the record of the conversation that answered
+    could not be read, the run ended in an internal error (exit 1) and the mismatch was lost. Now the mismatch,
+    the reply, the usage and the break stand (exit 10), and the transcript and the cache diagnostics say that
+    the record is unavailable, and why.
+  - **Where Neon's steps begin in that conversation (R-RUN-07).** Times in whole seconds let an earlier step in
+    the launch's own second count as this run's. The steps now begin at the run's own message, the only
+    `USER_INPUT` step recorded since the launch; without exactly one, the record counts as unavailable. An
+    ordinary continuation still uses the position recorded before the run.
+  - **What a mismatch shows.** The warning, the break and the skill now say that continuity cannot be confirmed,
+    not that the earlier turns or the charter were missing.
+  - **Moves (R-GOV-07).** A move whose record named only its destination counted as complete. Now both ends are
+    judged alike: the one that is named counts, the other is reported (`unresolved_operations[].unknown`), and
+    the record is incomplete.
+  - **Read-only runs (R-GOV-09, UD-19).** A successful change by the agent's own file tools in the workspace or an
+    additional directory is now a read-only finding for both providers, even where the snapshots show nothing,
+    for example in a file that Git ignores: a `governance` limitation with basis `agent_actions`, once per
+    change, which breaks the read-only control. Where file changes are not compared, it leads to Restricted Mode
+    or a hold, never to a warning alone, and the brief after the run says which. A run with a successful change
+    anywhere, or with an unresolved copy or move, earns no evidence for the read-only control, and a recheck
+    with one stays inconclusive. Develop runs are unchanged.
+  - **Tests:** `test_read_only_writes.py` (24) is new, with five more tests in `test_agy_file_operations.py` and
+    two in `test_conversation_continuity.py`. The test plan lists all 48 test modules.
+  - **Found on the way, not changed:** the render client can meet the moment in which a finished result is
+    visible but not yet readable, and then reports an error (R-RUN-10, P2). A render test can fail when many tests
+    run at once, because it also judges browser processes that have not started to work (R-TST-04, P3). Both are
+    rare or tied to load, and older than this branch. The owner put them in the backlog (D191, D192).
+  - Full offline suite: 942 tests, 941 passed, 1 skipped (the same symbolic-link test), no failures, errors or
+    warnings (911 before, plus these 31), run in parts, the two render modules by themselves. Four earlier
+    complete runs with many tests at a time had one failure each: one from R-RUN-10, three from R-TST-04.
+- **The `codex-lab` launcher (stage 4 of D180; 2026-12-24; D177, D193–D195; R-DEP-04).** The launcher for the
+  user's own Codex sessions and sign-in can now be built from the repository, in
+  [tools/codex-lab/](tools/codex-lab/README.md). It is not part of the skill, whose files are unchanged:
+  - **Taken over from the Main PC, unchanged:** the launcher's script. A launcher built from the repository with
+    the same paths differs from the installed one only in the recorded time of the build.
+  - **Corrected in the build script,** each case reproduced with the original first: a relative path gave a
+    launcher that worked in one folder only; a relative `--target` ended in an error after the launcher had been
+    written; an existing launcher was replaced without a word; a launcher built with a virtual environment's
+    Python would have stopped working with that environment; a Python without pip ended in a traceback; and two
+    builds of the same input differed. The option for another name is gone: the launcher is always `codex-lab`
+    (D195).
+  - **New:** a portable guide, rules that keep built launchers and their records out of Git, and
+    `test_codex_lab.py` (16 tests) with a stand-in for `codex.exe` (`tests/fakes/invocation_probe.py`).
+  - Tested offline only. The installed launcher was neither started nor changed. What needs the real Codex CLI is
+    in the [test plan](docs/test-plan.md), T6.
+  - Full offline suite: 958 tests, 957 passed, 1 skipped (the same symbolic-link test), no failures, errors or
+    warnings (942 before, plus these 16), run in parts like the last one. It ran before the last adjustments
+    (D195), which changed only the build script, one of its tests and its guide. After them the 16 launcher tests
+    were run again, in the working tree and from a clean checkout: all passed.
+- **The installer (stage 3 of D180; 2026-12-24; D196–D199; R-INS-01, R-OPS-03).** It is in `tools/`; the skill's
+  files are unchanged. How it works: [architecture.md](docs/architecture.md), section 12.
+  - **A failed update no longer costs the installed skill (R-INS-01).** The old installer deleted the installed
+    copy before the new one was in place. Reproduced with the released 0.11.4: with a terminal open in the skill's
+    folder it deleted all 44 files, and with the last rename refused it left no skill. Now the old copy is moved
+    aside, the new one is checked in its place, and the old one comes back, compared byte for byte, if a step
+    fails. What an interrupted run left is recognised and mended by the next run. Two installers cannot meet.
+  - **What is being installed is named (R-OPS-03).** Dry run, result and manifest give the package's version,
+    commit and release tag, and say whether it is a release, a development state or modified. This is found by
+    comparing contents, never from the version number. Everything but a release gives a warning.
+  - **One command for a computer:** `--user --setup` looks after the skill and the `codex-lab` launcher, each by
+    itself, and names what is still missing. It uses the launcher's build script as it is. A launcher that is
+    current, such as the Main PC's, is left alone; one of unknown origin is never touched.
+  - **Only what was verified is started or recommended (D199).** The first version asked the installed xagent about
+    the policy review even when it had just refused that copy, for example because its files had been changed. It
+    also recommended a launcher that it had refused. An independent review found both with synthetic input. Now
+    the installed xagent is started only after the same run has verified it; otherwise the review is `not checked`.
+    For a launcher that failed, only the remedy is named.
+  - **Known limit (R-INS-02, backlog):** an exchange of the launcher that is interrupted in a shared folder can be
+    overlooked by the next run, which then installs one in the default folder. Nothing is lost; section 12 of
+    architecture.md says how to go back.
+  - **Ordinary access rules.** The old installer moved a private temporary folder into place (Python makes such
+    folders readable for their owner, administrators and the system only), and the installed 0.11.4 still has its
+    rules. Its owner notices nothing, but other accounts could not read a skill installed in a shared project.
+    Installed files now have the rules of their folder.
+  - **Changed in the result:** `action` is `none` when the identical package is installed and in order (it used to
+    be installed again), and a failure now carries what was found, not only its message. New are `status`, `scope`,
+    `source_identity`, `package_fingerprint`, `local_changes`, `warnings`, `automatic_rollback`, `rollback`,
+    `interrupted_operation`, `readiness` and `next_steps`; `previous` also names the fingerprint and the commit.
+    The manifest keeps its schema (`xagent.install/1`) and gains two fields.
+  - **Tests:** `test_install.py` has 17 more tests; `test_install_recovery.py` (18) and
+    `test_infrastructure_setup.py` (27) are new. Tested offline only, in temporary folders. The installed skill
+    and launcher were neither used nor changed. What is left for the real computers: the
+    [test plan](docs/test-plan.md), T7.
+  - Full offline suite, before the correction of D199: 1,017 tests, 1,016 passed, 1 skipped (the same symbolic-link
+    test), no failures, errors or warnings, run in parts like the last ones. After it, the 86 tests of the installer
+    and the launcher, three of them new, were run again, in the working tree and from a clean checkout: all passed.
+    The complete suite was not repeated; its other files are unchanged.
+- **The dedicated Codex environment (stage 5 of D180; 2026-12-24; D200–D202; R-DEP-03, R-DEP-05, R-RUN-11,
+  UD-5).** The folder `.codex-cli`, which `codex-lab` and xagent's delegations share, can now be made from the
+  repository, and `doctor` can judge it. What each state means for a run:
+  [reference/agents/codex.md](src/external-agents/reference/agents/codex.md).
+  - **A standard configuration:** [examples/codex-cli/config.toml](examples/codex-cli/config.toml) has two settings,
+    the sign-in in Windows Credential Manager and the MXC sandbox, with comments. How the CLI is updated is the
+    user's matter: its update check is not in the file, and an existing value is neither checked nor mentioned.
+  - **The set-up makes what is missing.** `--user --setup` has a third component, `codex_environment`. It makes the
+    folder and its `config.toml` if they are missing and the Codex CLI is installed. An existing file is never
+    changed, also not with `--force`; what needs the user's hand is `needs attention`, with exit code 3.
+  - **Every Codex run asks for the MXC sandbox itself** (`-c windows.sandbox="mxc"`). Before, a run used whatever
+    sandbox the configuration named, or Codex's default. What a run may reach is unchanged.
+  - **No run without a usable environment.** If the folder is missing, or its `config.toml` is missing or cannot be
+    loaded by Codex, nothing is sent: exit code 6, with Health `INCOMPLETE DEPLOYMENT` or `CONFIGURATION ERROR` and
+    the remedy. Before, a run without the file went ahead, and a file that Codex refused was reported as a problem
+    with its sign-in answer. Other values of the two settings give one warning, and the run goes ahead.
+  - **`doctor codex` reports the deployment:** the program and the package store it comes from, the environment, its
+    two settings, what each run asks for, whether `codex-lab` uses the same paths, and each finding with its remedy.
+    The package store of the Main PC (in `.codex-cli`) and that of Razer (in `.codex`) are both in order.
+  - **A command that Codex never started proves nothing (R-RUN-11).** By its source, Codex can report a command that
+    had no MXC sandbox as declined. xagent took this for a refused write: in a synthetic check, such a command
+    cleared a recorded fault of the read-only boundary. Now it is a limitation of its own, `sandbox_unavailable`
+    (exit code 10), and evidence for nothing.
+  - **The live render check** takes the program, the environment and the sandbox from the same code as a run, instead
+    of fixed paths. Its cases and pass rules are unchanged. It has not been run live since.
+  - The package gains one file, `drivers/codex_environment.py` (45 files). `compat.py` changed in a few lines only.
+  - **Tests:** `test_codex_environment.py` (19) is new, with five more tests in `test_infrastructure_setup.py` and one
+    in `test_render_check.py`. The Codex stand-in now loads a configuration as the CLI's source does. Each test has
+    user folders of its own, so that `doctor` in a test cannot look at this computer's launcher. Tested offline
+    only; the live checks are in the [test plan](docs/test-plan.md), T6 and T7.
+  - Full offline suite: 1,045 tests, 1,044 passed, 1 skipped (the same symbolic-link test), no failures, errors or
+    warnings (1,020 before, plus these 25), run in parts like the earlier ones. The 230 tests of the nine modules
+    nearest to the change also passed from a fresh copy of the repository.
+  - **After the review (D203), two corrections.** A registry whose `CODEX_HOME` for Codex is missing or blank, or leads to
+    the user's `.codex` (also through a junction), is now refused before anything is written there and before Codex is
+    started: by a run (exit code 6), a recheck, `doctor codex`, the live render check and the set-up, which still
+    installs the skill. Before, the set-up wrote there and built a launcher for it, and runs went there. And the
+    set-up's working copy of `config.toml` has a unique name: the fixed one replaced and deleted a file of that name.
+    Six new tests; five of them fail with the code before. The 426 tests of the 20 modules concerned pass. The complete
+    suite was not repeated: the 1,045 above belong to the tree before these corrections, and stage 7 runs it again.
+- **Separated from the Monitor pilot (2026-12-24, before stage 6 of D180; D204, D205).** The pilot of the DCGG LP
+  Monitor is concluded. The infrastructure can be developed, tested, deployed and released without it. The skill's
+  files, the installer and the tools are unchanged: only tests depended on the Monitor.
+  - **Retired:** `tests/live/render_monitor_check.py`, and the optional Monitor case of the live render check with its
+    folder, its authorised root and its skipped result. The five mandatory cases remain. The broker may serve the
+    check's own workspace and the tracked fixture, nothing else. The pass rules lose what only that case used:
+    matching in any order, captured reference files and optional cases. Every rule against a false pass stays.
+  - **Tests:** four retired with the case, one new. `xagent render` now has to draw the tracked fixture exactly in the
+    real Edge; apart from the Monitor script, no test compared the pixels of that path, or gave it a query or several
+    images. What is no longer tested, and why: the last section of the [test plan](docs/test-plan.md).
+  - **The ignored folder `pilot/`** (536 files) was moved whole to a private archive outside Agent-Lab and verified
+    file by file. The backup of 2026-12-18 is unchanged. The rules in `.gitignore` stay, so that a restored copy is
+    never committed. `xagent.pilot.json` and `.runtime/` stay as they are.
+  - **The product boundary (D205)** is in [architecture.md](docs/architecture.md), section 1: four core
+    responsibilities, complete and verifiable without any application, and the measure for new proposals.
+  - The 331 tests of the 15 modules concerned were run, in the working tree and in a clean checkout without any Monitor
+    material: 330 passed, 1 skipped (the symbolic-link test). The complete suite, now 1,048 tests, was not run: stage 7
+    does that.
+- **Portable governance (2026-12-25, before the documentation of stage 6 of D180; D206, D207; R-GOV-03, R-GOV-10,
+  R-RUN-12, R-RUN-13).** Delegation no longer depends on one particular user's rules, and a message that may not have
+  arrived is said again.
+  - **Charter v10** is the framework that the user adopts for every agent, Claude included. Up to v9 it passed on the
+    user's CLAUDE.md. One rule is gone, the protection of the owner's ArcGIS Pro installation, which is a personal rule.
+    The other thirteen common rules, the roles, the reserved infrastructure, requirements and Restricted Mode are
+    unchanged, word for word. One clause is new: no wish for brevity, a language or a format shortens the reply
+    sections, which the monitoring reads.
+  - **The global CLAUDE.md is optional.** Before, xagent refused to delegate without it. It holds the user's own
+    instructions for Claude and is never sent to another agent. It is still watched: when it appears, changes or
+    disappears, a review is due (exit code 12, `policy_review_required`).
+  - **A file that cannot be read is never taken for an absent one (R-GOV-10):** exit code 12, `policy_unavailable`.
+    Before, a review could accept an optional source in that state, and delegation then went on; none was configured.
+  - **The skill:** Claude reads the common rules and follows them in all work under it. Section 6 is now the governance
+    review. The first one is the user's informed adoption of the framework. After a change, Claude reads the changed file
+    itself and does not rely on the open session to pick it up.
+  - **A retry after a run that could not be started (R-RUN-12)** sends the complete first message again, or in a
+    conversation the note that belongs to it. Before, it sent the bare brief, because the failed run's record did not
+    name the charter. Runs with `--no-charter` stay without it.
+  - **Restricted Mode is stated until the statement has arrived (R-RUN-12)**, at its beginning and at its end. Before, a
+    message that was never sent, or whose turn failed, counted as said. The run index has two new fields for this,
+    `dispatched` and `turn`; `restricted_mode_change` marks a repeated statement too.
+  - **A consultation is no longer asked to check the workspace (R-RUN-13)** by the notes for a retry and for a resolved
+    refusal, against its own rules. In ordinary conversations both notes are unchanged.
+  - **Unchanged:** permissions, access profiles, acceptances, usage approvals, monitoring, attribution, outcomes and exit
+    codes, the result schema and the registry.
+  - **Tests:** `test_instruction_delivery.py` (14) is new. It compares what each stand-in received with text written in
+    the test or read from the charter's file. Another new test puts a reply together from the charter's own words and
+    checks what xagent reads from it. The 848 tests of the 43 modules concerned pass. The complete suite follows with the
+    next change. Offline only: nothing is installed, and no real CLI was run.
+- **The user's shared rules (2026-12-25, D208).** A user can now add rules of their own for every agent, in one optional
+  file: `rules/papercopter-shared.md` in the Claude configuration folder. Claude Code loads it for Claude, and xagent
+  sends its text to every external agent.
+  - **What the rules can do:** narrow what the charter permits, and add obligations compatible with it. They never widen
+    a permission, reduce an obligation or override the charter, which prevails in a conflict. xagent says so to the agent
+    in front of the rules, and that the reply sections stay complete.
+  - **Delivery:** after the charter in the first message of a conversation. An open conversation is told when the rules are
+    new, changed or withdrawn, and told again as long as that message may not have arrived. A run with `--no-charter` gets
+    none.
+  - **A rule that is changed or withdrawn approves nothing.** The message says so: what was declined or waits for approval
+    is done only if the follow-up asks for it, and where the user's approval is needed, only if it also says that the user
+    has given it.
+  - **Review:** the file is a second optional source of the governance check. Only the reviewed text is sent. If the file
+    changes while a run is being prepared, nothing is sent. If it is not UTF-8 text, delegation stops (exit code 12,
+    `policy_unavailable`). Files that it imports are watched, but never sent. Claude shows the user a new or changed text,
+    and asks, before accepting it.
+  - **Records:** `versions.shared_rules` in the results, and `shared_rules` in the run index: a digest of the rules in
+    force, not their text.
+  - **Unchanged:** without the file, every message is what it was before. Monitoring, attribution, outcomes, exit codes and
+    Restricted Mode do not depend on it. xagent delivers the rules; it does not interpret or enforce them. Neither the
+    installer nor xagent makes or changes the file.
+  - **Tests:** `test_shared_rules.py` (21) is new. It compares what each stand-in received with text written in the test,
+    and gives both the same series of actions and replies with and without rules. Of 14 deliberate mistakes in copies of
+    the code, it notices 13; `test_instruction_delivery.py` notices the other.
+  - **The complete offline suite** on the final candidate, both changes together: 1,084 tests in 54 modules, 1,083
+    passed, 1 skipped (a symbolic-link test). Run in parts: 52 modules in processes of their own, 12 at a time, then the
+    two render modules by themselves. Nothing is installed, and no real CLI was run.
+- **A change of what is shared needs a review (2026-12-25, D210; R-GOV-11).** The governance check compared the path and
+  the text of each policy file with the last review, but not the mark in `config/policy.json` that makes a file shared.
+  With only the mark changed, a file that was reviewed as private would have been sent to the external agents without a
+  review, or the shared rules would no longer have been sent. No version of the skill has made such a change.
+  - **The check now compares the mark too**, which the current state and the reviewed baseline already record.
+    `policy status` lists the file as `now shared` or `no longer shared`; if its text changed as well, both are listed.
+    Delegation is held until the review (exit code 12), and Claude shows the user the text of a file that is now shared
+    before accepting it.
+  - **Unchanged:** nothing further is read, fingerprinted or stored. A configuration that did not change, an optional file
+    that is absent, a file that is added or removed, an older review and the withdrawal of the shared rules are handled as
+    before.
+  - **Tests:** a new test with five cases in `test_shared_rules.py`. Four of them fail without the correction; the fifth
+    is the control. The 219 tests concerned pass: ten complete modules, and the parts of two more that test the gates and
+    Restricted Mode. The complete suite follows with the release candidate. Offline only.
+- **Documentation, name and licence (2026-12-25, D211–D217).** No function changes.
+  - **README:** it describes PaperCopter 0.12.0 for users: requirements, getting started with or without Claude's help,
+    configuration, use, safety and limits, updating. Its part about 0.11.4 is retired. What stood only there has moved to
+    the deployment guide, the test plan, `docs/architecture.md`, `docs/pilot-closure.md` and `CLAUDE.md`.
+  - **[Deployment guide](docs/deployment.md):** new. Installation, the Codex environment and `codex-lab`, the governance
+    review, updating, recovery, removal and troubleshooting, for users and for Claude Code sessions that help them.
+  - **Templates:** `examples/claude/` has two optional ones, for a personal `CLAUDE.md` and for shared rules. Neither a clone
+    nor the installer makes them active.
+  - **Name:** PaperCopter in the help texts of xagent, the installer and `verify_install.py`, in the message that names the
+    set-up, in the registry's note on Codex and in the skill's description, where mentioning PaperCopter is no request for
+    an agent. The note on rendering that agents get no longer names DCGG. Technical names stay.
+  - **Licence:** MIT ([LICENSE](LICENSE)). The recorded Codex help texts keep Apache-2.0, with licence and notice beside
+    them. The help text of Google's `agy` in the test data is now synthetic: names, values and layout as observed,
+    descriptions of our own (R-REPO-03).
+  - **`CLAUDE.md` of the repository:** it begins by telling a session that helps a user apart from one that maintains
+    PaperCopter, and sends the first to the deployment guide.
+  - **Validation plan:** the deployment rehearsal from the public address comes before the first formal release
+    ([test plan](docs/test-plan.md)).
+  - **Tests:** no function changed, so the complete suite (1,085 tests) was not repeated; it follows with the release
+    candidate. The 405 tests of the 17 modules that the changed texts concern were run: 404 passed, 1 skipped. One render
+    test had first ended with an error at its own read of a file (R-TST-04). The guide's commands and statements were tried
+    in temporary folders, with stand-ins for both CLIs. Nothing was installed, and no real CLI was started.
+    After the change of agy's help text, 455 tests of 24 modules that read it or start the stand-in for agy were run: all
+    passed.
+- **The release candidate, verified offline (2026-12-25, D218).** No program file changes.
+  - **Tests:** the complete suite from clean checkouts, once in parts and once in one process. Each time 1,085 tests, 1,084
+    passed, 1 skipped (the same symbolic-link test), no failures, errors or warnings. No real CLI was run, and nothing was
+    installed.
+  - **Hygiene review** before the publication: three status passages that would be wrong on `main` are corrected.
+  - **How the complete suite is run** is settled in the [test plan](docs/test-plan.md#t1-offline-tests).
+  - Values to compare, open checks and limits: [report](docs/test-reports/2026-12-25-papercopter-0.12.0-candidate.md).
+
 ## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`, pushed with `main` on 2026-12-21; installed and regression-tested on Razer on 2026-12-22 (D167))
 
 The three planned items of the maintenance cycle that followed the Razer V0–V4 validation, each

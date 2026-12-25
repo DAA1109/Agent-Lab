@@ -1,4 +1,4 @@
-# Agent-Lab .gitignore
+# PaperCopter .gitignore
 # Keep runtime records, temporary files and anything secret out of version control.
 
 # --- Runtime records -------------------------------------------------------
@@ -32,11 +32,16 @@ desktop.ini
 .DS_Store
 
 # --- Claude Code: personal, machine-local settings -------------------------
-# (Agent-Lab has had no project settings file since Phase 4D: the skill and its exact adapter rule
+# (This repository has had no project settings file since Phase 4D: the skill and its exact adapter rule
 # are granted at user level. A project settings file added later would be versioned.)
 .claude/settings.local.json
 # A skill copy made by tools/install.py --project is never versioned; its source is src/external-agents.
 .claude/skills/
+
+# --- codex-lab: built launchers and their machine-specific records ----------
+# (Normally built outside the repository; see tools/codex-lab/README.md.)
+/tools/codex-lab/**/*.exe
+/tools/codex-lab/**/*.deployment.json
 
 # --- Credentials and secrets -----------------------------------------------
 .env
@@ -55,9 +60,9 @@ tokens.json
 id_rsa*
 id_ed25519*
 
-# --- Software projects built through DCGG ---------------------------------
-# They live in their own repositories (%USERPROFILE%\DCGG-Projects\). What remains of the DCGG LP
-# Monitor pilot (its evidence) stays here locally, never in this repository. The supplied package is
-# kept only in the external backup; the rule below stops a copy from being committed.
+# --- Software projects built with PaperCopter ------------------------------
+# They live in repositories of their own. The material of the DCGG LP Monitor pilot and the supplied
+# package are kept in private archives outside this repository (D204). These rules stop a restored
+# copy from being committed.
 /pilot/
 /DCGG-LP.zip

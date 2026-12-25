@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .common import IS_WINDOWS, XagentError, expand_env_vars
 
@@ -462,12 +462,21 @@ class _InterruptCatcher:
             signal.signal(signum, handler)
 
 
+class StartFailed(XagentError):
+    """The agent CLI's process could not be created, so nothing was sent. A type of its own, because the
+    dispatch state and the diagnosis depend on it, not on the message's wording (R-RUN-08)."""
+
+    def __init__(self, kind: str, reason: Exception | str) -> None:
+        super().__init__(kind, f"could not start the agent CLI: {reason}")
+
+
 def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
                 spare: tuple[str, list[str]] | None = None, *,
                 input_bytes: bytes | None = None, env: dict[str, str] | None = None,
                 stdout_path: Path | None = None, stderr_path: Path | None = None,
                 stdout_times_path: Path | None = None,
-                interrupt: threading.Event | None = None) -> ProcResult:
+                interrupt: threading.Event | None = None,
+                on_start: Callable[[int], None] | None = None) -> ProcResult:
     """Start the agent CLI directly (no shell) and wait, with a hard time limit.
 
     input_bytes, if given, is written to the CLI's stdin, which is then closed (otherwise
@@ -478,6 +487,9 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
     its own background processes named in the registry (spare), for example agy's
     self-updater. After a timeout or an interruption (Ctrl+C, Ctrl+Break, or the
     interrupt event) everything is ended, and the output received so far is kept.
+
+    on_start, if given, is called with the process id once the CLI has started (0.12.0: the
+    request counts as dispatched from then on); a failure in it is a warning, never the run's.
     """
     warnings: list[str] = []
     job: _WinJob | None = None
@@ -500,11 +512,11 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
     except FileNotFoundError as exc:
         if job:
             job.close()
-        raise XagentError("cli_not_found", f"could not start the agent CLI: {exc}") from exc
+        raise StartFailed("cli_not_found", exc) from exc
     except OSError as exc:
         if job:
             job.close()
-        raise XagentError("agent_cli_error", f"could not start the agent CLI: {exc}") from exc
+        raise StartFailed("agent_cli_error", exc) from exc
     if job is not None:
         try:
             job.assign(proc.pid)
@@ -517,6 +529,11 @@ def run_process(argv: list[str], cwd: Path, hard_timeout_s: float,
     err_rec = _Recorder(proc.stderr, stderr_path)
     out_rec.start()
     err_rec.start()
+    if on_start is not None:
+        try:
+            on_start(proc.pid)
+        except Exception as exc:  # a note to the operator must never stop the run
+            warnings.append(f"the start notice could not be given: {type(exc).__name__}: {exc}")
     feed_problems: list[str] = []
     if input_bytes is not None:
         threading.Thread(target=_feed, args=(proc.stdin, input_bytes, feed_problems), daemon=True).start()

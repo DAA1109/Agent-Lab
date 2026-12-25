@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
-from tests.helpers import ROOT, Sandbox
+from tests.helpers import ROOT, SCRIPTS, Sandbox
 
 
 def same_path(a, b) -> bool:
@@ -70,6 +74,42 @@ class ValidationTests(unittest.TestCase):
         sb = Sandbox(self, git=False)
         r = sb.run("x", env_extra={"XAGENT_REGISTRY": str(sb.dir / "none.json")})
         self.assertEqual((r.code, r.data["error"]["kind"]), (3, "registry_invalid"))
+
+
+class PythonVersionTests(unittest.TestCase):
+    """The minimum Python version (R-MNT-03) states what the code needs, not what was tested. The real main() runs
+    in a process of its own with only the reported version replaced: no other interpreter is involved, so nothing
+    here says that xagent works on one."""
+
+    def main_under(self, *version: int) -> subprocess.CompletedProcess:
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); from xagent_lib.cli import main; "
+                  f"sys.version_info = {(*version, 'final', 0)!r}; sys.exit(main(['no-such-command']))")
+        return subprocess.run([sys.executable, "-I", "-B", "-c", script, str(SCRIPTS)], capture_output=True,
+                              text=True, encoding="utf-8", timeout=60)
+
+    def test_an_older_python_is_refused_before_anything_else(self):
+        for version in ((3, 10, 14), (3, 11, 9)):
+            with self.subTest(version=version):
+                r = self.main_under(*version)
+                self.assertEqual((r.returncode, r.stdout), (1, ""))
+                self.assertIn("needs Python 3.12 or later", r.stderr)
+                self.assertIn(f"this is Python {version[0]}.{version[1]}", r.stderr)
+                self.assertIn("tested and recommended: 3.13", r.stderr)
+
+    def test_the_minimum_and_later_versions_go_on(self):
+        for version in ((3, 12, 0), (3, 13, 17), (3, 14, 0)):
+            with self.subTest(version=version):
+                r = self.main_under(*version)
+                # Past the check: what is refused is the unknown command.
+                self.assertEqual((r.returncode, r.stderr), (2, ""))
+                self.assertEqual(json.loads(r.stdout)["error"]["kind"], "usage_error")
+
+    def test_the_package_names_the_same_minimum_everywhere(self):
+        skill = SCRIPTS.parent
+        for name in ("scripts/xagent.py", "scripts/xagent_lib/__init__.py", "reference/adapter.md"):
+            with self.subTest(file=name):
+                text = (skill / name).read_text(encoding="utf-8")
+                self.assertEqual(set(re.findall(r"Python\s+(3\.\d+)\s+or\s+later", text)), {"3.12"})
 
 
 class RegistryPolicyTests(unittest.TestCase):

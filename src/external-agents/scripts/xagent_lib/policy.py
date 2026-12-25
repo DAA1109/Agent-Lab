@@ -1,16 +1,19 @@
 """Governance consistency check and standing data authorisations.
 
-Consistency check. The user's global CLAUDE.md is the authoritative source of the common
-operating rules; the operating charter only communicates them to external agents. Before
-every external-agent run or continuation the adapter computes SHA-256 digests of the policy
-sources (by default the global CLAUDE.md, the files it imports with Claude Code's @path syntax,
-and any extra sources in config/policy.json) and of the charter, and compares them with the
-baseline that Claude recorded after its last consistency review. Unchanged: the run proceeds,
-with no model call and nothing sent anywhere. Changed or without a baseline: the run is refused
-(exit 12, policy_review_required) until Claude has reviewed the charter and integration
-instructions and recorded a new baseline with `xagent policy accept --review-note ...`. A source
-that is missing or unreadable is reported (exit 12, policy_unavailable); a baseline is never
-accepted automatically. The check is local and deterministic: no watcher, no network.
+Consistency check. The operating charter is the framework the user has adopted for every agent.
+The user may add two files: the global CLAUDE.md, with instructions for Claude, which is never
+transmitted, and the shared rules, whose text goes to every external agent with the charter
+(D208). Before every external-agent run or continuation the adapter computes SHA-256 digests of
+the charter and of these policy sources (config/policy.json; with the files they import with
+Claude Code's @path syntax), and compares them with the baseline that Claude recorded after the
+last review. Unchanged: the run proceeds, with no model call and nothing sent anywhere. Changed
+or without a baseline: the run is refused (exit 12, policy_review_required) until Claude has
+made the review of SKILL.md, section 6, and recorded a new baseline with `xagent policy accept
+--review-note ...`. A source that is not required may be absent; one that appears or disappears
+is a change (D206). A required source that is missing, and any source that cannot be read, is
+reported (exit 12, policy_unavailable); a baseline is never accepted automatically. A file that
+is now shared, or no longer, is a change even if its text is the same (D210). The check is local
+and deterministic: no watcher, no network.
 
 Data authorisations. The user may grant standing authorisations for AI providers to process
 specified projects, directories, datasets or categories of data. They are recorded with the
@@ -99,11 +102,13 @@ def _key(path: str) -> str:
 
 
 def current_state(cfg: dict, charter_path: Path = CHARTER_FILE) -> tuple[dict, list[str]]:
-    """Digests of the policy sources and the charter, and problems with required ones."""
+    """Digests of the policy sources and the charter, and the problems: a required file that is missing, and any
+    file that cannot be read (never taken for an absent one, R-GOV-10)."""
     sources: list[dict] = []
     problems: list[str] = []
     queue = [(expand_source(s["path"]), str(s.get("role") or "policy source"), s.get("required", True) is not False,
               None, 0) for s in cfg["sources"]]
+    shared = {_key(str(expand_source(s["path"]))) for s in cfg["sources"] if s.get("shared") is True}
     seen: set[str] = set()
     while queue:
         path, role, required, parent, depth = queue.pop(0)
@@ -112,9 +117,13 @@ def current_state(cfg: dict, charter_path: Path = CHARTER_FILE) -> tuple[dict, l
         seen.add(_key(str(path)))
         data, problem = read_source(path)
         entry: dict = {"path": str(path), "role": role, "imported_from": parent, "required": required}
+        if _key(str(path)) in shared:
+            entry["shared"] = True
+            if data is not None and rules_text(data) is None:
+                data, problem = None, "unreadable (not UTF-8 text)"
         if data is None:
             entry["problem"] = problem
-            if required:
+            if required or problem != "missing":
                 problems.append(f"{path} ({role}): {problem}")
         else:
             entry.update({"sha256": sha256_bytes(data), "bytes": len(data)})
@@ -136,6 +145,28 @@ def current_state(cfg: dict, charter_path: Path = CHARTER_FILE) -> tuple[dict, l
     return state, problems
 
 
+def rules_text(data: bytes) -> str | None:
+    """The shared rules as text ("" for a file without any), or None when it is not UTF-8 text."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    return None if "\x00" in text else text.strip()
+
+
+def shared_rules(result: dict) -> str:
+    """The user's shared rules, exactly as this check found them ("": none). Nothing else is ever sent: a file that
+    has changed since the check stops the run."""
+    for entry in result["state"]["sources"]:
+        if entry.get("shared") and entry.get("sha256"):
+            data, _ = read_source(Path(entry["path"]))
+            if data is None or sha256_bytes(data) != entry["sha256"]:
+                raise XagentError("policy_review_required", f"{entry['path']} changed while this run was prepared: "
+                                                            "nothing was sent. Run the command again.")
+            return rules_text(data) or ""
+    return ""
+
+
 def policy_dir(home: Path) -> Path:
     return home / "policy"
 
@@ -154,26 +185,30 @@ def load_baseline(home: Path) -> dict | None:
     return data
 
 
-def _digests(state: dict) -> dict[str, tuple[str, str | None]]:
-    items = {_key(s["path"]): (s["path"], s.get("sha256")) for s in state.get("sources") or []}
+def _digests(state: dict) -> dict[str, tuple[str, str | None, bool]]:
+    """By file: its path, its digest, and whether its text goes to the external agents."""
+    items = {_key(s["path"]): (s["path"], s.get("sha256"), s.get("shared") is True) for s in state.get("sources") or []}
     charter = state.get("charter")
     if charter:
         # Keyed by role, not path: an installed copy of the skill with the reviewed charter text
         # is consistent; any change to the text is not.
-        items["charter"] = (charter["path"], charter.get("sha256"))
+        items["charter"] = (charter["path"], charter.get("sha256"), False)
     return items
 
 
 def compare(state: dict, baseline: dict) -> list[dict]:
+    """What differs from the reviewed state. A file that was, or is, not there has no digest. A review of private
+    instructions releases nothing: a file that is now shared, or no longer, is a change of its own."""
     now, then = _digests(state), _digests(baseline)
     changes = []
-    for key, (path, digest) in now.items():
-        if key not in then:
-            changes.append({"path": path, "change": "added"})
-        elif then[key][1] != digest:
-            changes.append({"path": path, "change": "modified", "reviewed_sha256": then[key][1],
-                            "current_sha256": digest})
-    changes += [{"path": path, "change": "removed"} for key, (path, _) in then.items() if key not in now]
+    for key, (path, *_) in {**then, **now}.items():
+        (_, current, shared), (_, reviewed, was_shared) = (side.get(key, (path, None, False)) for side in (now, then))
+        if current != reviewed:
+            changes.append({"path": path, "change": "added"} if reviewed is None else
+                           {"path": path, "change": "removed"} if current is None else
+                           {"path": path, "change": "modified", "reviewed_sha256": reviewed, "current_sha256": current})
+        if shared != was_shared and current and reviewed:
+            changes.append({"path": path, "change": "now shared" if shared else "no longer shared"})
     return changes
 
 
@@ -204,11 +239,11 @@ def require_consistent(home: Path) -> dict:
     result = check(home)
     if result["status"] == "consistent":
         return result
-    how = ("Review whether the operating charter or the integration instructions need updating "
-           "(`xagent policy status` shows the differences), make the changes within your authority, "
-           "record the review with `xagent policy accept --review-note \"...\"`, then rerun this command.")
+    how = ("Make the governance review of SKILL.md, section 6 (`xagent policy status` shows the differences; a "
+           "first review needs the user's adoption of the framework), record it with `xagent policy accept "
+           "--review-note \"...\"`, then rerun this command.")
     if result["status"] == "unavailable":
-        raise XagentError("policy_unavailable", "a required policy file is unavailable: "
+        raise XagentError("policy_unavailable", "a policy file is unavailable: "
                           + "; ".join(result["problems"])
                           + ". External delegation is paused; report the problem to the user.")
     if result["status"] == "no_baseline":
@@ -253,8 +288,8 @@ def accept(home: Path, note: str, charter_path: Path = CHARTER_FILE) -> dict:
     cfg = load_policy_config()
     state, problems = current_state(cfg, charter_path)
     if problems:
-        raise XagentError("policy_unavailable", "cannot record a baseline while a required policy file "
-                          "is unavailable: " + "; ".join(problems))
+        raise XagentError("policy_unavailable", "cannot record a baseline while a policy file is "
+                          "unavailable: " + "; ".join(problems))
     previous = load_baseline(home)
     if previous is not None and not compare(state, previous):
         return {"status": "already_consistent", "baseline_reviewed_at": previous.get("reviewed_at")}

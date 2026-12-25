@@ -20,11 +20,30 @@ setting.
 > - **2026-12-22 (D167):** 0.11.4 was published (2026-12-21; the repository is public by the owner's
 >   decision) and regression-tested on Razer
 >   ([report](../test-reports/2026-12-22-xagent-0.11.4-razer-regression.md)). R-RUN-01 and R-TST-01 are
->   resolved; R-RUN-02 is verified offline only. M1-E and R-VAL-01 are partly done, and R-DOC-01 partly
+>   resolved; R-RUN-02 is verified offline only (*2026-12-23, D170: closed on that offline verification by the
+  >   owner's decision; not live-verified*). M1-E and R-VAL-01 are partly done, and R-DOC-01 partly
 >   resolved. Razer's historical evidence report has checked the V0–V3 statements marked [REP-R]
 >   against Razer's primary records ([Razer V0–V4 record](../test-reports/2026-12-20-razer-v0-v4.md),
 >   section 12). Eight statements of this assessment or the record were corrected; dated notes mark
 >   each correction here (section 11). No other finding, proposal or decision below changes.
+> - **2026-12-23 (D172):** after xagent 0.12.0's Stage B4 live validation
+>   ([report](../test-reports/2026-12-23-xagent-0.12.0-b4-live.md)), R-GOV-01 and R-RUN-03 are corrected
+>   offline in the uncommitted 0.12.0 candidate, and UD-6 is settled by the owner (a warning, TEMP
+>   informational). Neither correction is installed or verified live after the change. R-RUN-02 gained
+>   live evidence for one branch of its warning (B4 C1); D170's closure is unchanged.
+> - **2026-12-23, after the [maintainer review](2026-12-23-infrastructure-maintainer-review.md)
+>   (D173–D183):** UD-1 to UD-4 are settled, and UD-9 except for Razer's Codex layout. UD-5, UD-7, UD-8,
+>   UD-10 and UD-12 stay open. For 0.12.0 the owner's nine stages (D180) replace the programme of
+>   section 8. R-VER-02 is resolved in the candidate; R-VER-01 closes with its release. Later findings
+>   are registered in the maintainer review, section 9.
+> - **2026-12-24 (D200–D202):** UD-5 is decided, in part differently from the recommendation here: MXC is
+>   required and asked for by each run, `keyring` is recommended, and the update check is left alone.
+>   R-DEP-03 and the technical part of R-DEP-05 are implemented in the 0.12.0 candidate, offline only.
+> - **2026-12-24 (D204):** the Monitor pilot is concluded, and the Monitor is no part of this programme. R-RUN-05 and
+>   R-RUN-06 are left to its development, and so is what section 8.6 and section 10 defer until the Monitor. Of
+>   R-ACC-03 only the live display is the Monitor's; R-ACC-02 stays an open question of accounting (UD-8).
+> - **2026-12-25 (D206):** UD-12 is decided, and R-GOV-03 is resolved in the 0.12.0 candidate: the charter contains no
+>   machine-specific rule any more.
 >
 > This is a consolidated, sanitised version of the review as written. The original is kept locally in
 > `.runtime/evidence/2026-12-21-main-pc-engineering-review/original/`. Changes from it: references to the
@@ -479,7 +498,7 @@ would justify B's helper for that step only.
 |---|---|---|---|---|---|
 | P0-01 Start before Python 3.13 | **Revise** | A pre-Python script adds an execution-policy dependency for two or three commands; Install Manager behaviour is unverified | A guide section with native commands only: detect the launcher type, check `py -3.13`, install branches for python.org and the Install Manager; keep the exact pin | Disposable profile: no launcher, only 3.14, 3.13 present, both; the resolved interpreter printed; the default `py` unchanged; no global site-packages change | Installing Python; choosing the installer; any change of default |
 | P0-02 Global policy and first review | **Accept with modification** | The code already handles every listed state; a neutral example policy risks a vacuous review | A guide section; an explicit "no placeholder policy" rule; check the unit tests cover the five states and add only missing ones; a checklist, no example `CLAUDE.md` [DEC] | Disposable config root: missing, unreadable, imported, custom, changed after acceptance; no automatic acceptance; real home untouched | Writing the policy; the review; `policy accept --review-note` |
-| P0-03 Isolated Codex environment | **Accept with modification** | Without runtime verification a correct set-up can drift silently; "check the effective backend" belongs in `doctor`, not a setup helper | A version-labelled `examples/codex-cli/config.toml` and a guide procedure; `doctor codex` reads `CODEX_HOME/config.toml` (never `auth.json` or `secrets/`): the three keys, the resolved home, binary and store. Optional per-run `-c windows.sandbox="mxc"` [DEC] | Fixtures: missing file, missing key, wrong value, unknown key, valid with trust sections; a signed-out dedicated home beside a signed-in default reports `not_signed_in`; default home unchanged | Creating or editing `config.toml`; signing in; credential-store changes |
+| P0-03 Isolated Codex environment | **Accept with modification** | Without runtime verification a correct set-up can drift silently; "check the effective backend" belongs in `doctor`, not a setup helper | A version-labelled `examples/codex-cli/config.toml` and a guide procedure; `doctor codex` reads `CODEX_HOME/config.toml` (never `auth.json` or `secrets/`): the three keys, the resolved home, binary and store. Optional per-run `-c windows.sandbox="mxc"` [DEC]. *2026-12-24 (D200, D201): two keys, the update check not being one of them; the per-run request is part of every run; the set-up makes a missing `config.toml`* | Fixtures: missing file, missing key, wrong value, unknown key, valid with trust sections; a signed-out dedicated home beside a signed-in default reports `not_signed_in`; default home unchanged | Creating or editing `config.toml`; signing in; credential-store changes |
 | P0-04 The repository owns `codex-lab` | **Revise** | The proposal plans a new C# launcher or a review of Razer's unseen one; a complete, documented Main PC implementation exists; a compiler dependency is avoidable | Bring the Main PC template, build script and README into `tools/codex-lab/`, without account paths, built with the target's `py -3.13`; no binaries in Git; xagent's remediation names the guide and a launcher-independent one-off sign-in with process-scoped `CODEX_HOME`; compare Razer's C# if transferred [DEC] | Build from a clean checkout in a disposable profile; argument matrix in PowerShell, cmd and Git Bash; TUI and Ctrl+C by hand; xagent works with the launcher absent | Building and installing; signing in; removing an existing launcher |
 
 A risk in the P0-04 alternative: pip's vendored `distlib` is an internal API that can change between pip
@@ -563,43 +582,49 @@ repository; Degrades: completes with avoidable risk or manual discovery) and **r
 wrong decision is possible with a weak signal; Medium: a signal is missing or wrong but the evidence exists
 elsewhere; Low).
 
+*2026-12-24 (D191):* the priorities in this register keep these criteria. New findings are graded by the owner's
+scale in [architecture.md](../architecture.md), section 1, which also says what the backlog is.
+
 ### 6.2 Summary register
 
-| ID | Title | Class | Priority | Deploy | Runtime | Status (2026-12-21) | 2026-12-22 (D167) |
+| ID | Title | Class | Priority | Deploy | Runtime | Status (2026-12-21) | Status from 2026-12-22 (D167); later updates carry their own date |
 |---|---|---|---|---|---|---|---|
-| R-DEP-01 | Python 3.13 cannot be bootstrapped from the repository | Deployment prerequisite gap | **P0** | Blocker | — | Open | Open. The default `py` on Razer is still 3.14.3; the regression used `py -3.13` throughout |
-| R-DEP-02 | No first-install governance procedure | Deployment gap / documentation | **P0** | Blocker | — | Open | Open. On Razer a refusal for a missing source was not observed; fail-closed rests on the source |
-| R-DEP-03 | Dedicated `.codex-cli`: no template, no verification | Deployment gap + diagnostic deficiency | **P0** | Blocker | Medium | Open | Open. Razer's three keys dated (20:13:27), unchanged since |
-| R-DEP-04 | `codex-lab` outside the repository; xagent points to it | Deployment gap / architectural | **P0** | Blocker | Low | Open | Open |
+| R-DEP-01 | Python 3.13 cannot be bootstrapped from the repository | Deployment prerequisite gap | **P0** | Blocker | — | Open | Open. The default `py` on Razer is still 3.14.3; the regression used `py -3.13` throughout *2026-12-23 (D178): 3.13 stays for 0.12.0; the guide is stage 6 of D180* *2026-12-25 (D214): the README and the [deployment guide](../deployment.md) say how to get and check Python 3.13. Open until the rehearsal ([test plan](../test-plan.md), T7)* |
+| R-DEP-02 | No first-install governance procedure | Deployment gap / documentation | **P0** | Blocker | — | Open | Open. On Razer a refusal for a missing source was not observed; fail-closed rests on the source *2026-12-23 (D179): a general `CLAUDE.md` template joins the guide; stage 6 of D180* *2026-12-25 (D206, D214): the framework needs no file of the user's; the README and the deployment guide describe the first review, and two templates are optional. Open until T7 and T8* |
+| R-DEP-03 | Dedicated `.codex-cli`: no template, no verification | Deployment gap + diagnostic deficiency | **P0** | Blocker | Medium | Open | Open. Razer's three keys dated (20:13:27), unchanged since *2026-12-23 (D179): a documented settings example; stage 5 of D180; UD-5 open* *2026-12-24 (D200, D201): implemented in the candidate: the standard configuration, the set-up, the checks before a run and in `doctor`. Offline only; open until the live checks ([test plan](../test-plan.md), T6 and T7)* |
+| R-DEP-04 | `codex-lab` outside the repository; xagent points to it | Deployment gap / architectural | **P0** | Blocker | Low | Open | Open *2026-12-23 (D177): the Main PC launcher is the starting point and the name stays; stage 4 of D180* *2026-12-24 (D194): source, build script and README are in `tools/codex-lab/`, tested offline. Open until the live validation on Razer and the Main PC; a first sign-in stays unverified until UD-10 is decided ([test plan](../test-plan.md), T6; D195)* |
 | R-RUN-01 | Backticked requirement tags lose their meaning, including the pause | Confirmed defect | **P1** | — | High | **Corrected in the 0.11.4 candidate** (D162); released and installed on the Main PC (D166) | **Resolved:** released (D166); verified live on Razer, both providers: a backticked current blocker gave exit 11 (D167) |
-| R-TST-01 | Live render check passes without its reference data | Confirmed defect (test) | **P1** | — | (release integrity) | **Corrected in the 0.11.4 candidate** (D164); released in 0.11.4 (D166); Razer regression pending | **Resolved:** passed live on Razer with the Monitor case skipped, as on the Main PC with it run. The hard-coded Codex path stays with R-DEP-05 |
-| R-DEP-05 | Codex install side effects and package-store layout undocumented | Deployment gap / governance | **P1** | Degrades | Low | Open | Open. On Razer the render check's path worked through the junction into the desktop app's store |
-| R-RUN-02 | "No requirement" warning when only future requirements exist | Confirmed defect (wording) | P2 | — | Medium | **Corrected in the 0.11.4 candidate** (D163); released and installed on the Main PC (D166) | Released (D166); verified offline on both machines. The live condition did not occur; accepting the offline coverage or planning a live observation is the user's decision |
-| R-RUN-03 | A refused Codex file change looks like `change_failed` | Provider-native + diagnostic | P2 | — | Medium | Open | Open. X2's stderr exists on Razer (no longer a prerequisite to obtain) |
+| R-TST-01 | Live render check passes without its reference data | Confirmed defect (test) | **P1** | — | (release integrity) | **Corrected in the 0.11.4 candidate** (D164); released in 0.11.4 (D166); Razer regression pending | **Resolved:** passed live on Razer with the Monitor case skipped, as on the Main PC with it run. The hard-coded Codex path stays with R-DEP-05 *2026-12-24 (D201): removed; the check has not been run live since* *2026-12-24 (D204): the optional Monitor case is retired; the five mandatory cases and every rule against a false pass stay* |
+| R-DEP-05 | Codex install side effects and package-store layout undocumented | Deployment gap / governance | **P1** | Degrades | Low | Open | Open. On Razer the render check's path worked through the junction into the desktop app's store *2026-12-23 (D176): now also covers the store that owns the Codex program (from R-VER-02); stages 5 and 6 of D180* *2026-12-24 (D201): `doctor` and the set-up name the program and its store, and the fixed path is gone; offline only. The installation guidance is stage 6* *2026-12-25 (D214): the guidance on installing and updating the CLI is in the deployment guide. Open until the live checks (T6)* |
+| R-RUN-02 | "No requirement" warning when only future requirements exist | Confirmed defect (wording) | P2 | — | Medium | **Corrected in the 0.11.4 candidate** (D163); released and installed on the Main PC (D166) | Released (D166); verified offline on both machines. The live condition did not occur; accepting the offline coverage or planning a live observation is the user's decision. *2026-12-23 (D170): closed by the owner's acceptance of the offline verification; not live-verified, the live condition still unobserved*. *2026-12-23 (D172): B4 C1 showed one other branch live (denied actions, a reply without a Requirements section); the future-only branch is still unobserved* |
+| R-RUN-03 | A refused Codex file change looks like `change_failed` | Provider-native + diagnostic | P2 | — | Medium | Open | Open. X2's stderr exists on Razer (no longer a prerequisite to obtain). *2026-12-23 (D172): reproduced live in B4 C1 (Codex 0.178.0); corrected offline in the 0.12.0 candidate (uncommitted): one confirmed refusal at run level, per-file `change_failed` kept; not installed, not re-run live* *Committed in `5a06856` (2026-12-23)* |
 | R-RUN-04 | Exit 10 routine; reasons not categorised; recurring interpreter warning unexplained | Observability / suspected defect | P2 | — | Low | Open | Open. Supported for V3 by primary evidence; did not occur in the regression |
-| R-GOV-01 | Writes outside the approved roots are not reported | Governance / observability | P2 | — | Medium | Open | Open |
+| R-GOV-01 | Writes outside the approved roots are not reported | Governance / observability | P2 | — | Medium | Open | Open. *2026-12-23 (D172): observed live in B4 N1 (agy 1.6.3 created a file outside; xagent was silent); corrected offline in the 0.12.0 candidate (uncommitted) as UD-6 decided: `out_of_scope_write`, a warning, exit 10; not installed, not re-run live* *Committed in `5a06856` (2026-12-23); file copies: R-GOV-07, maintainer review* *Copies and moves corrected offline (2026-12-23, D184)* |
 | R-GOV-02 | Claude analyst outside xagent's controls in peer assignments | Governance | P2 | — | Medium | Open | Open |
-| R-VER-01 | Registry baselines lag installed CLIs; no promotion procedure | Validation gap | P2 | Degrades | Low | Open | Open. The regression adds evidence for 0.179.0 and 1.6.1; agy check 4 was exercised on Razer (N4); no promotion |
-| R-VER-02 | No binary identity check or record | Observability | P2 | — | Low | Open | Open |
-| R-INS-01 | Installer update can leave no installed skill | Confirmed defect | P2 | Degrades | — | Open; the 0.11.4 update worked around it with a verified backup (D166) | Open. Razer's update also used a verified backup first |
+| R-VER-01 | Registry baselines lag installed CLIs; no promotion procedure | Validation gap | P2 | Degrades | Low | Open | Open. The regression adds evidence for 0.179.0 and 1.6.1; agy check 4 was exercised on Razer (N4); no promotion *2026-12-23 (D176): superseded by D168; closes with the 0.12.0 release* |
+| R-VER-02 | No binary identity check or record | Observability | P2 | — | Low | Open | Open *2026-12-23 (D176): **resolved** in the 0.12.0 candidate for identity and attribution; the owning store moves to R-DEP-05* |
+| R-INS-01 | Installer update can leave no installed skill | Confirmed defect | P2 | Degrades | — | Open; the 0.11.4 update worked around it with a verified backup (D166) | Open. Razer's update also used a verified backup first *2026-12-23: stage 3 of D180* *2026-12-24 (D197): corrected in the 0.12.0 candidate, tested offline only* |
 | R-ACC-02 | Claude cache creation and coordination overhead: no convention | Accounting design | P2 | — | Low | Open (user decision) | Open (user decision) |
-| R-VAL-01 | Safety paths untested on Razer | Validation coverage gap | P2 | — | — | Open | Partly addressed: the requirement channel ran end to end on Razer, once per provider; the other paths remain |
+| R-VAL-01 | Safety paths untested on Razer | Validation coverage gap | P2 | — | — | Open | Partly addressed: the requirement channel ran end to end on Razer, once per provider; the other paths remain *2026-12-23: the next regression is stage 8 of D180* |
 | R-ACC-01 | Known accounting exclusions not discoverable | Documentation | P3 | — | Low | Open (D144, D149 stand) | Open. X4's and X5's usage unavailable, not zero; X5 estimated from its cache diagnostics |
-| R-ACC-03 | No mid-run usage reading; ad hoc tooling duplicates the readers | Operational | P3 | — | — | Deferred to the Monitor | Deferred |
-| R-RUN-05 | Background process exit versus result exit (display) | By design → Monitor requirement | P3 | — | — | Monitor | Monitor |
-| R-RUN-06 | Elapsed time includes idle time (display) | By design → Monitor requirement | P3 | — | — | Monitor | Monitor. Supported for V3 by primary evidence |
-| R-GOV-03 | Charter contains a machine-specific rule | Governance / architectural | P3 | Degrades | — | Open (UD-12) | Open (UD-12) |
+| R-ACC-03 | No mid-run usage reading; ad hoc tooling duplicates the readers | Operational | P3 | — | — | Deferred to the Monitor | Deferred *2026-12-24 (D204): a live display is the Monitor's matter; a read-only usage command stays an idea for the backlog* |
+| R-RUN-05 | Background process exit versus result exit (display) | By design → Monitor requirement | P3 | — | — | Monitor | Monitor *2026-12-24 (D204): outside the infrastructure programme* |
+| R-RUN-06 | Elapsed time includes idle time (display) | By design → Monitor requirement | P3 | — | — | Monitor | Monitor. Supported for V3 by primary evidence *2026-12-24 (D204): outside the infrastructure programme* |
+| R-GOV-03 | Charter contains a machine-specific rule | Governance / architectural | P3 | Degrades | — | Open (UD-12) | Open (UD-12) *2026-12-25 (D206): **resolved** in the 0.12.0 candidate* |
 | R-GOV-04 | Sandbox tool availability not in the Environment notes | Documentation | P3 | — | Low | Open | Open. Supported by primary evidence (MSYS, `py` alias) |
-| R-GOV-05 | Neon terminal network: documentation not updated; TLS failure unexplained | Provider-native / validation gap | P3 | — | Low | Open | Open. Corrected: the failing client was PowerShell/.NET, not pip |
+| R-GOV-05 | Neon terminal network: documentation not updated; TLS failure unexplained | Provider-native / validation gap | P3 | — | Low | Open | Open. Corrected: the failing client was PowerShell/.NET, not pip *2026-12-23: the documentation is up to date, the registry note included; the cause of the TLS failure is still not known* |
 | R-GOV-06 | agy traverse-only ACL entries: accumulation unknown | Provider-native | P3 | — | — | Accepted (D120); check open | Accepted (D120); three entries on Razer from V2 and V3; accumulation still unknown |
-| R-TST-02 | Symlink skip, ResourceWarning, test bytecode | Test hygiene | P3 | — | — | Open | Open. Corrected: the bytecode came from the agents' own test runs, not the offline suite |
+| R-TST-02 | Symlink skip, ResourceWarning, test bytecode | Test hygiene | P3 | — | — | Open | Open. Corrected: the bytecode came from the agents' own test runs, not the offline suite *2026-12-23 (maintainer review, 6.2): the warning comes from one test that leaves a pipe open; the skipped test is accepted* *2026-12-23, corrective batch: **corrected**; the warning is gone. Two helpers of the later 0.12.0 tests also left bytecode in the source folders; corrected too* |
 | R-OPS-01 | Delivery and brief workflow defects | Workflow | P3 | — | — | Open | Open. The V3 hash list on Razer also starts with a byte-order mark |
-| R-OPS-02 | The update procedure's process check is too broad | Documentation | P3 | — | — | Open | Open |
-| R-DOC-01 | Stale or inconsistent documentation | Documentation | P3 | — | — | Open | Partly resolved (D167): the README's decision range and report indexes, and the numbering of `pilot-closure.md` §5. Open: `install.py:5` and `codex.md`, which a documentation-only change cannot touch |
+| R-OPS-02 | The update procedure's process check is too broad | Documentation | P3 | — | — | Open | Open *2026-12-25 (D214): **resolved**: the procedure with that check is retired; the deployment guide asks only that no agent is working* |
+| R-DOC-01 | Stale or inconsistent documentation | Documentation | P3 | — | — | Open | Partly resolved (D167): the README's decision range and report indexes, and the numbering of `pilot-closure.md` §5. Open: `install.py:5` and `codex.md`, which a documentation-only change cannot touch *2026-12-23: extended by the maintainer review, 7.3; partly corrected the same day, the rest follows the corrective batch* *2026-12-23, after the corrective batch: **corrected**, `install.py:5` and `codex.md` included; README's own updates follow at the release* *2026-12-25 (D214): the README describes 0.12.0, and its part about 0.11.4 is retired; **resolved*** |
 | R-REPO-01 | Untracked private review folder inside the working tree | Operational risk | P3 | — | — | **Resolved** by the consolidation (D165) | Resolved (D165) |
 
 P0 4 · P1 3 · P2 10 · P3 13: thirty findings. 27 relate to consultation items (some merged, some in
 part); R-GOV-02, R-ACC-03 and R-REPO-01 have no counterpart; R-INS-01 and R-ACC-02 materially extend one.
+
+*2026-12-23:* findings made after this register are in the [maintainer review](2026-12-23-infrastructure-maintainer-review.md),
+section 9.
 
 ### 6.3 Detailed entries
 
@@ -630,6 +655,8 @@ a placeholder is not acceptable; add only the missing policy-state unit tests. A
 example `CLAUDE.md` (not recommended: the user owns policy content); a size heuristic (arbitrary).
 Acceptance: a rehearsal reaches `consistent` only after a real review; no test writes a baseline in the
 real home. Decision: UD-4.
+*2026-12-23 (D179):* the owner chose a general, editable template beside the guide. It must plainly
+require personal review and completion, and the first review and acceptance stay as described here.
 
 **R-DEP-03 · Dedicated `.codex-cli`: no template, no verification** (P0 · Blocker · Medium). Evidence:
 on Razer the dedicated home was signed out while the default one was signed in; configuration and
@@ -648,6 +675,12 @@ not cover human sessions) [DEC]. Risk: key names change across versions, so tie 
 to `validated_cli_versions`. Acceptance: offline fixtures (missing file, missing key, wrong value, unknown
 key, valid with trust entries); a live `doctor codex` on the Main PC shows the three keys; default home
 unchanged; signed-out dedicated beside signed-in default reports `not_signed_in`. Decision: UD-5.
+*2026-12-24 (D200, D201):* implemented, with four differences from the remedy above. The set-up makes a missing
+folder or `config.toml` itself; an existing file is only reported on. The update check is not looked at. A file
+that does not name MXC does not fail, because each run asks for MXC itself; a missing or unusable file stops a
+delegation. The example is not tied to `validated_cli_versions`, which no longer decide anything (D176): it names
+the version it was tested with, and Codex itself says whether it can load a file. The offline part of the
+acceptance is done; the live part is in the [test plan](../test-plan.md), T6.
 
 **R-DEP-04 · `codex-lab` outside the repository; xagent points to it** (P0 · Blocker · Low). Evidence: the
 Main PC launcher folder (template, build script, deployment record, README) [OBS-M]; Razer's C#
@@ -662,6 +695,12 @@ adopt Razer's C# launcher once its source is transferred, or C# compiled with th
 compiler; both avoid pip's internal `distlib` but add a compiler dependency [DEC]. Acceptance: clean
 build in a disposable profile; argument matrix in three shells; TUI and Ctrl+C by hand; `doctor codex` OK
 with the launcher absent; removal without touching the shared home or credentials. Decision: UD-2.
+*2026-12-23 (D177):* the Main PC implementation and the name `codex-lab` stay. The launcher is the
+standard procedure for the first sign-in, so the launcher-independent sign-in proposed above is not
+adopted, nor is a second implementation. xagent keeps starting Codex without the launcher (D73).
+*2026-12-24 (D194):* implemented in `tools/codex-lab/`. Of the acceptance above, a build from a clean copy of
+the sources, the argument matrix in three shells and Ctrl+C are done offline, with a stand-in for Codex. The
+rest needs the real CLI or another computer and is listed in the [test plan](../test-plan.md), T6 (D195).
 
 **R-DEP-05 · Codex install side effects and package-store layout undocumented** (P1 · Degrades · Low).
 Evidence: the Main PC junction chain into the dedicated store, no default store, `codex` not on `PATH`
@@ -674,6 +713,15 @@ store, verified on a disposable profile; restore `PATH`; record the resolved pat
 reports the owning store. Alternative: accept either layout and only report it (adequate for Razer's
 role). The live render check's fixed Codex path belongs here too. Decision: whether Razer keeps its
 layout.
+*2026-12-23 (D180):* stage 5 identifies the Codex program in use and its owning store, adds the matching
+`doctor` and environment diagnostics, and takes the fixed path out of the live render check, using the
+existing trusted configuration. Stage 6 documents the installation and its known side effects, `PATH`,
+the difference between where the program is stored and the dedicated CLI configuration home, and the
+relevant layout differences between the Main PC and Razer in a portable form. The storage layout need not
+be identical on every machine; the dedicated `.codex-cli` stays an architectural requirement. UD-5 decides
+how strict the checks are.
+*2026-12-24 (D201):* the technical part is implemented, offline only. Both known layouts are accepted and named;
+a store that cannot be identified is reported as that. The guidance follows in stage 6.
 
 **R-RUN-01 · Backticked requirement tags** (P1 · High) — **corrected in the 0.11.4 candidate (D162)**.
 Evidence: N5 [REP-R]; the V4 briefs' workaround [OBS-R]. Source and consequence: section 4.4, R1.
@@ -693,14 +741,21 @@ Codex path from the registry. The candidate does all but the last (left with R-D
 live on the Main PC ([report](../test-reports/2026-12-21-xagent-0.11.4-render-check.md)). *2026-12-22:* on
 Razer, without `pilot/`, the check passed with the five mandatory cases and the Monitor case reported as
 skipped ([report](../test-reports/2026-12-22-xagent-0.11.4-razer-regression.md), section 6). **Resolved**
-(D167); the Codex path stays with R-DEP-05.
+(D167); the Codex path stays with R-DEP-05. *2026-12-24 (D201):* that path now comes from the registry, through
+the same code as a run.
 
 **R-RUN-02 · The denial warning's text** (P2 · Medium) — **corrected in the 0.11.4 candidate (D163)**.
 The review recommended naming the count of future items and saying none is current, and rejected
 suppressing the warning (a current need may be mis-tagged as future). *2026-12-22:* released in 0.11.4
 (D166); its 22 offline tests pass on both machines. The live condition (a permission limitation with no
 current requirement) did not occur in Razer's regression and was not manufactured, so the corrected text
-has not been observed live. Whether to accept the offline coverage is the user's decision.
+has not been observed live. Whether to accept the offline coverage is the user's decision. *2026-12-23 (D170):* the
+owner accepted it; R-RUN-02 is closed as verified offline, not live-verified. *2026-12-23 (D172):* in
+xagent 0.12.0's B4 C1 (Codex 0.178.0) the corrected warning appeared live in one of its four branches:
+permission limitations and a reply with no Requirements section gave "denied or blocked actions were
+detected but the reply has no Requirements section, so xagent could read no requirement". The branches
+for no reply, only future requirements (the condition of the original finding) and none reported remain
+verified offline only. D170 stands.
 
 **R-RUN-03 · A refused Codex file change looks like `change_failed`** (P2 · Medium). Evidence: X2 [REP-R].
 Source: `codex_events.py:298-302`; documented in `codex.md`. Consequence: no `permission` limitation, no
@@ -712,7 +767,14 @@ mixed stream (ordinary failure, refusal, declined command) classified distinctly
 live reproduction or transfer X2's records. *2026-12-22:* the first step is met on Razer: X2's stderr
 holds "file change approval is not supported in exec mode", followed by "approval request failed", at
 the same milliseconds as the two failed items [PRI-R] (Razer record section 12.6, no. 5). The choice of
-remedy, and whether to transfer X2's records, remain the user's.
+remedy, and whether to transfer X2's records, remain the user's. *2026-12-23 (D172):* reproduced live on
+the Main PC in B4 C1 (Codex 0.178.0): a file change outside the workspace failed in the stream, and stderr
+held the same two lines, naming the run's thread but no file; an ordinary patch failure left no
+`file_change` at all, only "apply_patch verification failed" on stderr; a shell write was refused by the
+sandbox without an approval request. The owner chose the run-level remedy: when the log line and a failed
+file change occur in the same run, one confirmed refusal is reported for the run; each failed change keeps
+`change_failed`; no attribution by count, order or timing; the patch failure is a warning. Corrected
+offline in the uncommitted 0.12.0 candidate, with a replay of C1; not re-run live.
 
 **R-RUN-04 · Exit 10 routine** (P2 · Low). Evidence: V3 4/4, V4 4/4. Source: `runner.py:339-354`, `:878`.
 Consequence: warning fatigue; a Monitor showing uniform 10. Root cause: the exit code combines
@@ -728,7 +790,14 @@ mention it. Remedy [REC]: from structured events, add an `out_of_scope_write` li
 any path outside the workspace and additional folders; report TEMP writes as informational; document that
 terminal writes cannot be attributed. Alternatives: treat them as needs input, exit 11 (stronger, possibly
 noisy) [DEC]; profile snapshots (too costly). Risk: path normalisation (junctions, 8.3 names). Acceptance:
-replayed transcripts with inside, outside and TEMP writes. Decision: UD-6.
+replayed transcripts with inside, outside and TEMP writes. Decision: UD-6. *2026-12-23 (D172):*
+observed live in xagent 0.12.0's B4 N1: agy 1.6.3's `write_file` created a new file outside the
+workspace (its transcript shows it succeeding), then the overwrite of an existing file there was refused;
+xagent reported the refusal (exit 11) and nothing about the creation. The owner approved the warning
+(UD-6). Corrected offline in the uncommitted 0.12.0 candidate as recommended, from the agent's own
+successful structured modifications, with junctions and 8.3 names resolved; replayed on N1 (exit 11
+kept, the creation reported) and on synthetic inside, outside, TEMP, denied and command writes. Terminal
+writes remain unattributed. Not re-run live.
 
 **R-GOV-02 · Claude analyst outside xagent's controls** (P2 · Medium). Evidence: V4 [OBS-R]. Source:
 `patterns.md:26-33` (two-party only); `neon.md:71`. Consequence: unequal conditions; unreliable comparison
@@ -744,17 +813,25 @@ version management. Remedy [REC]: the sequence of section 4.3; promotion by a te
 registry commit; record which checks each version passed. Alternative: pin versions on the Main PC [DEC].
 Decision: UD-9. *2026-12-22:* agy check 4 was exercised on Razer with 1.6.1 (N4) [PRI-R]. With the
 0.11.4 regression, that is evidence for the decision, not a promotion (section 4.3).
+*2026-12-23 (D176):* superseded. Since D168 each build is assessed as it is used, and versions are no
+longer promoted.
 
 **R-VER-02 · No binary identity check or record** (P2 · Low). Source: `process.py:43-48`; `codex.py:350`.
 Consequence: a binary replaced under the same version, or from an unexpected store, goes unnoticed.
 Remedy [REC]: `doctor` reports the resolved path, owning store, size, time and optionally SHA-256; each
 run records them in `invocation.json`; warn on change. Alternative: signature verification (heavier).
+*2026-12-23 (D176):* resolved in the 0.12.0 candidate (D168–D171). The maintainer review, section 5.4,
+compares the result with this remedy; the owning store moves to R-DEP-05.
 
 **R-INS-01 · Installer update can leave no installed skill** (P2 · Degrades). Source: `install.py:172-178`
 [SRC]. Consequence: a rename failure (antivirus, an open handle) leaves no skill; recovery is a re-run.
 Remedy [REC]: rename the old copy to a backup beside the target (not under `skills/`, where it would load
 as a second skill), move the staged copy in, delete the backup only on success, restore it on failure.
 Acceptance: an injected rename failure leaves the previous version installed and verifiable.
+*2026-12-24 (D197):* corrected in the 0.12.0 candidate as proposed here. Reproduced first with the released
+0.11.4 and its own installer, in a temporary folder: an open terminal in the skill's folder cost all 44 files, a
+refused last rename left no skill. After the same two failures the new installer leaves 0.11.4 byte for byte.
+How it works: [architecture.md](../architecture.md), section 12.
 
 **R-ACC-02 · Claude cache creation and coordination overhead** (P2 · Low). Evidence: section 4.6
 [OBS-M, re-computed]. Root cause: H3 was defined for external agents; Claude's role was not. Remedy
@@ -839,7 +916,18 @@ All remain sound; the refinements are to their implementation:
 Recommended: option 1 for this cycle; revisit option 2 if a third machine brings different protected
 installations.
 
+*2026-12-25 (D206):* the owner decided on a portable product, which none of the three options gives by itself. The
+charter is the same for every user and contains no personal rule. What protects one user's computer belongs to that
+user's own rules. *The same day (D208):* rules for every agent have a file of their own, the user's shared rules. It is
+close to option 2: local, outside Git and part of the reviewed baseline. It lies in the Claude configuration folder
+instead, where Claude Code reads it too.
+
 ## 8. Proposed development programme [REC; awaiting the user]
+
+*2026-12-23 (D180):* for 0.12.0 the owner's nine stages replace the order proposed here; the status
+column shows how the two correspond. Part 1 of 0.12.0, the compatibility check at each launch, was
+developed first, on the owner's design decisions (D168). It took up most of the general version
+management (D103) that the scope below leaves out.
 
 Conventions: one topic per branch; the offline suite on every commit; a deployment record committed
 apart from the source change; decisions from D162 on; annotated release tags; push only on approval.
@@ -851,12 +939,12 @@ mid-run usage readings, general version management (D103), G2 and O-1 (D160).
 
 | Phase | Content | Version | Testing | Closure | Status |
 |---|---|---|---|---|---|
-| M1-0 Decisions | Section 10; relocate the review folder (R-REPO-01) | — | — | Decisions recorded | UD-11 settled (D165); others open |
+| M1-0 Decisions | Section 10; relocate the review folder (R-REPO-01) | — | — | Decisions recorded | UD-11 settled (D165); others open *2026-12-23: also settled: UD-1 to UD-4, UD-6 and UD-9, the last except for Razer's layout (D172, D176–D180)* |
 | M1-A Signal and test correctness | R-RUN-01, R-RUN-02, R-TST-01, R-DOC-01 | 0.11.4 | Offline suite and new tests; the live render check once on the Main PC | New tests and the full suite pass; installed on the Main PC and verified by fingerprint; `policy status` `consistent` with the charter unchanged | **Candidate committed** without R-DOC-01 (D162–D164); live render check done. **Released and installed on the Main PC** (D166): fingerprint verified, `policy status` consistent, charter unchanged. R-DOC-01 deferred by the user. *2026-12-22:* regression-tested on Razer; R-DOC-01 partly resolved (D167) |
-| M1-B Deployment contract | Guide; `examples/codex-cli/`; `tools/codex-lab/`; driver health checks; remediation text; R-INS-01; R-OPS-02; README §12/§13; `architecture.md` §12 | 0.12.0 | Offline fixtures; launcher argument matrix; live `doctor` on the Main PC (no model call) | All four P0s pass the fresh-profile rehearsal; Main PC upgraded with a working backup | Not started |
-| M1-C Observability | R-GOV-01, R-RUN-03, R-RUN-04, R-GOV-04 | 0.13.0 or 0.12.x | Replay fixtures; one authorised live disposable test per provider | Out-of-scope writes reported; reasons grouped | Not started |
-| M1-D Compatibility baselines | R-VER-01: agy 1.6.1 (Main PC), Codex 0.179.0 if adopted | Registry commit only | The registry's checks, live with authorisation | A test report per version; registry diff limited to the version lists | Not started |
-| M1-E Release validation | The Razer regression, with R-VAL-01 and R-GOV-06 | — | Live, on Razer | Each path observed once and recorded | **Partly done** (2026-12-22, D167): 0.11.4 synchronised, backed up, installed and verified on Razer; offline suite; the corrected render check; the backticked current blocker with a continuation, per provider. Not run: the rest of section 8.5 ([report](../test-reports/2026-12-22-xagent-0.11.4-razer-regression.md), section 10) |
+| M1-B Deployment contract | Guide; `examples/codex-cli/`; `tools/codex-lab/`; driver health checks; remediation text; R-INS-01; R-OPS-02; README §12/§13; `architecture.md` §12 | 0.12.0 | Offline fixtures; launcher argument matrix; live `doctor` on the Main PC (no model call) | All four P0s pass the fresh-profile rehearsal; Main PC upgraded with a working backup | Not started *2026-12-23: stages 3 to 6 of D180. The rehearsal named under closure depends on UD-10* *2026-12-24: begun with `tools/codex-lab/` (stage 4 first, D193, D194); then the installer with the unified set-up (stage 3, D196–D198)* |
+| M1-C Observability | R-GOV-01, R-RUN-03, R-RUN-04, R-GOV-04 | 0.13.0 or 0.12.x | Replay fixtures; one authorised live disposable test per provider | Out-of-scope writes reported; reasons grouped | *2026-12-23 (D172):* R-GOV-01 and R-RUN-03 corrected offline in the uncommitted 0.12.0 candidate, from B4's live runs (one per provider) replayed; R-RUN-04 and R-GOV-04 not started *Committed in `5a06856` (2026-12-23). R-RUN-04 and R-GOV-04 are outside D180 and stay deferred* |
+| M1-D Compatibility baselines | R-VER-01: agy 1.6.1 (Main PC), Codex 0.179.0 if adopted | Registry commit only | The registry's checks, live with authorisation | A test report per version; registry diff limited to the version lists | Not started *2026-12-23: lapsed, superseded by D168 (D176)* |
+| M1-E Release validation | The Razer regression, with R-VAL-01 and R-GOV-06 | — | Live, on Razer | Each path observed once and recorded | **Partly done** (2026-12-22, D167): 0.11.4 synchronised, backed up, installed and verified on Razer; offline suite; the corrected render check; the backticked current blocker with a continuation, per provider. Not run: the rest of section 8.5 ([report](../test-reports/2026-12-22-xagent-0.11.4-razer-regression.md), section 10) *2026-12-23: for 0.12.0, stage 8 of D180* |
 
 **Sequencing.** M1-A first: its defects affect every run on both machines, it needs no decisions, and it
 makes later tests trustworthy (the deployment contract keeps its P0 priority; only the sequence changed
@@ -866,7 +954,8 @@ R-RUN-02; the `doctor` additions. **Apart:** registry promotions (D57 practice);
 triggers a re-review everywhere); the launcher source import.
 
 **8.4 Main PC deployment and recovery.** Before each update: confirm no xagent run is active; copy the
-installed skill to a dated backup **outside** `~/.claude/skills/` (manual, until R-INS-01 is fixed); run
+installed skill to a dated backup **outside** `~/.claude/skills/` (manual, until R-INS-01 is fixed;
+*2026-12-24: it is in the candidate, whose installer needs no such copy, D197*); run
 `verify_install.py` against the current tag. Then a dry run, the installation, verification against the
 new tag's fingerprint, `policy status` and both `doctor` checks. Rollback: the README §12 worktree
 procedure or the backup. Record the update in the machine notes.
@@ -910,25 +999,28 @@ stated in the changelog as a correction); 0.12.0 for the `doctor` additions, exa
 
 | No. | Decision | Options | Recommendation | Status |
 |---|---|---|---|---|
-| UD-1 | Sequence | Correctness release before the deployment contract / the reverse / together | A then B, drafting B in parallel | The 0.11.4 items came first (D162–D164); the rest open |
-| UD-2 | Canonical `codex-lab` | Main PC Python template / Razer C# / new | Main PC template; review the C# source if transferred | Open |
-| UD-3 | Python pin | Keep `py -3.13` exactly / plan 3.14 | Keep for this cycle | Open |
-| UD-4 | Example global policy | None / a neutral skeleton | None; a checklist in the guide | Open |
-| UD-5 | `doctor codex` strictness; per-run MXC flag | Fail or warn per key; add or omit the flag | Fail on MXC and keyring, warn on update checks; flag optional | Open |
-| UD-6 | Out-of-scope writes | Warning (10) / stop (11) | Warning, with TEMP informational | Open |
+| UD-1 | Sequence | Correctness release before the deployment contract / the reverse / together | A then B, drafting B in parallel | The 0.11.4 items came first (D162–D164). **Settled** for 0.12.0 by D180 |
+| UD-2 | Canonical `codex-lab` | Main PC Python template / Razer C# / new | Main PC template; review the C# source if transferred | **Settled** (D177): the Main PC launcher, name unchanged |
+| UD-3 | Python pin | Keep `py -3.13` exactly / plan 3.14 | Keep for this cycle | **Settled** (D178): 3.13 for 0.12.0; 3.14 untested |
+| UD-4 | Example global policy | None / a neutral skeleton | None; a checklist in the guide | **Settled** (D179): a general template beside the guide |
+| UD-5 | `doctor codex` strictness; per-run MXC flag | Fail or warn per key; add or omit the flag | Fail on MXC and keyring, warn on update checks; flag optional | **Settled** (D200), differently: MXC required and asked for by every run, a different file only reported; `keyring` a warning; the update check left alone |
+| UD-6 | Out-of-scope writes | Warning (10) / stop (11) | Warning, with TEMP informational | **Settled** (D172): the warning, TEMP informational |
 | UD-7 | Claude analyst in peer assignments | Equal-provisioning pattern / declared asymmetry / exclude | Equal-provisioning pattern | Open |
 | UD-8 | Accounting conventions | How Claude's cache creation counts; overhead as its own line; re-open D149 or not | Report cache creation separately; overhead as its own line; keep D149 | Open |
-| UD-9 | CLI versions | Authorise live checks; Main PC pinning; Razer layout | Authorise agy 1.6.1 promotion; decide pinning after the identity checks | Open |
-| UD-10 | Fresh-machine environment | New local account / Windows Sandbox / VM | Windows Sandbox if available, else a local account (both need approval) | Open |
+| UD-9 | CLI versions | Authorise live checks; Main PC pinning; Razer layout | Authorise agy 1.6.1 promotion; decide pinning after the identity checks | **Settled** (D168, D176): no pinning, no promotion; Razer's layout stays open with R-DEP-05. *2026-12-24 (D201): accepted, like the Main PC's* |
+| UD-10 | Fresh-machine environment | New local account / Windows Sandbox / VM | Windows Sandbox if available, else a local account (both need approval) | Open. *2026-12-23 (D180):* decided after the deployment development, together with the release criteria |
 | UD-11 | Review folder location | Move out of the repository / local exclude | Move out | **Settled** (D165): consolidated, preserved locally, removed |
-| UD-12 | Machine-specific charter content | Options 1–3 (section 7.3) | Option 1 for now | Open |
+| UD-12 | Machine-specific charter content | Options 1–3 (section 7.3) | Option 1 for now | **Settled** (2026-12-25, D206), differently: the charter contains none |
+
+*2026-12-23:* UD-13 to UD-18 and their outcome are in the [maintainer review](2026-12-23-infrastructure-maintainer-review.md),
+section 12.
 
 **Deferred:** the DCGG LP Monitor (after M1-A, the `doctor` part of M1-B and UD-8); mid-run usage
 readings (D152(6), with the Monitor); general CLI version management (D103); the charter split (with a
 third machine); request-level accounting for Codex (D149's future consideration; only if exclusions
 approach thresholds); G2 and O-1 (D160); a matched Neon TLS/DNS test (on recurrence); enforced isolation
 between analysts (only if an assignment needs non-procedural separation); launcher `--strict-config`
-alignment (with UD-5).
+alignment (with UD-5; *2026-12-24: not part of D200, the launcher stays as it is*).
 
 ## 11. Corrections and differences from the original review
 
@@ -960,6 +1052,12 @@ alignment (with UD-5).
   - whether the V3 later-turn `show` was approved by hand is unknown (section 4.8);
   - R-TST-02's bytecode came from the agents' test runs (section 6.3).
 - **Status added on 2026-12-22 (D167):** the register's last column, sections 6.3, 6.4 and 8.
+- **Status added on 2026-12-23 (D170, D172):** R-RUN-02's closure (D170) and its B4 evidence; R-RUN-03,
+  R-GOV-01, M1-C and UD-6 after B4 (D172).
+- **Status added on 2026-12-23 (D173–D183),** after the maintainer review: UD-1 to UD-4 and UD-9;
+  R-VER-01, R-VER-02 and the deployment findings; how section 8 corresponds to D180.
+- **Status added on 2026-12-23 (D184–D188),** after the corrective batch: R-GOV-01, R-GOV-05, R-TST-02 and
+  R-DOC-01, in the register (6.2).
 
 ## Appendix A: V4 accounting re-computation [OBS-M]
 

@@ -1,15 +1,17 @@
 # Governance rules for external-agent collaboration
 
-The user's global CLAUDE.md is the authoritative source of the common operating rules. This file
-states how Claude applies the user's organisational principles when it works with external agents.
-The operating charter (`config/charter.md`) passes the same rules to the agents.
+The operating charter (`config/charter.md`) is the framework the user has adopted for all agents: the
+common rules, which bind Claude too, and the division of responsibilities. This file states how Claude
+applies it when it works with external agents. The user may add two files of their own. The global
+CLAUDE.md holds their instructions for Claude; they apply to Claude as well, and are never sent to another
+agent. The shared rules hold their own rules for every agent, Claude included (section 7).
 
 ## 1. Unified operational permissions
 
-- One framework for all agents: the global CLAUDE.md, the applicable project instructions and the
-  user's explicit instructions. All agents have equivalent operational permissions for ordinary
-  authorised production and development work, in the shared workspace, with their own judgement,
-  native tools and native subagents.
+- One framework for all agents: the common rules, the user's shared rules, the applicable project
+  instructions and the user's explicit instructions. All agents have equivalent operational permissions
+  for ordinary authorised production and development work, in the shared workspace, with their own
+  judgement, native tools and native subagents.
 - A restriction on an external agent is justified only if (a) it would apply to Claude in the same
   circumstances, (b) it is one of the user's organisational allocations, or (c) it is a technical limit
   of the agent's provider. Label (c) as a provider limit; never turn it into organisational policy.
@@ -62,7 +64,7 @@ their implications.
   specific exposure. Raw data stays read-only; nothing goes to other services, remote repositories or
   third-party APIs without approval.
 - Credentials and secrets: contents only with the user's explicit approval. Protected environments:
-  as the global CLAUDE.md says.
+  as the user's shared rules and own instructions say.
 - No extra approval is needed merely because an authorised task is delegated to another authorised
   provider whose use the authorisation covers. Provider account settings are not changed.
 
@@ -76,12 +78,29 @@ relate, alternatives and trade-offs, what was verified, the limitations, the eff
 environment and the decisions the user must make. This gives Claude no unconditional right to
 override another agent's technical conclusions.
 
-## 7. Consistency with the user's policy
+## 7. Governance review
 
-Before every invocation the adapter compares the global CLAUDE.md (with its imports) and the charter
-with the last reviewed baseline. A change stops external delegation until Claude has reviewed whether
-the charter or the skill must change and recorded the review (`policy accept --review-note`).
-Changes go into the skill's source and are reinstalled, never edited in an installed copy; a
-reinstall under `~/.claude/` needs the user's approval. A
-missing or unreadable policy file is reported to the user. A change is never accepted only because it
-was detected, and the user's CLAUDE.md is never edited by this mechanism.
+Before every invocation the adapter compares the charter and the user's two files (the global CLAUDE.md
+and the shared rules, if there are any, with their imports) with the last reviewed baseline. Without a
+baseline, or after a change, external delegation stops until Claude has made the review of SKILL.md,
+section 6, and recorded it (`policy accept --review-note`). The first review is the user's informed
+adoption of the framework: Claude explains what it settles and does not adopt it for the user. A file that
+appears or disappears is a change like any other, and so is one that is now shared, or no longer, with the
+same text; one that cannot be read, or a missing import, is reported to the user. Changes of the skill go
+into its source and are reinstalled, never edited in an installed copy; a reinstall under `~/.claude/`
+needs the user's approval. A change is never accepted only because it was detected, and neither of the
+user's files is ever created or edited by this mechanism.
+
+**The shared rules** (`rules/papercopter-shared.md` in the Claude configuration folder) may narrow what the
+charter permits and add obligations compatible with it. They may not widen a permission, reduce an
+obligation or override the charter: in a conflict the charter prevails, with everything it settles about
+responsibilities, approvals, requirements and escalation, the reply sections the monitoring relies on, and
+Restricted Mode. Wishes about brevity, language or format are met in the deliverable and in what Claude
+tells the user.
+
+- xagent sends the reviewed text, and only that: never the files it imports. Accepting new or changed rules,
+  or a file that is now shared, therefore releases the text to the external agents' providers.
+- They are instructions. xagent neither interprets nor enforces them; it notices a breach only where it
+  already observes the same thing for the charter, such as a write outside the authorised folders.
+- Withdrawing or changing a rule approves nothing. A follow-up that asks for an action which needs the
+  user's approval says that the user has given it.

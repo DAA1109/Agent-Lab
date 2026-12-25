@@ -4,13 +4,16 @@ Each test gets a Sandbox: a temporary folder holding the run records (XAGENT_HOM
 a test registry whose "neon" agent is the fake agy (and, with codex=True, whose "codex"
 agent is the real registry entry with the fake Codex CLI as its executable), a workspace
 that is a fresh Git repository, and a synthetic Claude configuration folder (CLAUDE_CONFIG_DIR) with its
-own CLAUDE.md and a reviewed policy baseline. Nothing outside the temporary folder is
-touched, the user's real CLAUDE.md is never read, and no real agent CLI is started.
+own CLAUDE.md and a reviewed policy baseline. With codex=True, the two user folders (LOCALAPPDATA, USERPROFILE)
+are inside it too, because xagent looks there for the codex-lab launcher and the default .codex. Nothing outside
+the temporary folder is touched, the user's real CLAUDE.md is never read, and no real agent CLI is started.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import io
 import json
 import os
 import shutil
@@ -19,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
@@ -31,6 +34,7 @@ FAKE_AGY = ROOT / "tests" / "fakes" / "fake_agy.py"
 FAKE_CODEX = ROOT / "tests" / "fakes" / "fake_codex.py"
 REAL_REGISTRY = ROOT / "src" / "external-agents" / "config" / "agents.json"
 CHARTER = ROOT / "src" / "external-agents" / "config" / "charter.md"
+CODEX_CONFIG = ROOT / "examples" / "codex-cli" / "config.toml"   # the standard configuration
 SYNTHETIC_POLICY = "# Synthetic global instructions\n\n- Rule one: test rule.\n"
 GIT_ID = ["-c", "user.name=xagent-test", "-c", "user.email=xagent-test@example.invalid"]
 
@@ -45,6 +49,31 @@ def import_lib(module: str):
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
     return importlib.import_module(f"xagent_lib.{module}")
+
+
+def import_tool(module: str):
+    """Import a script of tools/ (install, replacement), as import_lib does for the adapter."""
+    sys.dont_write_bytecode = True
+    if str(ROOT / "tools") not in sys.path:
+        sys.path.insert(0, str(ROOT / "tools"))
+    return importlib.import_module(module)
+
+
+def digests(folder: Path) -> dict[str, str]:
+    """Every file below a folder with its SHA-256: equal before and after means byte for byte unchanged."""
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def let_everyone_read(folder: Path) -> None:
+    """A rule that what is created in this folder takes over, and a private temporary folder does not have."""
+    subprocess.run(["icacls", str(folder), "/grant", "*S-1-1-0:(OI)(CI)(RX)"], capture_output=True, check=True)
+
+
+def permissions(path: Path) -> list[str]:
+    """The access rules of a file or folder, as icacls lists them."""
+    out = subprocess.run(["icacls", str(path)], capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    return [line.replace(str(path), "").strip() for line in out.splitlines() if ":(" in line]
 
 
 def remove_tree(path: Path) -> None:
@@ -110,9 +139,15 @@ class Sandbox:
         agent.update(agent_overrides or {})
         agents = {"neon": agent}
         self.codex_home = self.dir / "codex-home"
+        self.local, self.profile = self.dir / "local", self.dir / "profile"
+        self.user_folders: dict[str, str] = {}
         if codex:
             # The real entry (models, efforts, access profiles, environment_remove), with the fake
-            # CLI and a test CODEX_HOME. Nothing reaches the real Codex installation.
+            # CLI and a test CODEX_HOME, deployed with the standard configuration. Nothing reaches the
+            # real Codex installation or the real launcher.
+            self.user_folders = {"LOCALAPPDATA": str(self.local), "USERPROFILE": str(self.profile)}
+            self.codex_home.mkdir()
+            shutil.copyfile(CODEX_CONFIG, self.codex_home / "config.toml")
             real = json.loads(REAL_REGISTRY.read_text(encoding="utf-8"))["agents"]["codex"]
             real.update({"executable": [sys.executable, "-I", str(FAKE_CODEX)],
                          "environment": {"CODEX_HOME": str(self.codex_home)}, "kill_grace_s": 1})
@@ -152,7 +187,7 @@ class Sandbox:
                     "FAKE_AGY_PID_FILE": str(self.pid_file),
                     "FAKE_AGY_TRANSCRIPT_TEMPLATE": self.transcript_template,
                     "FAKE_CODEX_SCENARIO": scenario, "FAKE_CODEX_ARGV_OUT": str(self.argv_out),
-                    "FAKE_CODEX_PID_FILE": str(self.pid_file)})
+                    "FAKE_CODEX_PID_FILE": str(self.pid_file), **self.user_folders})
         env.update(extra or {})
         return env
 
@@ -186,6 +221,50 @@ class Sandbox:
 
     def run_dir(self, result: Result) -> Path:
         return Path(result.data["run_dir"])
+
+
+class InstallerSandbox(Sandbox):
+    """A Sandbox for tools/install.py. What the installer writes, or asks about, is in the temporary folder: the Claude
+    configuration folder, xagent's records, and the two user folders for the launcher and for Codex. PATH holds Git and
+    nothing else, because the set-up also looks for a launcher there: the one installed on this computer must stay out
+    of reach (check_isolation)."""
+
+    def __init__(self, testcase, **kw) -> None:
+        super().__init__(testcase, git=False, **kw)
+        self.skill = self.claude_dir / "skills" / "external-agents"
+        git = shutil.which("git")
+        self.user_env = {"CLAUDE_CONFIG_DIR": str(self.claude_dir), "XAGENT_HOME": str(self.home),
+                         "LOCALAPPDATA": str(self.local), "USERPROFILE": str(self.profile),
+                         "PATH": str(Path(git).parent) if git else ""}
+
+    def check_isolation(self) -> None:
+        """Every folder the installer writes to is inside the temporary one, and no launcher outside it can be found."""
+        def inside(folder: str) -> bool:
+            return Path(os.path.realpath(folder)).is_relative_to(os.path.realpath(self.dir))
+
+        *folders, path = self.user_env.values()
+        astray = [f for f in folders if not inside(f)]
+        astray += [f for f in path.split(os.pathsep) if (Path(f) / "codex-lab.exe").exists() and not inside(f)]
+        if astray:
+            raise AssertionError(f"this test would reach outside its folder: {astray}")
+
+    def installer(self, *args: str, script: Path = ROOT / "tools" / "install.py", flags=("-I",),
+                  python: str = sys.executable) -> tuple[int, dict]:
+        """The installer as a user starts it, in a process of its own."""
+        self.check_isolation()
+        r = subprocess.run([python, *flags, str(script), *args], capture_output=True, timeout=120,
+                           env={**os.environ, **self.user_env})
+        if not r.stdout:
+            raise AssertionError(r.stderr.decode("utf-8", "replace"))
+        return r.returncode, json.loads(r.stdout)
+
+    def call(self, *args: str) -> tuple[int, dict]:
+        """The installer in this process, so that a test can make one of its steps fail."""
+        self.check_isolation()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.user_env), redirect_stdout(out):
+            code = import_tool("install").main(list(args))
+        return code, json.loads(out.getvalue())
 
 
 def pid_alive(pid: int) -> bool:

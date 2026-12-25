@@ -1,21 +1,22 @@
 """The live render check's pass rules (0.11.4; engineering review R-TST-01, Razer V0 Case 2).
 
 tests/live/render_sandbox_check.py checks the render client inside Codex's sandbox. Its second case
-rendered the DCGG LP Monitor through --root, an authorised directory outside the workspace, and
-compared the captures with reference images; the page and the references were both in pilot/, which
-Git ignores. On Razer, pilot/ was missing: the render failed (not_found), and the check still passed,
+used to render an application's page through --root, an authorised directory outside the workspace, and
+compare the captures with reference images; the page and the references were both in a folder that Git
+ignores. On Razer, that folder was missing: the render failed (not_found), and the check still passed,
 because
 - the comparison accepted empty sets (zero references, zero images, zero matches: 0 == 0 == 0);
 - the overall result required that comparison, but not the case's own `ok`.
 
 The check now renders a small tracked fixture (tests/fixtures/render-root) through --root, against
 expected images that the fixture defines (expected.json: computed, never captured from a render), and
-passes only if every mandatory case passes on its own. The Monitor case is optional: without
-pilot/, it is reported as skipped and never counts as a pass; when it runs, it must pass.
+passes only if every mandatory case passes on its own. The application's page was an optional case
+until 0.12.0 (D204); now the check has its mandatory cases only, whatever else is on the computer.
 
 The tests run the check's own main() offline: the real render broker, client, request validation
 (the authorised root included) and ticket checks, with two stand-ins: a renderer in place of
 Microsoft Edge, and an ordinary subprocess in place of Codex's sandbox. No browser, Codex or model.
+The check finds Codex through the registry: here a test's own, so this computer's is out of reach.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import importlib
 import importlib.util
 import io
 import json
+import os
 import re
 import struct
 import subprocess
@@ -38,7 +40,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import ROOT, import_lib, remove_tree
+from tests.helpers import ROOT, Sandbox, import_lib, remove_tree
 from tests.pngdecode import decode
 
 broker_mod = import_lib("render.broker")      # also switches bytecode writing off before the script loads
@@ -98,9 +100,6 @@ def fixture_images() -> list[tuple]:
             for i in spec["images"]]
 
 
-MONITOR_REFS = [("study-1", 6, 4, paint(6, 4, GREEN, [(1, 1, 2, 2, BLACK)])),
-                ("study-2", 6, 4, paint(6, 4, BLUE, [(3, 0, 3, 4, RED)]))]
-
 
 # --- the stand-ins ----------------------------------------------------------------------------------
 
@@ -113,19 +112,15 @@ class Pictures:
 
     CORRUPT = "corrupt"
 
-    def __init__(self, scenario: dict, roots: dict[str, Path]) -> None:
+    def __init__(self, scenario: dict, site: Path | None) -> None:
         self.scenario = scenario
-        self.roots = {name: request_mod.real(path) for name, path in roots.items() if path and path.exists()}
+        self.site = request_mod.real(site) if site and site.exists() else None
         self.calls: list[str] = []
 
-    def case_of(self, req) -> str:
-        return next((name for name, root in self.roots.items() if req.root == root), "test_page")
-
     def __call__(self, req, out_dir: Path, cancelled=lambda: False) -> dict:
-        case = self.case_of(req)
+        case = "fixture" if req.root == self.site else "test_page"
         self.calls.append(case)
-        default = {"test_page": lambda: [PATTERN], "fixture": fixture_images}.get(case, list)
-        plan = self.scenario.get(case, default)
+        plan = self.scenario.get(case, {"test_page": [PATTERN], "fixture": fixture_images}[case])
         plan = plan() if callable(plan) else plan
         base = {"request_id": req.request_id, "url": req.url, "timing": {"total_ms": 1}, "page": {},
                 "network": {"served_files": 1, "not_found": [], "blocked_count": 0}, "browser": "stand-in",
@@ -155,27 +150,19 @@ def run_client(ws: Path, args: list[str], env: dict) -> dict:
 
 
 class LiveCheckHarness(unittest.TestCase):
-    def run_check(self, scenario: dict | None = None, *, monitor: list | None = None,
-                  fixture: Path | None = None, expected: Path | None = None) -> tuple[int, dict, Pictures]:
-        """Run the check's main(). monitor: None, no pilot/ (as on Razer); else pilot/ with the page
-        and these reference images. fixture, expected: replace the tracked fixture's paths."""
+    def run_check(self, scenario: dict | None = None, *, fixture: Path | None = None,
+                  expected: Path | None = None) -> tuple[int, dict, Pictures]:
+        """Run the check's main(). fixture, expected: replace the tracked fixture's paths."""
         tmp = Path(tempfile.mkdtemp(prefix="xagent-render-check-"))
         self.addCleanup(remove_tree, tmp)
-        pilot = tmp / "pilot" / "prototype"
-        if monitor is not None:
-            (pilot / "app").mkdir(parents=True)
-            (pilot / "app" / "DCGG-LP.html").write_text("<p>Monitor stand-in</p>", encoding="utf-8")
-            refs = pilot / "review" / "claude" / "final" / "night" / "03.5s"
-            refs.mkdir(parents=True)
-            for name, w, h, rgba in monitor:
-                (refs / f"{name}.png").write_bytes(png(w, h, rgba))
         site = fixture if fixture is not None else getattr(CHECK, "FIXTURE_SITE", None)
-        pictures = Pictures(scenario or {}, {"fixture": site, "monitor": pilot})
+        pictures = Pictures(scenario or {}, site)
+        self.sb = Sandbox(self, git=False, policy=False, codex=True)
+        self.broker = mock.Mock(side_effect=functools.partial(broker_mod.Broker, renderer=pictures))
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.object(CHECK, "PILOT", pilot))
-            stack.enter_context(mock.patch.object(CHECK, "Broker", functools.partial(broker_mod.Broker,
-                                                                                       renderer=pictures)))
+            stack.enter_context(mock.patch.dict(os.environ, self.sb.env("success")))
+            stack.enter_context(mock.patch.object(CHECK, "Broker", self.broker))
             stack.enter_context(mock.patch.object(CHECK, "in_sandbox", run_client))
             stack.enter_context(mock.patch.object(sys, "argv", ["render_sandbox_check.py", "--fixture",
                                                                  str(tmp / "h6-fixture")]))
@@ -196,15 +183,15 @@ class ReproductionTests(LiveCheckHarness):
     """The two causes of the false pass, each reproduced on its own (they fail on 0.11.3's check)."""
 
     def test_v0_case_2_a_failed_authorised_root_render_fails_the_check(self):
-        """Razer V0 Case 2: pilot/ missing, the authorised-root render fails (not_found); the other
-        cases pass. Now the mandatory root case is the tracked fixture; it fails here too."""
+        """Razer V0 Case 2: the page is missing, so the authorised-root render fails (not_found); the
+        other cases pass, and none of them stands in for it."""
         code, report, _ = self.run_check({"fixture": {"fail": "not_found"}})
         self.check_fails(code, report)
+        self.assertEqual(report["failed_cases"], ["authorised_root_fixture"])
 
     def test_a_failed_render_with_matching_files_fails_the_check(self):
         """The case's own ok is required: the client fails after writing images that match."""
-        code, report, _ = self.run_check({"fixture": lambda: fixture_images() + [Pictures.CORRUPT],
-                                          "monitor": MONITOR_REFS + [Pictures.CORRUPT]}, monitor=MONITOR_REFS)
+        code, report, _ = self.run_check({"fixture": lambda: fixture_images() + [Pictures.CORRUPT]})
         self.check_fails(code, report)
 
     def test_empty_reference_and_output_sets_fail_the_check(self):
@@ -215,47 +202,35 @@ class ReproductionTests(LiveCheckHarness):
         empty = tmp / "expected.json"
         empty.write_text(json.dumps({"page": "page.html", "query": "set=reference", "selector": "#swatches canvas",
                                      "images": []}), encoding="utf-8")
-        code, report, _ = self.run_check({"fixture": [], "monitor": []}, monitor=[], expected=empty)
+        code, report, _ = self.run_check({"fixture": []}, expected=empty)
         self.check_fails(code, report)
 
 
 class CheckTests(LiveCheckHarness):
     """The revised check, end to end (offline)."""
 
-    def test_the_tracked_fixture_passes_and_the_missing_monitor_is_skipped(self):
+    def test_the_mandatory_cases_pass_and_there_are_no_others(self):
         code, report, pictures = self.run_check()
         self.assertEqual((code, report["passed"]), (0, True), json.dumps(report["cases"], indent=1)[:3000])
         c = report["cases"]
+        self.assertEqual(list(c), ["test_page_canvas", "authorised_root_fixture", "without_ticket", "forged_ticket",
+                                   "spool_removed"])
+        self.assertEqual(report["mandatory_cases"], list(c))
         root = c["authorised_root_fixture"]
         self.assertTrue(root["passed"])
         self.assertEqual((root["expected"], root["rendered"]), (3, 3))
         self.assertEqual(root["matches"], ["swatch-a", "swatch-b", "swatch-c"])
-        self.assertEqual(c["monitor_via_authorised_root"]["status"], "skipped")
-        self.assertIn("pilot", c["monitor_via_authorised_root"]["reason"])
-        self.assertEqual(report["skipped_cases"], ["monitor_via_authorised_root"])
         self.assertEqual(report["failed_cases"], [])
+        # What the broker may serve: the check's own workspace and the tracked fixture, no other folder (D204).
+        self.assertEqual([str(p) for p in self.broker.call_args.kwargs["allowed_roots"]],
+                         [report["workspace"], str(FIXTURE / "site")])
         # The preserved checks: canvas pixels, the missing and the forged ticket, the spool removed.
         self.assertTrue(c["test_page_canvas"]["pixels_checked"])
         self.assertEqual(c["without_ticket"]["error"]["code"], "no_ticket")
         self.assertEqual(c["forged_ticket"]["error"]["code"], "ticket_refused")
         self.assertFalse(report["spool_exists_after"])
-        self.assertEqual(sorted(pictures.calls), ["fixture", "test_page"])   # the Monitor was not rendered
-
-    def test_the_monitor_runs_when_present_and_must_pass(self):
-        code, report, pictures = self.run_check({"monitor": list(reversed(MONITOR_REFS))}, monitor=MONITOR_REFS)
-        self.assertEqual((code, report["passed"]), (0, True), json.dumps(report["cases"], indent=1)[:3000])
-        self.assertTrue(report["cases"]["monitor_via_authorised_root"]["passed"])
-        self.assertEqual(report["skipped_cases"], [])
-        code, report, _ = self.run_check({"monitor": MONITOR_REFS[:1]}, monitor=MONITOR_REFS)
-        self.check_fails(code, report)
-        self.assertEqual(report["failed_cases"], ["monitor_via_authorised_root"])
-
-    def test_the_monitor_never_stands_in_for_the_fixture(self):
-        code, report, _ = self.run_check({"fixture": {"fail": "page_crashed"}, "monitor": MONITOR_REFS},
-                                         monitor=MONITOR_REFS)
-        self.check_fails(code, report)
-        self.assertTrue(report["cases"]["monitor_via_authorised_root"]["passed"])
-        self.assertEqual(report["failed_cases"], ["authorised_root_fixture"])
+        self.assertEqual(pictures.calls, ["test_page", "fixture"])                 # nothing else was rendered
+        self.assertEqual((report["codex"], report["codex_home"]), (sys.executable, str(self.sb.codex_home)))
 
     def test_a_missing_fixture_fails_before_rendering(self):
         tmp = Path(tempfile.mkdtemp(prefix="xagent-render-check-"))
@@ -290,6 +265,41 @@ class CheckTests(LiveCheckHarness):
         self.assertTrue(report["cases"]["authorised_root_fixture"]["passed"])
 
 
+class SandboxCommandTests(unittest.TestCase):
+    """in_sandbox itself, which the tests above replace, with a stand-in that prints how it was started."""
+
+    def test_the_program_environment_and_sandbox_of_a_run(self):
+        program = "import json, os, sys; print(json.dumps({'argv': sys.argv[1:], 'env': dict(os.environ)}))"
+        sb = Sandbox(self, git=False, policy=False, codex=True,
+                     codex_overrides={"executable": [sys.executable, "-I", "-c", program]})
+        decoys = {"CODEX_HOME": "C:\\decoy", "OPENAI_API_KEY": "decoy"}
+        with mock.patch.dict(os.environ, sb.env("success", decoys)):
+            _, env = CHECK.trusted_codex()
+            seen = CHECK.in_sandbox(sb.ws, ["client.py", "--page", "x"], env)
+        self.assertEqual(seen["argv"], [
+            "sandbox", "-c", 'windows.sandbox="mxc"', "-P", "dcggnet", "-c", 'permissions.dcggnet.extends=":workspace"',
+            "-c", "permissions.dcggnet.network.enabled=true", "-C", str(sb.ws), "--", sys.executable, "-I",
+            "client.py", "--page", "x"])
+        self.assertEqual(seen["env"]["CODEX_HOME"], str(sb.codex_home))   # the registry's, not the caller's
+        self.assertNotIn("OPENAI_API_KEY", seen["env"])
+
+    def test_never_in_the_default_environment(self):
+        """Refused before Codex is started and before the check touches its own folder (D203)."""
+        for settings in ({}, {"CODEX_HOME": " "}, {"CODEX_HOME": "%USERPROFILE%\\.codex"}):
+            with self.subTest(settings):
+                sb = Sandbox(self, git=False, policy=False, codex=True, codex_overrides={"environment": settings})
+                kept = sb.dir / "fixture" / "ws" / "kept.txt"
+                kept.parent.mkdir(parents=True)
+                kept.touch()
+                started = mock.Mock(side_effect=AssertionError("a program was started"))
+                with mock.patch.dict(os.environ, sb.env("success", {"CODEX_HOME": str(sb.profile / ".codex")})), \
+                        mock.patch.object(CHECK.subprocess, "run", started), \
+                        mock.patch.object(sys, "argv", ["check", "--fixture", str(sb.dir / "fixture")]):
+                    with self.assertRaisesRegex(Exception, "dedicated Codex environment"):
+                        CHECK.main()
+                self.assertTrue(kept.exists())
+
+
 class AcceptanceTests(unittest.TestCase):
     """The pass rules (tests/render_acceptance.py), case by case."""
 
@@ -316,32 +326,32 @@ class AcceptanceTests(unittest.TestCase):
         return [r.split(":")[0] for r in result["reasons"]]
 
     def test_matching_outputs_pass(self):
-        result = self.a.evaluate_case(self.outputs(fixture_images()), self.refs, ordered=True)
+        result = self.a.evaluate_case(self.outputs(fixture_images()), self.refs)
         self.assertEqual((result["passed"], result["reasons"]), (True, []))
         self.assertEqual(result["matches"], ["swatch-a", "swatch-b", "swatch-c"])
 
     def test_an_empty_reference_set_fails(self):
-        result = self.a.evaluate_case(self.outputs([]), [], ordered=True)
+        result = self.a.evaluate_case(self.outputs([]), [])
         self.assertFalse(result["passed"])
         self.assertEqual(self.codes(result), ["no_reference"])
 
     def test_a_missing_output_fails(self):
-        result = self.a.evaluate_case(self.outputs(fixture_images(), write={1, 3}), self.refs, ordered=True)
+        result = self.a.evaluate_case(self.outputs(fixture_images(), write={1, 3}), self.refs)
         self.assertFalse(result["passed"])
         self.assertIn("output_missing", self.codes(result))
 
     def test_a_failed_render_fails_although_matching_files_exist(self):
         self.outputs(fixture_images())                       # matching files on disk, from before
-        result = self.a.evaluate_case(self.outputs(fixture_images(), ok=False), self.refs, ordered=True)
+        result = self.a.evaluate_case(self.outputs(fixture_images(), ok=False), self.refs)
         self.assertFalse(result["passed"])
         self.assertEqual(self.codes(result), ["render_failed"])
         report = self.outputs(fixture_images(), exit_code=1)  # ok, but the client process failed
-        self.assertEqual(self.codes(self.a.evaluate_case(report, self.refs, ordered=True)), ["render_failed"])
+        self.assertEqual(self.codes(self.a.evaluate_case(report, self.refs)), ["render_failed"])
 
     def test_a_wrong_count_fails(self):
         for images in (fixture_images()[:2], fixture_images() + [fixture_images()[0]]):
             with self.subTest(rendered=len(images)):
-                result = self.a.evaluate_case(self.outputs(images), self.refs, ordered=True)
+                result = self.a.evaluate_case(self.outputs(images), self.refs)
                 self.assertFalse(result["passed"])
                 self.assertIn("count_mismatch", self.codes(result))
 
@@ -351,68 +361,51 @@ class AcceptanceTests(unittest.TestCase):
         changed = bytearray(rgba)
         changed[0:4] = bytes(RED)                             # one pixel
         images[2] = (label, w, h, bytes(changed))
-        result = self.a.evaluate_case(self.outputs(images), self.refs, ordered=True)
+        result = self.a.evaluate_case(self.outputs(images), self.refs)
         self.assertFalse(result["passed"])
         self.assertEqual(self.codes(result), ["content_mismatch"])
         self.assertEqual(result["mismatches"], [{"image": 3, "expected": "swatch-c", "label": "swatch-c",
                                                  "problem": "pixels", "differing_pixels": 1}])
 
-    def test_images_in_the_wrong_order_fail(self):
-        images = fixture_images()
-        result = self.a.evaluate_case(self.outputs([images[1], images[0], images[2]]), self.refs, ordered=True)
-        self.assertFalse(result["passed"])
-        self.assertEqual(self.codes(result), ["content_mismatch"])
+    def test_images_in_the_wrong_order_or_twice_fail(self):
+        a, b, c = fixture_images()
+        for images in ([b, a, c], [a, a, c]):
+            with self.subTest(rendered=[label for label, *_ in images]):
+                result = self.a.evaluate_case(self.outputs(images), self.refs)
+                self.assertFalse(result["passed"])
+                self.assertEqual(self.codes(result), ["content_mismatch"])
 
     def test_relative_image_paths_are_the_clients(self):
         """The client reports paths relative to its own working directory (the check's workspace)."""
         report = self.outputs(fixture_images())
         for image in report["images"]:
             image["path"] = str(Path(image["path"]).relative_to(self.dir))
-        self.assertTrue(self.a.evaluate_case(report, self.refs, ordered=True, workdir=self.dir)["passed"])
+        self.assertTrue(self.a.evaluate_case(report, self.refs, workdir=self.dir)["passed"])
         elsewhere = self.dir / "elsewhere"
-        result = self.a.evaluate_case(report, self.refs, ordered=True, workdir=elsewhere)
+        result = self.a.evaluate_case(report, self.refs, workdir=elsewhere)
         self.assertEqual(self.codes(result), ["output_missing"] * 3)
 
     def test_an_unreadable_output_fails(self):
         report = self.outputs(fixture_images())
         Path(report["images"][0]["path"]).write_bytes(b"not a PNG")
-        result = self.a.evaluate_case(report, self.refs, ordered=True)
+        result = self.a.evaluate_case(report, self.refs)
         self.assertFalse(result["passed"])
         self.assertIn("output_unreadable", self.codes(result))
 
-    def test_unordered_matching_is_one_to_one(self):
-        refs = [{"name": n, "label": None, "width": w, "height": h, "rgba": px} for n, w, h, px in MONITOR_REFS]
-        same_twice = self.outputs([MONITOR_REFS[0], MONITOR_REFS[0]])
-        self.assertFalse(self.a.evaluate_case(same_twice, refs, ordered=False)["passed"])
-        swapped = self.outputs([MONITOR_REFS[1], MONITOR_REFS[0]])
-        self.assertTrue(self.a.evaluate_case(swapped, refs, ordered=False)["passed"])
-
-    def test_references_from_files(self):
-        folder = self.dir / "refs"
-        folder.mkdir()
-        for name, w, h, rgba in MONITOR_REFS:
-            (folder / f"{name}.png").write_bytes(png(w, h, rgba))
-        refs = self.a.references_from_files(folder)
-        self.assertEqual([(r["name"], r["width"], r["height"], r["rgba"]) for r in refs], MONITOR_REFS)
-        self.assertEqual(self.a.references_from_files(self.dir / "absent"), [])
-
     def test_aggregate(self):
         ok, bad = {"passed": True}, {"passed": False}
-        skipped = {"status": "skipped", "reason": "x"}
         cases = [
-            ({"a": ok, "b": ok}, True, [], []),
-            ({"a": ok, "b": bad}, False, ["b"], []),
-            ({"a": ok}, False, ["b"], []),                                   # a mandatory case is missing
-            ({"a": ok, "b": skipped}, False, ["b"], ["b"]),                  # a mandatory case cannot be skipped
-            ({"a": ok, "b": {"passed": "yes"}}, False, ["b"], []),           # only True passes
-            ({"a": ok, "b": ok, "opt": skipped}, True, [], ["opt"]),         # an optional case may be skipped
-            ({"a": ok, "b": ok, "opt": bad}, False, ["opt"], []),            # but if it runs, it must pass
+            ({"a": ok, "b": ok}, True, []),
+            ({"a": ok, "b": bad}, False, ["b"]),
+            ({"a": ok}, False, ["b"]),                                       # a mandatory case is missing
+            ({"a": ok, "b": {"status": "skipped"}}, False, ["b"]),           # or did not run
+            ({"a": ok, "b": {"passed": "yes"}}, False, ["b"]),               # only True passes
+            ({"a": ok, "b": ok, "c": bad}, False, ["c"]),                    # a case not listed as mandatory
+            ({"a": ok, "b": ok, "c": {"status": "skipped"}}, False, ["c"]),
         ]
-        for given, passed, failed, skipped_names in cases:
+        for given, passed, failed in cases:
             with self.subTest(cases=given):
-                result = self.a.aggregate(given, ("a", "b"))
-                self.assertEqual((result["passed"], result["failed_cases"], result["skipped_cases"]),
-                                 (passed, failed, skipped_names))
+                self.assertEqual(self.a.aggregate(given, ("a", "b")), {"passed": passed, "failed_cases": failed})
 
 
 class FixtureTests(unittest.TestCase):

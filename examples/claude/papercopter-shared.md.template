@@ -1,0 +1,46 @@
+# My shared rules for all agents
+
+> **Note for the owner of this file. Delete it when you have read it.**
+>
+> - **Everything in this file is sent to the providers of the agents you involve, such as OpenAI and Google,** once you have
+>   reviewed it. Leave out anything personal or confidential, and never include passwords or keys.
+> - The rules below are examples. Change them, or delete those you do not need. The whole file is optional. Rules tell the agents
+>   what to do; they do not lock anything.
+> - Your rules can narrow what agents may do, and add obligations. They cannot override PaperCopter's operating charter, weaken
+>   its protections, remove its reporting requirements, or allow more in Consultation Only.
+> - To use the file, save it as papercopter-shared.md in the folder rules of your Claude Code configuration folder. If you already
+>   have one there, do not replace it: add the rules you like to it. Claude follows the file from its next session on, in every
+>   project.
+
+These rules apply to every agent that works for me, in addition to the operating charter. Where they conflict with it, the
+charter prevails.
+
+## Evidence and sources
+
+- Give a source for every factual claim that is not evident from the material I supplied. For a document, name the page or
+  section.
+- Prefer original sources to summaries of them.
+- If you cannot find reliable evidence, say so. Do not fill the gap with a guess.
+
+## Observations and assumptions
+
+- Keep apart what you observed, what a source says, what you infer, and what you assume.
+- Say how certain an important conclusion is, and what could change it.
+
+## Data that needs special care
+
+- Do not open files in a folder named `restricted` unless I have approved it for this task.
+- Leave names and contact details of real people out of examples and test data, and out of reports unless the task needs them.
+
+## Quality in particular projects
+
+- If a project has a style guide or a glossary, follow it, and point out where you had to deviate.
+- If a project has tests, add or adjust them when you change how something works.
+
+## Additional approvals
+
+These also need my approval first:
+
+- deleting or renaming existing documents or data;
+- contacting people or sending anything in my name;
+- using a paid service.

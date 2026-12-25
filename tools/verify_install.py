@@ -33,7 +33,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Verify an installed external-agents skill against a Git ref.")
     p.add_argument("--target", required=True, help="the installed skill folder (holds .install-manifest.json)")
     p.add_argument("--ref", required=True, help="the commit or tag whose src/external-agents was installed")
-    p.add_argument("--repo", default=str(REPO), help="the Agent-Lab checkout holding --ref (default: this one)")
+    p.add_argument("--repo", default=str(REPO), help="the PaperCopter checkout holding --ref (default: this one)")
     a = p.parse_args()
     target = Path(a.target)
     manifest = json.loads((target / ".install-manifest.json").read_text(encoding="utf-8"))

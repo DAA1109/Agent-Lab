@@ -22,6 +22,7 @@ outcome unknown, so it can never confirm that the agent changed a file.
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import re
 from collections import Counter
@@ -50,8 +51,13 @@ SUBAGENT_ID_RE = re.compile(r'"conversationId"\s*:\s*"([A-Za-z0-9-]{8,100})"')
 # Tools that modify the files their path arguments name (observed: write_file, edit_file).
 FILE_TOOL_RE = re.compile(r"^(?:write|edit|create|delete|remove|move|rename|copy|replace|append|insert|patch|"
                           r"apply)(?:_|$)", re.I)
-PATH_ARG_RE = re.compile(r"^(?:path|paths|file|files|file_?path|target_?file|absolute_?path|destination|dest|"
-                         r"new_?path|old_?path|source|src)$", re.I)
+PATH_ARG_RE = re.compile(r"^(?:path|paths|file|files|file_?path|target_?file|absolute_?path|new_?path|old_?path|"
+                         r"(?:destination|dest|source|src)(?:_?path)?)$", re.I)
+# A copy only reads its source and a move takes it away; both write their destination (transfer_paths,
+# R-GOV-07). Tool and argument names ASSUMED: no copy or move by a file tool of the real agy is recorded.
+TRANSFER_TOOL_RE = re.compile(r"^(copy|move)(?:_|$)", re.I)
+SOURCE_ARG_RE = re.compile(r"^(?:(?:source|src)(?:_?path)?|old_?path)$", re.I)
+DESTINATION_ARG_RE = re.compile(r"^(?:(?:destination|dest)(?:_?path)?|new_?path)$", re.I)
 CWD_ARG_RE = re.compile(r"^(?:cwd|working_?dir(?:ectory)?)$", re.I)
 # Arguments that carry file text rather than a path or a command (write_file Content,
 # edit_file Target, Replacement and Edits, ArtifactMetadata). File text often names other files.
@@ -183,6 +189,23 @@ def _names_path(text: str, path: str) -> bool:
     return False
 
 
+def transfer_paths(name: str, decoded: dict[str, Any]) -> tuple[list[str], list[str], str | None]:
+    """What a copy or a move changes: a copy its destination, a move its source as well. Returns (the paths it
+    certainly changes, those it may have changed, which end its arguments do not name reliably, or None). An end is
+    named reliably under a name xagent knows for it, once or with one value; a move's only other path is its source."""
+    copy = name.lower().startswith("copy")
+    given = {k: _strings(v) for k, v in decoded.items() if _strings(v)}
+    ends = {"destination": [p for k, p in given.items() if DESTINATION_ARG_RE.match(k)]}
+    if not copy:
+        others = [p for k, p in given.items() if PATH_ARG_RE.match(k) and not DESTINATION_ARG_RE.match(k)]
+        ends = {"source": [p for k, p in given.items() if SOURCE_ARG_RE.match(k)] or others, **ends}
+    known = {end: named[0] for end, named in ends.items() if len({tuple(map(_norm_path, p)) for p in named}) == 1}
+    certain = [p for paths in known.values() for p in paths]
+    maybe = [p for k, paths in given.items() if not (copy and SOURCE_ARG_RE.match(k))
+             and (k.lower() == "target" or not CONTENT_ARG_RE.search(k)) for p in paths if p not in certain]
+    return certain, maybe, " and ".join(end for end in ends if end not in known) or None
+
+
 def pair_results(item: dict, results: list[dict]) -> tuple[list[dict | None], list[str], str | None]:
     """Tie each tool call of a PLANNER_RESPONSE step to its result step, without identifiers.
 
@@ -287,6 +310,17 @@ def tool_call_actions(item: dict, results: list[dict | None] | None, ref: str,
                 actions.append(Action(COMMAND, outcome(result, True), tool=name, command=command, cwd=cwd, ref=cref,
                                       pairing=how))
             continue
+        if TRANSFER_TOOL_RE.match(name):
+            state = outcome(result, False)
+            changed, maybe, unknown = transfer_paths(name, decoded)
+            if unknown and state in (FAILED, NOT_RUN):     # nothing changed: an attempt, wherever it aimed
+                changed, unknown = [*changed, *maybe], None
+            if changed or not unknown:
+                actions.append(Action(FILE_EDIT, state, tool=name, paths=changed, cwd=cwd, ref=cref, pairing=how))
+            if unknown:
+                actions.append(Action(TOOL, state, tool=name, paths=maybe, cwd=cwd, ref=cref, pairing=how,
+                                      unresolved=unknown))
+            continue
         paths = [p for k, v in decoded.items() if PATH_ARG_RE.match(k) for p in _strings(v)]
         if FILE_TOOL_RE.match(name) and paths:
             actions.append(Action(FILE_EDIT, outcome(result, False), tool=name, paths=paths, cwd=cwd, ref=cref,
@@ -306,15 +340,44 @@ def count_lines(path: Path | None) -> int:
         return sum(1 for _ in fh)
 
 
-def read_transcript(path: Path | None, offset: int) -> dict:
+def offset_since(path: Path | None, since: _dt.datetime) -> int | None:
+    """The lines before a run's own message, the only USER_INPUT step recorded at or after since: where the run's
+    steps begin in a conversation that was not measured before the run (R-RUN-07). None when no message, or more
+    than one, may be the run's: created_at has whole seconds (UTC), so the second of the launch may also hold the
+    end of an earlier turn, or its message. None too when the record cannot be read (its readers say why)."""
+    since = since.replace(microsecond=0)
+    messages = []
+    try:
+        if path is None or not path.is_file():
+            return None
+        with path.open("rb") as fh:
+            for n, raw in enumerate(fh):
+                try:
+                    step = json.loads(raw)
+                    if step["type"] == "USER_INPUT" \
+                            and _dt.datetime.fromisoformat(step["created_at"].replace("Z", "+00:00")) >= since:
+                        messages.append(n)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue   # not a message with a time: it says nothing
+    except OSError:
+        return None
+    return messages[0] if len(messages) == 1 else None
+
+
+def read_transcript(path: Path | None, offset: int | None) -> dict:
     if path is None:
         return {"available": False, "reason": "no conversation id or no transcript location configured"}
-    if not path.is_file():
-        return {"available": False, "reason": f"transcript not found at {path}"}
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    try:    # split at newlines only, as count_lines: a step's text may hold other line separators (R-RUN-09)
+        if not path.is_file():
+            return {"available": False, "reason": f"transcript not found at {path}"}
+        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError as exc:
         return {"available": False, "reason": f"transcript unreadable: {exc}"}
+    if offset is None:
+        return {"available": False, "reason": "agy answered in another conversation than the requested one, and that "
+                                              "conversation's record does not show where this run's steps begin"}
+    if not lines[-1].strip():
+        lines.pop()
     if offset > len(lines):
         return {"available": False,
                 "reason": f"transcript has {len(lines)} lines, fewer than the {offset} recorded before "
@@ -378,6 +441,8 @@ def read_transcript(path: Path | None, offset: int) -> dict:
                "bypass": bypass[:MAX_BYPASS_LISTED], "basis": SANDBOX_BASIS}
     return {"available": True, "path": str(path), "steps": steps, "unparsed_lines": unparsed,
             "actions": actions, "subagents": subagents, "unpaired_steps": unpaired,
+            "unresolved": [{"tool": a.tool, "ref": a.ref, "unknown": a.unresolved, "may_have_changed": a.paths[:5]}
+                           for a in actions if a.unresolved],
             "pairing": dict(pairing), "pairing_problems": problems, "soft_failures": soft_failures,
             "sandbox": sandbox, "evidence": evidence_text(actions)[:MAX_EVIDENCE_CHARS]}
 
@@ -440,6 +505,9 @@ def transcript_findings(transcript: dict, requested_model: str) -> tuple[list[di
         summary["soft_failures"] = len(transcript["soft_failures"])
     if transcript.get("subagents"):
         summary["subagents"] = transcript["subagents"]
+    if transcript.get("unresolved"):
+        # Copies and moves that do not name an end reliably: weak evidence for the paths it may be.
+        summary["unresolved_operations"] = transcript["unresolved"][:MAX_BYPASS_LISTED]
     if transcript.get("pairing"):
         # How each tool call was tied to its result (pair_results): the transcript has no call ids.
         summary["pairing"] = transcript["pairing"]
@@ -483,9 +551,9 @@ def read_requests(path: Path | None, offset: int | None) -> dict:
                   "unavailable": dict(REQUEST_UNAVAILABLE), "requests": [], "notes": []}
     if path is None:
         return {**base, "status": "unknown", "notes": ["no conversation id or no transcript location configured"]}
-    if not path.is_file():
-        return {**base, "status": "unknown", "notes": [f"transcript not found at {path}"]}
     try:
+        if not path.is_file():
+            return {**base, "status": "unknown", "notes": [f"transcript not found at {path}"]}
         lines = path.read_bytes().split(b"\n")      # the same line numbers as count_lines
     except OSError as exc:
         return {**base, "status": "unknown", "notes": [f"transcript unreadable: {exc}"]}

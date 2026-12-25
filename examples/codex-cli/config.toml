@@ -1,0 +1,13 @@
+# PaperCopter's standard configuration of its dedicated Codex environment: the folder .codex-cli in your user
+# profile, which codex-lab and delegations to Codex use. Codex Desktop and an ordinary Codex CLI use .codex instead.
+#
+# tools/install.py --user --setup puts a copy there if that folder has no config.toml. It never changes an existing
+# one: your own settings can go into the copy. Tested with Codex CLI 0.178.0 on Windows 11.
+
+# Keep the sign-in in Windows Credential Manager. Without this line Codex writes it to a plain file, auth.json.
+cli_auth_credentials_store = "keyring"
+
+[windows]
+# Run the agent's commands in the MXC sandbox, which needs a current Windows 11. If it is not available, Codex refuses
+# the commands and uses no other sandbox. xagent also asks for MXC in each of its runs; codex-lab relies on this line.
+sandbox = "mxc"

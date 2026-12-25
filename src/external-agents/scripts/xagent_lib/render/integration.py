@@ -46,7 +46,7 @@ def agent_note(python: str, run_id: str) -> str:
     client = f"{spool_relative(run_id)}/{CLIENT_NAME}"
     return f"""## Rendering (this run)
 
-Your terminal's sandbox cannot start a browser, so this run has a render broker: DCGG infrastructure,
+Your terminal's sandbox cannot start a browser, so this run has a render broker: infrastructure,
 maintained by Claude, that renders a page outside the sandbox with headless Microsoft Edge (no network,
 a throwaway profile) and returns PNG images, which you inspect with your own image tools. Run it as an
 ordinary terminal command, one render at a time:

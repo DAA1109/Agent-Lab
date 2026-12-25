@@ -10,12 +10,15 @@ Provider limits are labelled as such, separately from the user's policy.
 
 from __future__ import annotations
 
+import itertools
+import re
 import unittest
 
 from tests.helpers import Sandbox, import_lib
 
 governance = import_lib("governance")
 config = import_lib("config")
+diagnostics = import_lib("diagnostics")
 agy = import_lib("drivers.agy")
 
 
@@ -94,13 +97,13 @@ class CommonRulesAndInstructionFilesTests(unittest.TestCase):
 
     def test_charter_states_the_three_principles(self):
         charter, meta = config.load_charter()
-        self.assertEqual(meta["version"], "8")
-        self.assertIn("bind every agent equally, Claude included", charter)
+        self.assertEqual(meta["version"], "10")
+        self.assertIn("for every agent equally, Claude included", charter)
         # v6 (P3 end-to-end run 20261216-215953-neon-743c): leaving another agent's files to it,
         # as the brief divided the work, was reported as a limitation of Neon's own work.
         self.assertIn("Work that the brief assigns to someone else", charter)
         self.assertIn("is not a limitation of yours when you leave it to them", charter)
-        self.assertIn("Where the user's rules require approval for an action, report a requirement", charter)
+        self.assertIn("Where a rule requires approval for an action, report a requirement", charter)
         self.assertIn("do not make Claude's technical judgement superior to yours", charter)
         self.assertIn("What a project delivers is not reserved", charter)
         # v7 (0.7.0): each harness decides about its own native subagents, their models and efforts.
@@ -110,6 +113,24 @@ class CommonRulesAndInstructionFilesTests(unittest.TestCase):
         self.assertIn("using them is optional", charter)
         self.assertIn("subagents", charter)
         self.assertNotIn("ends your turn", charter)  # a provider fact: in the driver's notes now
+
+    def test_xagent_reads_the_reply_that_the_charter_asks_for(self):
+        """The headings, status words, tags and "none" are a contract between the charter's text and the program that
+        monitors the work (D206): a change on one side alone would blind it, and nothing else would fail."""
+        charter = config.load_charter()[0]
+        form, _, rules = charter.partition("\n## Your reply\n")[2].partition("\n- Status: one of ")
+        self.assertEqual(re.findall("^## (.+)$", form, re.M),
+                         [s for s in diagnostics.CHARTER_SECTIONS if s != "Infrastructure requests"])   # its v1 name
+        words = rules.partition(", followed by")[0].split(", ")
+        self.assertEqual([diagnostics.parse_status(f"{w}: because.")[0] for w in words], list(diagnostics.TASK_STATUSES))
+        importance = re.findall(r"^- `\[(\w+)\]`: ", charter, re.M)
+        timing = re.findall(r"^- `(\w+)`: needed ", charter, re.M)
+        self.assertEqual((tuple(importance), timing), (diagnostics.IMPORTANCE_ORDER, ["current", "future"]))
+        for i, t in itertools.product(importance, timing):
+            [item] = diagnostics.parse_requirements(f"- [{i}, {t}] a thing: why", "Requirements")
+            self.assertEqual((item["severity"], item["timing"]), (i, t))
+        self.assertIn('Write "none" in a section with nothing to report.', rules)
+        self.assertIsNone(diagnostics.meaningful("none"))
 
 
 class ProviderLimitTests(unittest.TestCase):

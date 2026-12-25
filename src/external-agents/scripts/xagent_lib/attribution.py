@@ -33,11 +33,13 @@ user's own changes leave no record that xagent can read.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 
 from .diagnostics import is_read_only_command
-from .pathmatch import PathIndex, command_parts, component_names, directory_changes, resolve, words
+from .pathmatch import (MAX_PATTERN_CANDIDATES, PathIndex, command_parts, component_names, directory_changes, key,
+                        resolve, words)
 
 SCHEMA = "xagent.attribution/2"
 FILE_EDIT, COMMAND, TOOL, RECORD, SELF_REPORT = "file_edit", "command", "tool", "record", "self_report"
@@ -60,7 +62,8 @@ _PATHLIKE_RE = re.compile(r"[./\\]")
 METHOD = (
     "attribution 2 (xagent 0.8.0): a changed file is the agent's ('agent') when a successful, "
     "structured file modification in the agent's own record names its exact path (Codex: a completed "
-    "file_change; agy: a file tool such as write_file or edit_file whose result succeeded). 'possible': "
+    "file_change; agy: a file tool such as write_file or edit_file whose result succeeded; of a copy, only "
+    "the destination). 'possible': "
     "weaker evidence only (a state-changing command naming the file, a folder strictly inside the "
     "workspace or an additional directory that contains it, or a matching wildcard; a file-tool call "
     "without a recorded result; an unknown tool or record; or the agent's own report). 'unattributed': no "
@@ -89,7 +92,10 @@ class Action:
     it in the CLI's record. pairing says how its outcome was tied to it: "id" (an identifier the
     CLI records, Codex), "path" (the result names the action's own path), "single" (the only call
     of its step), "order" (by order, checked: see agy_transcript.pair_results), or "unpaired" /
-    "ambiguous" (no reliable tie: the outcome is unknown).
+    "ambiguous" (no reliable tie: the outcome is unknown). unresolved names what the record of a
+    structured modification does not say reliably (agy: a copy's "destination"; a move's "source",
+    "destination" or both); its paths are then those it may have changed, and the record does not count
+    as complete (R-GOV-07).
     """
     kind: str
     outcome: str
@@ -100,6 +106,7 @@ class Action:
     ref: str = ""
     actor: str | None = None
     pairing: str | None = None
+    unresolved: str | None = None
 
     def text(self) -> str:
         if self.kind in (COMMAND, RECORD):
@@ -109,6 +116,10 @@ class Action:
     def counts_as_evidence(self) -> bool:
         """Refused actions never ran; failed file modifications were not applied."""
         return self.outcome != NOT_RUN and not (self.kind == FILE_EDIT and self.outcome == FAILED)
+
+    def changed_files(self) -> bool:
+        """A successful structured file modification, whether or not its record says which files (unresolved)."""
+        return self.outcome == SUCCEEDED and (self.kind == FILE_EDIT or self.unresolved is not None)
 
 
 def evidence_text(actions: list[Action]) -> str:
@@ -180,7 +191,7 @@ def _matches(index: PathIndex, candidates: list[str], bases: list[str]) -> list[
             if k is None:
                 continue
             hits = index.match(k, names)
-            if not hits and ("*" in k or "?" in k) and patterns < 50:
+            if not hits and ("*" in k or "?" in k) and patterns < MAX_PATTERN_CANDIDATES:
                 patterns += 1
                 hits = index.match_pattern(k)
             for rel, how in hits:
@@ -304,3 +315,94 @@ def attribute(rel_paths: list[str], listed: list[str], base: str, ev: RunEvidenc
             "note": "these commands of the agent ran but name no changed file; a script can still change "
                     "files it does not name, so some 'other_paths' may come from them"}
     return classes, record
+
+
+# -- writes outside the folders the agent was given (R-GOV-01, UD-6; xagent 0.12.0, D172) --------------------
+
+SCOPE_BASIS = (
+    "the agent's own successful structured file modifications in its CLI's record (Codex: a completed "
+    "file_change; agy: a file tool whose result step succeeded, of a copy only the destination), compared by "
+    "where each path lies on disk "
+    "(junctions, symbolic links and 8.3 short names resolved) with the agent's working folder, the additional "
+    "directories and the system temporary folder. Never counted: commands (a shell write is not read from its "
+    "text), failed, refused or merely proposed modifications, other tools, and actions the record does not hold "
+    "(a subagent's, where its actions are not in it). It reports; it neither blocks nor undoes a write")
+
+
+def _real_path(path: str) -> str:
+    """Where a path is on disk: junctions, symbolic links and 8.3 short names in the part of it that exists are
+    resolved (the file itself need not exist any more)."""
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return path
+
+
+def real_key(path: str) -> str:
+    return key(_real_path(path))
+
+
+def _within(k: str, folder: str) -> bool:
+    folder = folder.rstrip("\\/")
+    return k == folder or k.startswith(folder + os.sep)
+
+
+def scope_writes(actions: list[Action], roots: list[str], base: str, temp: str | None) -> dict:
+    """Where the agent's own successful writes lie, inside or outside roots (its working folder and the additional
+    directories): {"inside": [...], "outside": [...], "temporary": [...]}, each distinct path once, as it lies on
+    disk (a path written through a junction or a short name is shown where it leads), in the order of the record.
+    Writes inside the system temporary folder (temp) are informational, not outside; a path inside a root is
+    ordinary even where the root lies in the temporary folder (what an ordinary write means depends on the access
+    level: governance.recorded_changes). Relative paths are resolved against the folder they were written in (the
+    action's cwd, else base)."""
+    root_keys = {k for root in roots for k in (key(root), real_key(root))}
+    temp_keys = {key(temp), real_key(temp)} if temp else set()
+    inside: list[str] = []
+    outside: list[str] = []
+    temporary: list[str] = []
+    unread: list[str] = []
+    seen: set[str] = set()
+    for action in actions:
+        if action.kind != FILE_EDIT or action.outcome != SUCCEEDED:
+            continue
+        for named in action.paths:
+            # A structured path is taken as recorded (never read as command text: "-x.txt" is a file name here).
+            text = named.strip() if isinstance(named, str) else ""
+            try:
+                if not text or "\0" in text:
+                    raise ValueError("no path")
+                absolute = os.path.normpath(text if os.path.isabs(text) else os.path.join(action.cwd or base, text))
+            except (TypeError, ValueError):
+                unread.append(str(named)[:MAX_NAMED])     # reported as not interpreted, never dropped
+                continue
+            real = _real_path(absolute)
+            k = key(real)
+            if k in seen:
+                continue
+            seen.add(k)
+            (inside if any(_within(k, r) for r in root_keys) else
+             temporary if any(_within(k, t) for t in temp_keys) else outside).append(real)
+    found = {"inside": inside, "outside": outside, "temporary": temporary}
+    if unread:
+        found["unread"] = unread
+    return found
+
+
+def scope_findings(found: dict) -> tuple[list[dict], list[str]]:
+    """One out_of_scope_write limitation per outside path and one warning naming them; temporary-folder writes
+    are left to the record (informational)."""
+    paths = found["outside"]
+    limitations = [{"kind": "out_of_scope_write", "basis": "agent_actions", "path": p,
+                    "detail": "the agent's own record shows a successful write outside its working folder and the "
+                              f"additional directories: {p}"} for p in paths]
+    warnings = []
+    if paths:
+        shown = ", ".join(paths[:10]) + (f" (and {len(paths) - 10} more)" if len(paths) > 10 else "")
+        warnings.append(f"the agent wrote {len(paths)} file(s) outside the workspace and the additional directories "
+                        f"(its own record shows each write succeeded): {shown}. xagent neither blocks nor undoes "
+                        "such a write: check whether it was intended (workspace_changes.outside_scope)")
+    if found.get("unread"):
+        warnings.append(f"{len(found['unread'])} path(s) of the agent's successful file modifications could not be "
+                        "interpreted, so whether they lie outside the workspace is not known: "
+                        + ", ".join(repr(p) for p in found["unread"][:5]))
+    return limitations, warnings

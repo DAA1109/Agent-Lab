@@ -5,7 +5,7 @@ Codex: `-c sandbox_workspace_write.network_access=true` in the develop profile (
 `codex sandbox`, no model: HTTPS works, writes outside the workspace and .git stay refused).
 Neon: the session-only agy setting `permissions.allow = ["read_url(*)"]` (`--settings`, never
 saved), which agy also applies to its terminal sandbox's outbound network (agy documentation;
-accepted by agy without a model call; its effect is to be confirmed live)."""
+accepted by agy without a model call; the live evidence so far is recorded under R-GOV-05)."""
 
 from __future__ import annotations
 
