@@ -48,11 +48,12 @@ A delegation goes from Claude Code, guided by the skill, to `xagent`, which star
 
 - Ask first which agents the user wants, and check only what those need.
 - Ask before you install a program, change PATH or another setting, or edit a file of the user's in `<Claude folder>`.
-- Read the installer's report instead of assuming its result. `next_steps` says what is left to do.
+- Read the installer's report instead of assuming its result. Pass on every entry of `next_steps`, and say which are optional. What a first installation needs beyond them, and in which order, is under [After the installation](#after-the-installation).
+- For Codex, run the [sandbox test](#check-the-sandbox) and report its result. The installer's report does not mention it, and the readiness check does not replace it.
 - Check an existing sign-in with the status command. If it is valid, keep it. Signing in is the user's step, and files that hold credentials stay closed.
-- The governance review is the user's decision. Explain it, answer questions, and wait for the user's own words.
+- The governance review is the user's decision. Explain all of [these points](#what-the-explanation-should-cover), answer questions, and wait for the user's own words.
 - When something is refused, look for the reason and the remedy in this guide. Don't edit the installed skill, remove what the installer leaves alone, or work around a check.
-- A running session keeps the PATH it started with. After a program has been installed, the user may need a [new session](#after-the-installation). Say how to carry on there.
+- A running session keeps the PATH it started with. After a program has been installed, the user may need a [new session](#start-a-new-session). Say how to carry on there, and in which folder PaperCopter is.
 - The repository's `CLAUDE.md` is written for the people who maintain PaperCopter. To install, use, update or remove it, follow this guide, and commit nothing in the user's download.
 
 ## Prerequisites
@@ -92,7 +93,7 @@ agy --version
 
 Install what is missing from the links above. The README has the [commands for both CLIs](../README.md#getting-started). OpenAI's installer adds its folder to your PATH, and offers to remove a copy of Codex from npm if it finds one. PaperCopter works with either answer.
 
-Afterwards, open a new terminal, and start Claude Code [afresh](#after-the-installation).
+Afterwards, open a new terminal, and start Claude Code [afresh](#start-a-new-session).
 
 For Codex, Windows also has to offer the MXC sandbox, which came with the builds 26100.9278 and 26200.9278. As soon as `codex-lab` is there, you can [check it](#check-the-sandbox).
 
@@ -152,7 +153,7 @@ The installer prints one JSON object. With `--setup`, its `status` and the exit 
 | `incomplete` | 1 | At least one component reports `failed`. Its `error` gives the reason |
 | `planned` | 0 | A dry run that found something to do |
 
-**`incomplete` with exit code 3 is common, and often means that everything works.** For example, as long as `codex-lab` cannot be started by its short name, the setup lists the PATH entry as a step, although it is optional.
+**`incomplete` with exit code 3 is common, and often means that everything works.** For example, as long as `codex-lab` cannot be started by its short name, the setup lists the PATH entry as a step, although it is optional. In which order to go through the steps is under [After the installation](#after-the-installation).
 
 Without `--setup`, the report describes the skill alone. The exit code is 0 when the command succeeded and 1 when it did not, and `next_steps` may still name the governance review. With either command, exit code 2 means that the options were wrong.
 
@@ -189,11 +190,31 @@ For the readiness check, ask Claude, for example: `/external-agents Check that C
 
 ### After the installation
 
-1. Sign in to the agents you want: [Codex](#sign-in), and Gemini with `agy login`. Check first; an existing sign-in stays valid.
-2. For Codex, [check the sandbox](#check-the-sandbox). The readiness check cannot tell whether it works.
-3. Start a new Claude Code session, so that it finds the skill and any new programs. In a terminal, open a new window for it. In VS Code, close all windows and open VS Code again: until then it keeps the old PATH.
-4. Go through the [first governance review](#governance-review).
-5. Give the agents a [first assignment](../README.md#your-first-multi-agent-assignment).
+`next_steps` in the report names what the installer itself found open. That is not everything: it never mentions the sandbox test, and it mentions the sign-in to Codex only if it has just made the dedicated environment. For a first installation, go in this order:
+
+1. Settle what stands in the way of a component, such as a missing Codex CLI or a [setting in `config.toml`](#the-configuration), and run the setup again.
+2. Sign in to the agents you want: [Codex](#sign-in), and Gemini with `agy login`. Check first; an existing sign-in stays valid.
+3. For Codex, [check the sandbox](#check-the-sandbox). The readiness check cannot tell whether it works.
+4. [Start a new session](#start-a-new-session), so that Claude Code finds the skill and any new programs.
+5. Go through the [first governance review](#governance-review).
+6. Give the agents a [first assignment](../README.md#your-first-multi-agent-assignment).
+
+Adding `codex-lab` to PATH, which the report may also list, is [optional](#what-codex-lab-is-for) and can wait.
+
+### Start a new session
+
+A program receives PATH and other environment settings when it starts. A terminal or VS Code window that was open before an installation therefore keeps the old ones, and so does everything started in it. A new conversation in the same window changes nothing.
+
+- **Terminal:** leave Claude Code and open a new PowerShell window. Then:
+
+  ```powershell
+  cd "$HOME\PaperCopter"     # or the folder you downloaded PaperCopter to
+  claude
+  ```
+
+- **VS Code:** close all windows and open VS Code again. A new terminal inside VS Code is not enough. Then open the PaperCopter folder with *File > Open Folder*, and start Claude Code there.
+
+The PaperCopter folder is needed for the installer and is a convenient place for the first review and the first assignment. The skill itself works in every project, unless you installed it for one project only. If you no longer know the folder, ask Claude: the installed skill records where it was installed from (`source` in `.install-manifest.json`).
 
 ### Optional: a standing permission for xagent
 
@@ -297,7 +318,11 @@ What is checked, and when:
 
 PaperCopter does not manage updates of the Codex CLI or notices about them. That is left to Codex and to you.
 
+**Codex itself may write to this file.** The setup never changes an existing `config.toml`, but the Codex CLI keeps some settings of its own there when you use it interactively, for example through `codex-lab`. On one computer, version 0.179.0 added two lines at its first interactive start: `[tui]` and `screen_reader_detection_done = true`. So a file that has changed is not necessarily a fault, and the change need not come from PaperCopter. What matters is that the two settings above are still there; the readiness check reports them.
+
 ### Check the sandbox
+
+Do this once before Codex gets its first assignment, whichever way you installed PaperCopter. Codex runs its commands in the MXC sandbox and can run none without it. The readiness check only sees that MXC is selected, not that a command really runs in it, so it can report Codex as ready although this is missing.
 
 MXC is part of Windows. According to [OpenAI's documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox), Microsoft introduced it in Windows 11 24H2 (build 26100.9278) and 25H2 (build 26200.9278) and is still rolling it out. A new enough Windows is therefore no guarantee. OpenAI's own test, here through `codex-lab`, needs no model and uses none of your allowance:
 
@@ -306,7 +331,7 @@ MXC is part of Windows. According to [OpenAI's documentation](https://learn.chat
 $LASTEXITCODE
 ```
 
-`MXC_OK` and `0` mean that the sandbox starts. If the test fails, install the pending Windows updates and try again. On a managed computer, ask your administrator: a policy can switch MXC off (`allow_mxc = false`).
+The expected result is `MXC_OK` and, from the second line, the exit code `0`: a command ran in the sandbox. If the test fails, install the pending Windows updates and try again. On a managed computer, ask your administrator: a policy can switch MXC off (`allow_mxc = false`).
 
 Without MXC, Codex cannot run commands in PaperCopter. The report of the run then says `sandbox_unavailable` or, if a policy forbids MXC, gives Codex's own message about `allow_mxc`. PaperCopter does not fall back to another sandbox or to none. Gemini does not need MXC.
 
@@ -349,6 +374,23 @@ In Claude Code, type:
 ```
 
 Claude reads the charter and your own instruction files, and explains in plain words what the framework settles and whether anything in your files contradicts it. Ask whatever you like. If you agree, say so in your own words; Claude records them with the review.
+
+#### What the explanation should cover
+
+Claude explains briefly, and an explanation can leave something out. Before you decide, you should have heard about each of these points. If one is missing, ask for it, or read it in the [charter](../src/external-agents/config/charter.md).
+
+| Point | What the framework says |
+|---|---|
+| **Coordination** | Claude is your contact, coordinates the work, and is accountable to you for the result. Its technical judgement does not count for more than another agent's |
+| **Participation** | An external agent takes part only when you ask for it |
+| **The same permissions for all** | Codex and Gemini have the same operational permissions as Claude. What needs your approval needs it for every agent, and no agent gets more or less because of its provider. Their own CLIs may technically allow less |
+| **The same data rule for every provider** | Whether data may be used depends on the kind of data and on your authorisation, not on whether Anthropic, OpenAI or Google receives it. Ordinary project files need no further approval. Research data, confidential material and personal information need your authorisation, for Claude as for the others |
+| **Infrastructure** | Only Claude changes the infrastructure of your development environment, such as Git, packages and agent settings. The others report what they need |
+| **Subagents** | Each agent decides for itself whether to use its own subagents, and which models they use |
+| **Your approval** | Needed, among other things, for installing software and for changing system settings, lasting environment variables or your configuration files |
+| **Shared rules** | You may add [rules of your own](#shared-rules-for-all-agents). Their text goes to the agents' providers |
+
+These are rules that the agents are expected to follow. Which of them are also enforced technically depends on the agent and its CLI; [Governance](governance.md) has the details.
 
 Take the time you need. If you are not sure, stop here: the installation stays as it is, and nothing is sent. Don't accept a framework you haven't understood just to finish the installation.
 
@@ -622,9 +664,9 @@ Ask Claude first: it sees the full message, and `/external-agents Check that Cod
 | Codex environment and `codex-lab` are `failed`, and the Codex CLI is `missing` | The Codex CLI is not installed, or comes from npm or the Codex app | Install OpenAI's standalone version, and run the setup again |
 | The setup says `incomplete` | See [Read the report](#read-the-report) | Follow `next_steps`. A `codex-lab` that is not on PATH is no fault |
 | `the installed copy was changed in place` | Files of the installed skill were edited | [Changed files in the installed skill](#changed-files-in-the-installed-skill) |
-| Claude does not know the skill, or runs `xagent` in PowerShell | The session is older than the installation, or Claude Code does not find Git Bash | [Start a new session](#after-the-installation). If Git Bash is in an unusual place, set [`CLAUDE_CODE_GIT_BASH_PATH`](https://code.claude.com/docs/en/setup) |
+| Claude does not know the skill, or runs `xagent` in PowerShell | The session is older than the installation, or Claude Code does not find Git Bash | [Start a new session](#start-a-new-session). If Git Bash is in an unusual place, set [`CLAUDE_CODE_GIT_BASH_PATH`](https://code.claude.com/docs/en/setup) |
 | **Codex and Gemini** | | |
-| `'agy' was not found on PATH` | The Antigravity CLI is not installed, or the session is older than the installation | Install it if necessary. Then [start a new session](#after-the-installation); in VS Code, a new terminal is not enough |
+| `'agy' was not found on PATH` | The Antigravity CLI is not installed, or the session is older than the installation | Install it if necessary. Then [start a new session](#start-a-new-session); in VS Code, a new terminal is not enough |
 | Health: `NOT SIGNED IN` or `API KEY SIGN-IN` | No ChatGPT sign-in in the dedicated environment. A sign-in in the Codex app does not count | [Sign in](#sign-in) through `codex-lab` |
 | The Gemini check fails, although `agy` is there | Not signed in, no connection, or no access to the model | `agy login --status`, then `agy models` |
 | Health: `INCOMPLETE DEPLOYMENT` | `.codex-cli` or its `config.toml` is missing | Run `--user --setup` again |

@@ -423,6 +423,11 @@ Before every `run`, `continue` and `retry` (unless it is a dry run), the adapter
    last review (`<records>/policy/baseline.json`). A review of private instructions releases nothing, so a
    file that is now shared, or no longer, is a change even if its text is the same (D210).
 
+**Two digests of the shared rules, on purpose (D220).** This check takes the SHA-256 of the file's original bytes: has the
+user's file changed? A run's record holds the first 16 characters of the SHA-256 of the text delivered to the agent
+(decoded, without a byte-order mark, trimmed): what was the agent told? The two therefore differ, and that is no sign of a
+damaged or altered file.
+
 | State | What happens |
 |---|---|
 | Unchanged | The invocation proceeds. No model call. CLAUDE.md is not sent to the agent; the shared rules are (§2.6) |
@@ -559,7 +564,12 @@ reinstall at 0.9.0, `policy status` with the installed adapter showed only the c
 global CLAUDE.md unchanged, `f62e75e35edb8d6f…`); recorded with `policy accept --review-note` on
 2026-12-18 at 01:18:25 UTC (charter `d0d3fa80acdff3e5…`); `policy status` then reported `consistent`.
 
-### 7.7 Charters v9 and v10 (0.12.0 candidate): not reviewed yet
+### 7.7 Charters v9 and v10 (0.12.0 candidate): adopted on Razer, not yet on the Main PC
+
+*2026-12-26:* v10 was adopted on Razer on 2026-12-25, in a first review without personal files
+([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). The owner's acceptance is recorded. The
+explanation before it had left out two points: equal operational permissions, and the same data rule for every provider
+(R-GOV-12). On the Main PC the review is still to come, and what is said below about the ArcGIS protection applies there.
 
 v9 (D168) added one section, which only a consultation in Restricted Mode switches on (§2.5).
 

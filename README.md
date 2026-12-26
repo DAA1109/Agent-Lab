@@ -182,18 +182,35 @@ Check what I already have and explain what is missing.
 Ask for my approval before installing software or changing
 system settings.
 
-Guide me through any required sign-in and governance review.
+Guide me through any required sign-in. If I use Codex, check
+that its sandbox works, using the test in docs/deployment.md.
+Then guide me through the governance review.
 Leave authentication and acceptance decisions to me.
 
-When finished, check that my selected agents are ready and
-tell me if anything still requires my attention.
+When finished, check that my selected agents are ready. Tell me
+which folder PaperCopter is in, and whether anything still
+requires my attention.
 ```
 
 Claude follows the manual instructions in the collapsed section below, with the [deployment guide](docs/deployment.md) for details, and takes the routine work off your hands. Three things stay with you: approving installations and system changes, signing in to your accounts, and deciding whether to adopt PaperCopter's operating framework.
 
+For Codex, the setup includes a [short sandbox test](docs/deployment.md#check-the-sandbox). It uses none of your Codex allowance and should show `MXC_OK` and exit code `0`. Codex needs the sandbox to run commands, and the later readiness check can't tell whether it works.
+
 Claude also downloads PaperCopter to a folder on your computer, normally `PaperCopter` in your user folder. Keep it: updates are installed from there.
 
-If Claude installs a program along the way, you may have to start a new Claude Code session before it can be used. If PaperCopter itself isn't installed yet at that point, paste the same request again. Otherwise carry on with [First governance review](#first-governance-review).
+If Claude installs a program along the way, you may have to [start a new Claude Code session](#start-a-new-claude-code-session) before it can be used. If PaperCopter itself isn't installed yet at that point, paste the same request again. Otherwise carry on with [First governance review](#first-governance-review).
+
+**This route has been tested.** On 25 December 2026, a new Claude Code session installed PaperCopter 0.12.0 from its public GitHub address, with the published instructions alone. The Windows 11 computer was prepared: the required programs and the sign-ins to both providers were already in place. The route has not been tested on a computer where they are missing.
+
+The request used in that test was shorter. If your computer is prepared in the same way, a request much like it will do:
+
+```text
+Help me set up PaperCopter on this computer:
+https://github.com/DAA1109/PaperCopter
+
+Ask for my approval if you need anything from me. Give me a
+brief report when you are done, whether successful or not.
+```
 
 <details>
 <summary><h3>Prefer to install manually?</h3></summary>
@@ -254,9 +271,15 @@ This adds the same skill. Gemini runs through your normal Antigravity CLI, so it
 
 Neither command installs other software, or changes your Claude Code settings, your `CLAUDE.md`, or PATH (the list of folders in which Windows looks for programs). To see first what a command would do, add `--dry-run`.
 
-Each command ends with a report. `incomplete` is common during initial setup. Check `next_steps` for anything that still needs attention. If a component reports `failed`, check its `error` message or ask Claude to help you resolve it. You can then run the same command again; it only does what is still missing. The deployment guide explains [the report](docs/deployment.md#read-the-report) and [common problems](docs/deployment.md#troubleshooting).
+Each command ends with a report. `incomplete` is common during initial setup: it means that something is left to do, not that the installation went wrong. If a component reports `failed`, check its `error` message or ask Claude to help you resolve it. You can then run the same command again; it only does what is still missing.
 
-An installed component is not yet an agent that is ready to work. That also takes the sign-in and the governance review, which come next.
+The report lists what is left under `next_steps`. Go through it in this order:
+
+1. If it asks you to install the Codex CLI or to correct a setting, do that first, and run the setup again.
+2. Sign in, and for Codex check the sandbox (steps 4 and 5 below). Do both even if the report doesn't mention them.
+3. Go through the [first governance review](#first-governance-review).
+
+The report may also suggest adding `codex-lab` to PATH. That is optional: the commands below work without it. The deployment guide explains [the report](docs/deployment.md#read-the-report) and [common problems](docs/deployment.md#troubleshooting).
 
 #### 4. Sign in
 
@@ -272,29 +295,50 @@ If the answer is `Logged in using ChatGPT`, keep that sign-in. Otherwise sign in
 & "$env:LOCALAPPDATA\Programs\codex-lab\codex-lab.exe" login
 ```
 
-The setup's report may suggest adding `codex-lab` to PATH. That is optional. Whether Codex can use its sandbox on your computer is shown by a [short test](docs/deployment.md#check-the-sandbox).
-
 **To Gemini.** If you already use `agy`, you are probably signed in; `agy login --status` tells you. If not:
 
 ```powershell
 agy login
 ```
 
-Each sign-in opens your browser. Then carry on with [First governance review](#first-governance-review).
+Each sign-in opens your browser.
+
+#### 5. Check the Codex sandbox
+
+Skip this step if you use Gemini alone.
+
+Run the [short test in the deployment guide](docs/deployment.md#check-the-sandbox); it uses none of your Codex allowance. You should see `MXC_OK` and `0`. If you don't, follow the advice below the test. Codex needs the sandbox to run commands, and the later readiness check can't tell whether it works.
+
+Then [start a new Claude Code session](#start-a-new-claude-code-session), and carry on with the governance review.
 
 </details>
+
+### Start a new Claude Code session
+
+This is necessary when a program has just been installed, or a setting such as PATH has changed. A terminal or VS Code window that was already open doesn't notice the change, and a new conversation in that window doesn't help.
+
+- **In a terminal:** leave Claude Code and open a new PowerShell window. Go to the PaperCopter folder, and start Claude Code there:
+
+  ```powershell
+  cd "$HOME\PaperCopter"
+  claude
+  ```
+
+- **In VS Code:** close all VS Code windows and open VS Code again. Choose *File > Open Folder*, select the PaperCopter folder, and start Claude Code there.
+
+`$HOME\PaperCopter` is the usual place in your user folder. If PaperCopter was downloaded to another folder, use that one. If you don't know which, ask Claude which folder PaperCopter was installed from.
 
 ### First governance review
 
 Both routes meet here. If Claude has already taken you through this review, go straight to [your first assignment](#your-first-multi-agent-assignment).
 
-Open a new terminal window, or close all VS Code windows and open VS Code again, so that Claude Code finds everything you have installed. Start Claude Code in the PaperCopter folder (in VS Code: *File > Open Folder*) and type this, naming only the agents you use:
+In a [new Claude Code session](#start-a-new-claude-code-session) in the PaperCopter folder, type this, naming only the agents you use:
 
 ```text
 /external-agents Guide me through the first governance review, then check that Codex and Gemini are ready.
 ```
 
-PaperCopter sends nothing to another agent until you have adopted the operating framework that all agents work under. Claude guides you through it in plain words: who coordinates, what the agents may do on their own, how data and credentials are treated, and what always needs your approval. Ask about anything that is unclear. The decision is yours, and you give it in your own words. The full text is in the [operating charter](src/external-agents/config/charter.md).
+PaperCopter sends nothing to another agent until you have adopted the operating framework that all agents work under. Claude guides you through it in plain words: who coordinates, what the agents may do on their own, how data and credentials are treated, and what always needs your approval. The deployment guide lists [what the explanation should cover](docs/deployment.md#what-the-explanation-should-cover). Ask about anything that is unclear. The decision is yours, and you give it in your own words. The full text is in the [operating charter](src/external-agents/config/charter.md).
 
 You can begin with the standard framework and customise it later, by adding shared rules of your own for all agents. They are optional, and so is a personal global `CLAUDE.md`. If you have one, it keeps working as before, and PaperCopter doesn't send it to the other agents.
 
@@ -304,7 +348,11 @@ After the review, Claude runs readiness checks for your selected agents without 
 
 ### Your first multi-agent assignment
 
-PaperCopter's own README makes a good first subject: you have just used it, and it contains nothing confidential. In the PaperCopter folder, ask Claude:
+PaperCopter's own README makes a good first subject: you have just used it, and it contains nothing confidential. Start Claude Code [in the PaperCopter folder](#start-a-new-claude-code-session).
+
+*Using only one agent?* In the requests below, name that agent alone, and ask Claude to assess its findings instead of comparing two sets.
+
+Ask Claude:
 
 ```text
 Ask Codex and Gemini to independently review the Getting Started
@@ -333,8 +381,6 @@ explaining your choice. Leave the files unchanged.
 ```
 
 Claude continues the same conversations, so both agents can build on what they have already read.
-
-*Using only one agent?* Ask that agent for the review, and have Claude assess its findings.
 
 **About reasoning effort.** The example asks for medium effort, and Claude passes that on in each agent's own way: as a setting for Codex, and as the medium version of Gemini Neon. Without such a request, PaperCopter uses its defaults. For Codex, that is `xhigh`. If your Codex subscription does not support the default reasoning effort, ask Claude to start a new Codex assignment using medium reasoning effort, for example:
 

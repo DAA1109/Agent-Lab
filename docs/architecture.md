@@ -1,15 +1,16 @@
 # PaperCopter: architecture
 
-Status (2026-12-25): this repository holds the release candidate 0.12.0 with charter v10. It has no tag and is not a
-formal release. It is verified offline ([report](test-reports/2026-12-25-papercopter-0.12.0-candidate.md), D218); the
-rehearsal on a second computer and the live checks follow ([test plan](test-plan.md)). It consists of part 1
+Status (2026-12-26): this repository holds the release candidate 0.12.0 with charter v10. It has no tag and is not a
+formal release. It is verified offline ([report](test-reports/2026-12-25-papercopter-0.12.0-candidate.md), D218), public
+since 2026-12-25 (`9f9203b`, D219), and validated on Razer, the second computer
+([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). The checks on the Main PC and the final review follow ([test plan](test-plan.md)). It consists of part 1
 (D168–D172), the corrections after the maintainer review (D184–D190), the framework that no longer depends on one
 user's rules (D206, D207), the user's own shared rules (D208, D210) and, outside the skill, the `codex-lab` launcher
 (D194), the new installer (D196–D199) and the standard configuration of the dedicated Codex environment (D200–D203).
 Nothing here needs the DCGG LP Monitor or the material of its pilot, which is concluded (D204).
-The latest version in use is 0.11.4 with charter v8 (tag `xagent-v0.11.4`), installed at user level on the Main PC
-(section 12, D166). It was also on Razer, the validation machine, from 2026-12-22 (D167) until the environment there
-was reset (reported on 2026-12-24; test plan, T6). The development repository has had no installed copy of its own
+The Main PC still uses 0.11.4 with charter v8 (tag `xagent-v0.11.4`), installed at user level (section 12, D166). Razer has
+had the candidate since 2026-12-25; 0.11.4 was there from 2026-12-22 (D167) until its environment was reset on
+2026-12-24. The development repository has had no installed copy of its own
 since Phase 4D (D159).
 The project's name is PaperCopter since 2026-12-24 (D212). Older passages and dated records call it Agent-Lab,
 which is still the name of the folder it is developed in, or DCGG. How to install and use it:
@@ -167,6 +168,11 @@ quality or methodological standards unless the user has already authorised that 
 start of the next stage of the same task, Claude revisits the earlier stage's future requirements;
 those the new stage needs are now current. Technically equivalent alternatives remain the agent's own
 decision.
+
+*Known gap, 2026-12-26 (R-RUN-14, provisional).* The outcome describes the run, not the whole task. After an ordinary
+follow-up that did not mention it, an approval that was still open was no longer listed, with both providers; the run
+ended as `success`. Nothing was done without approval. Before a task is called finished, look at the requirements of the
+conversation's earlier runs too. Coordination instructions are the preferred first remedy (D220).
 
 ## 3. Components
 
@@ -556,7 +562,8 @@ A denial by an explicit deny rule does not end the turn (H9).
 
 Each source reports what it saw, so one refusal can give several limitations: in B4 N1 one refused
 overwrite gave three `permission` limitations (transcript, `denied_actions`, the stderr notice). Count
-refusals from the actions, not from the limitations.
+refusals from the actions, not from the limitations. With Codex, too, one refusal can appear twice, as `event_stream` and
+as `heuristic` (R-RUN-16). An entry with basis `heuristic` alone may stand for no refusal at all (R-RUN-15).
 
 Codex (0.12.0, R-RUN-03, D172). `codex exec` cannot request a file-change approval, so Codex refuses
 such a change itself. Its event stream marks the change only as `failed`, like a patch that did not
@@ -1001,6 +1008,13 @@ subscription quota consumption: providers meter those in ways xagent cannot see.
     does. The result's `delivery` gives the Delegation and the Turn separately; the task's own state
     is the outcome.
 
+    *Known defect, 2026-12-26 (R-VER-07).* A pass is meant to rest on direct evidence: structured output, the
+    transcript or a failed tool call. A `heuristic` finding, a match in the words of a reply, may raise an alert and
+    no more. The Gemini driver does not look at the basis when it credits `access_profiles:read_only`, and on Razer a
+    phrase in a reply earned that credit. Only the coverage figure is affected. The check revision (`CHECK_REVISIONS`
+    in `compat.py`) could later retire such credits, because a pass of another revision does not count. When it is
+    corrected is the owner's decision ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), section 9).
+
     Stage B3 (D171) checked the candidate against the real installed CLIs without a
     model call. Codex CLI 0.178.0 read as assumed. agy's real help (Go's flag layout on stderr) was not
     read, which held every Neon launch; help is now read for what it declares, under the maintenance
@@ -1195,7 +1209,8 @@ verifies against the tag (D167,
 
 ### The installer from 0.12.0 on
 
-A candidate, not yet used on a real installation. Decisions D196 to D201; findings R-INS-01, R-INS-02, R-OPS-03 and
+Used once on a real installation: the first installation on Razer, 2026-12-25 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md)). An update of an installed
+version has been tested offline only (R-INS-01; the Main PC is to follow). Decisions D196 to D201; findings R-INS-01, R-INS-02, R-OPS-03 and
 R-DEP-03. How to use it is in the [deployment guide](deployment.md); this section says how it works.
 
 | `py -3.13 -I tools/install.py` … | Looks after |

@@ -692,6 +692,18 @@ against the fake CLIs; B3 ran the authorised read-only queries of the real CLIs,
   - **Hygiene review** before the publication: three status passages that would be wrong on `main` are corrected.
   - **How the complete suite is run** is settled in the [test plan](docs/test-plan.md#t1-offline-tests).
   - Values to compare, open checks and limits: [report](docs/test-reports/2026-12-25-papercopter-0.12.0-candidate.md).
+- **Published and validated on a second computer (2026-12-25 and 26, D219–D222).** The package is unchanged.
+  - **Publication:** the candidate is on `main` as one combined commit, `9f9203b`, without a tag or a GitHub Release.
+  - **Validation on Razer:** a fresh Claude Code session installed it from the public address, on a prepared computer. The
+    regression, with nine delegations to both providers, found no release blocker. Not everything was tested, and one point
+    is inconclusive: [report](docs/test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md).
+  - **Open findings:** R-VER-07 (a wording match counted as validation) and R-RUN-14 (an open approval that a follow-up no
+    longer lists; provisional), both P2. Five smaller ones are in the backlog.
+  - **README and deployment guide:** the Codex sandbox check is a step of its own. New: starting a new session and returning to
+    the folder, the order of the remaining steps, what the first governance review should cover, and that Codex itself may
+    write to its `config.toml`.
+  - **Release sequence:** an additional real workload is no longer required. The update on the Main PC, its checks and the
+    final review are still to come.
 
 ## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`, pushed with `main` on 2026-12-21; installed and regression-tested on Razer on 2026-12-22 (D167))
 

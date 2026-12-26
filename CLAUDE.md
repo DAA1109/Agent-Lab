@@ -50,9 +50,10 @@ Established practice, until 2026-12-25 in the README:
 - **An installed copy changes only through the installer,** with the user's approval. A deployment gets a report of its
   own, committed separately from the source change.
 - **Git:** `main` is the public default branch. History is never rewritten, and tags are never moved. GitHub receives
-  only what the owner has authorised, by explicit refs, and a push publishes. The development history of 0.12.0 stays
-  local: `main` gets the candidate as one combined commit, and no branch that contains that history is pushed or merged
-  into `main` (D216).
+  only what the owner has authorised, by explicit refs, and a push publishes. All work starts from
+  `main`, which has the candidate of 0.12.0 as one combined commit (`9f9203b`, D219). The development history before it
+  stays local: the branch `xagent-0.12.0` is closed, and no branch that contains that history is pushed or merged into
+  `main` (D216).
 - **Personal paths** are checked before anything is committed or shared. In Git Bash:
   `n="$(basename "$HOME")"; git grep --untracked -n -I -i -F -e "$n" -e "${n// /-}"`, and in PowerShell:
   `$n = Split-Path $env:USERPROFILE -Leaf; git grep --untracked -n -I -i -F -e $n -e ($n -replace ' ','-')`. For what is
