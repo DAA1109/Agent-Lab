@@ -8,8 +8,8 @@
 | C3 Codex live | Codex driver against the real Codex CLI, in a disposable workspace | 9 of 11 Codex authorised | Codex Stage 3 | Done ([report](test-reports/2026-12-17-codex-stage-3.md)) |
 | T5 collaboration | Three agents on a real product (the DCGG LP Monitor pilot) | Codex 6, Neon 7 | 0.7.0 pilot | Done ([report](test-reports/2026-12-17-t5-monitor-pilot.md)); change attribution failed, fixed in 0.8.0 |
 | T4 deployment | Installation at user level, test from another folder, rollback | 1 | 5 | Superseded (noted 2026-12-22): done in Phase 4 on 2026-12-20: the rehearsal with rollback ([4A](test-reports/2026-12-20-phase-4a.md)), the user-level installation ([4B](test-reports/2026-12-20-phase-4b.md)), two independent projects in fresh sessions ([4C](test-reports/2026-12-20-phase-4c.md), partially verified, D156) and recovery from a fresh clone ([4D](test-reports/2026-12-20-phase-4d.md)). Later updates after a verified backup: 0.11.3 (D158), 0.11.4 (D166; Razer, D167) |
-| T6 the real Codex CLI, through `codex-lab` and xagent | The launcher built from the repository. On Razer: start, the existing sign-in shared with xagent, interactive use. On the Main PC: replacing the installed launcher. From stage 5: the deployment report, and the MXC sandbox as xagent asks for it | About 5, short prompts | 0.12.0, stage 8 of D180 | Razer: done on 2026-12-26, one point inconclusive ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). **Main PC: open.** The lists are in T6 below (D194, D195, D200–D202) |
-| T7 the installer on the two computers | `--user --setup`. On Razer a new installation of the skill and the launcher beside the existing Codex environment: the rehearsal, guided by Claude from the public address, before the first formal release. On the Main PC an update from 0.11.4 | 0 | 0.12.0, stage 8 of D180 | Razer: done on 2026-12-25, with a shorter request than the README's ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). **Main PC: open.** The lists are in T7 below (D196–D201, D211, D214) |
+| T6 the real Codex CLI, through `codex-lab` and xagent | The launcher built from the repository. On Razer: start, the existing sign-in shared with xagent, interactive use. On the Main PC: replacing the installed launcher. From stage 5: the deployment report, and the MXC sandbox as xagent asks for it | About 5, short prompts | 0.12.0, stage 8 of D180 | Razer: done on 2026-12-26, one point inconclusive ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). Main PC: done on 2026-12-26 ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224). The lists are in T6 below (D194, D195, D200–D202) |
+| T7 the installer on the two computers | `--user --setup`. On Razer a new installation of the skill and the launcher beside the existing Codex environment: the rehearsal, guided by Claude from the public address, before the first formal release. On the Main PC an update from 0.11.4 | 0 | 0.12.0, stage 8 of D180 | Razer: done on 2026-12-25, with a shorter request than the README's ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). Main PC: done on 2026-12-26 ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224). The lists are in T7 below (D196–D201, D211, D214) |
 | T8 the portable governance with the real CLIs | The first review as the user's adoption of the framework and, apart from it, the refusal without one; the charter and the shared rules as the real agents take them up. T6's three runs are among its calls | 5, at most 7 | 0.12.0, stage 8 of D180 | Done on Razer on 2026-12-26, with five calls ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). The explanation at the first review was incomplete (R-GOV-12). The list is in T8 below (D206–D208, D214) |
 | R1 Razer validation | xagent deployed on a second Windows computer and validated there: V0 deployment, V1 and V2 live CLI compatibility, V3 the skill end to end, V4 three analysts in parallel | V0–V3: 16 (Codex 7, Neon 9); V4: 4 (2 each) | after Phase 4D | Done on 2026-12-20, testing 0.11.3 ([V0–V4 record](test-reports/2026-12-20-razer-v0-v4.md); its section 12 holds the primary-record reconciliation of 2026-12-22, D167). Three defects found, corrected in 0.11.4 (D162–D164) |
 | R2 0.11.4 regression | On Razer: release identity, offline suite, backup and update, the live render check, backticked requirement tags live | 4 (2 each) | 0.11.4 | Done on 2026-12-22 ([report](test-reports/2026-12-22-xagent-0.11.4-razer-regression.md), D167). Not a CLI compatibility certification |
@@ -49,14 +49,14 @@ In D180, stage 7 is steps 2 and 3, stage 8 is steps 5 to 7, and stage 9 is steps
 [report](test-reports/2026-12-25-papercopter-0.12.0-candidate.md), section 7).
 *2026-12-26:* steps 4 and 5 are done, and so is Razer's part of step 6 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D219, D220). The evidence from
 Razer is brought together (step 7).
+*Later the same day:* the Main PC's part of step 6 is done too ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224).
 
 **Still to do before the release:**
 
-- **The Main PC's part of step 6:** the update from 0.11.4 with everything in [T7](#t7-the-installer-on-the-two-computers-razer-done-main-pc-open)
-  marked "Main PC" or "Both", and `xagent doctor codex` from T6. Its results are then added (step 7).
-- **The owner's decisions:** when R-VER-07 and R-RUN-14 are corrected; and UD-10, that is, whether the release needs what
-  Razer could not show: a first sign-in, a missing `.codex-cli` and a computer without Python 3.13.
-- **Steps 8 and 9.**
+- **Steps 8 and 9.** The owner has accepted the Main PC's results (D225), which completes step 7.
+
+**Accepted as limitations of 0.12.0 (D223), not tested and not outstanding:** installing Python 3.13 where it is absent,
+making a missing `.codex-cli` on a real computer, and the first sign-in to it. R-VER-07 and R-RUN-14 are in the backlog.
 
 A representative real workload was part of step 6 until 2026-12-26. The owner has taken it out of the release acceptance
 (D221). It is neither failed nor outstanding.
@@ -441,7 +441,7 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 - **Functional test:** `doctor` and one consult from a folder outside Agent-Lab.
 - **Rollback:** dry run of uninstalling and restoring the settings.
 
-## T6: the real Codex CLI, through `codex-lab` and xagent (Razer done, Main PC open)
+## T6: the real Codex CLI, through `codex-lab` and xagent (done on both computers)
 
 **Results on Razer, 2026-12-25 and 26** ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), sections 7.2 and 7.3):
 
@@ -449,11 +449,11 @@ Additional paid test sessions are avoided; their expected cost is stated before 
 |---|---|
 | Version; the existing sign-in; interactive session; Ctrl+C in the session and during `exec`; `--no-daemon` | Passed. Ctrl+C during a reply was not tried |
 | The background server of an ordinary interactive session | **Inconclusive:** none was started, for a reason that was not found. Accepted by the owner; not to be counted as passed |
-| `xagent doctor codex` | Passed on Razer. **Open on the Main PC** |
+| `xagent doctor codex` | Passed on Razer, and on 2026-12-26 on the Main PC ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), section 6) |
 | The live render check | Passed, five of five |
 | The request outranks the file; develop run, continuation, read-only run | Passed. Each refused write was one PowerShell command |
-| Replacing an installed launcher | Open: Main PC, if the owner wants it |
-| A CLI update; a first sign-in | Not tested. No update was due; the first sign-in depends on UD-10 |
+| Replacing an installed launcher | Not done: the Main PC's is current, and the owner wants no forced replacement |
+| A CLI update; a first sign-in | Not tested. No update was due; the first sign-in is an accepted limitation (D223) |
 
 What follows is the plan as it was before these checks.
 
@@ -481,7 +481,8 @@ its C# launcher, the source deployment and xagent are removed, and the old launc
 | A first sign-in: `codex-lab login` with a new `.codex-cli` | Signed in within `.codex-cli`; Codex Desktop's sign-in and settings are unchanged | **Open.** It depends on the decision about the rehearsal (UD-10). Razer is not signed out for it. If its kept sign-in has lapsed, signing in again is not a first sign-in |
 
 The deployment regression on Razer follows these checks (stage 8 of D180). R-DEP-04 stays open until the live
-validation is done. *2026-12-26:* done on Razer; the Main PC's part and the first sign-in are open.
+validation is done. *2026-12-26:* done on both computers. The first sign-in is an accepted
+limitation, and R-DEP-04 is closed for 0.12.0 (D223).
 
 ### The dedicated environment and the MXC sandbox (D200–D202)
 
@@ -498,7 +499,7 @@ the real CLI confines a command as asked is for these checks to show. Each needs
 | A read-only run that tries to write | Refused, nothing changed | 1 | As above |
 
 *2026-12-26:* the three points in the next paragraph are now shown live on Razer, with Codex CLI 0.179.0 and one way of
-writing. R-DEP-03 and R-DEP-05 still wait for the Main PC's `doctor codex`.
+writing. The Main PC's `doctor codex` has passed as well (D224).
 
 **What is still open until these checks are done.** Shown offline: every run asks for MXC. Seen live earlier: `codex
 sandbox` with `-c windows.sandbox=mxc` ran a command (2026-12-17), and runs were confined by MXC where the
@@ -512,9 +513,10 @@ configuration named it. Not shown yet, each on its own row above:
 Not provoked: a computer without MXC, or a policy that forbids it. What xagent does then rests on Codex's
 documentation and source. R-DEP-03 and R-DEP-05 stay open until these checks are done; the installation guidance that
 R-DEP-05 also needs is in the [deployment guide](deployment.md#update-the-codex-cli). A first installation, where the
-set-up makes the environment itself, stays open with UD-10.
+set-up makes the environment itself, stays open with UD-10. *2026-12-26:* no longer current: R-DEP-05 is resolved (D225),
+and R-DEP-03 is closed for 0.12.0 with the first installation as an accepted limitation (D223).
 
-## T7: the installer on the two computers (Razer done, Main PC open)
+## T7: the installer on the two computers (done)
 
 **Results on Razer, 2026-12-25** ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), sections 5 and 7.1). The rehearsal succeeded on a prepared computer, and
 the rows for "Both" passed there. With reservations:
@@ -524,8 +526,9 @@ the rows for "Both" passed there. With reservations:
 - Claude did not pass on the optional `PATH` entry from `next_steps`.
 - Not tested: a missing `.codex-cli` (UD-10), and the way back to 0.11.4.
 
-**Open: every row for the Main PC,** the rows for "Both" included. The installer's update has not been run on a real
-installation yet, and R-INS-01 stays open until then.
+**Results on the Main PC, 2026-12-26** ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), section 6). Every row for
+the Main PC and for "Both" passed, the update from 0.11.4 included; R-INS-01 is resolved. The way back to 0.11.4 was not
+rehearsed on the real installation. A missing `.codex-cli` is an accepted limitation (D223).
 
 The offline tests work in temporary folders. The checks need no model call, and the owner's go-ahead.
 

@@ -704,6 +704,16 @@ against the fake CLIs; B3 ran the authorised read-only queries of the real CLIs,
     write to its `config.toml`.
   - **Release sequence:** an additional real workload is no longer required. The update on the Main PC, its checks and the
     final review are still to come.
+- **In use on the Main PC (2026-12-26, D223, D224).** The package is unchanged.
+  - **Update from 0.11.4** by the new set-up, with the owner's shared rules in place first and one governance review for
+    charter v10. All checks planned for this computer passed, without a model call:
+    [report](docs/test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md).
+  - **Findings:** R-INS-01, R-OPS-03, R-DEP-05 and R-VER-01 are resolved. R-VER-07 and R-RUN-14 stay in the backlog.
+  - **Accepted limitations of this release, not tested:** installing Python 3.13 where it is absent, making a missing
+    dedicated Codex environment on a real computer, and the first sign-in to it.
+  - **README:** it now tells the two meanings of the installer's `incomplete` apart by the exit code.
+  - **Deployment guide:** what OpenAI's installer was once seen to do to `PATH`.
+  - **Still to come:** the final review, the tag and the GitHub Release.
 
 ## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`, pushed with `main` on 2026-12-21; installed and regression-tested on Razer on 2026-12-22 (D167))
 

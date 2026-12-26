@@ -40,7 +40,7 @@ authorised the squash integration and the publication (D216, D219).
 | Its tree | `d3dd4aa2b91b69e7ed7ae9d84c874b13bbad5a82`, the same as the final candidate of stage 7 |
 | Installable package | 45 files, xagent 0.12.0, fingerprint `5f4149dbca39b6ad369526bf04525bbaab13520da42cf3e74f54074d70b09c5b` |
 | Push | 22:44, `main` only, a fast-forward without force |
-| Checked afterwards, without signing in | `main` is the only branch and has this commit; the five tags are unchanged; the development history is not public; README with diagram and collapsed section, raw file, guide, templates and licence can be read. The repository's description on GitHub still has an old wording |
+| Checked afterwards, without signing in | `main` is the only branch and has this commit; the five tags are unchanged; the development history is not public; README with diagram and collapsed section, raw file, guide, templates and licence can be read. The repository's description on GitHub still had its old wording then. *2026-12-26:* it now reads "A lightweight multi-agent collaboration environment for Claude Code users." |
 
 There is no tag and no GitHub Release for 0.12.0. The development branch `xagent-0.12.0` stays local and is closed.
 
@@ -758,6 +758,9 @@ own.
 **Everything under `src/external-agents` belongs to the package,** `SKILL.md`, the charter and the reference documents
 included. A change there gives another fingerprint, and the result is no longer the package tested here. That concerns
 corrections of R-VER-07, R-RUN-14, R-RUN-15, R-RUN-16, R-VER-08 and R-VER-09. README and `docs/` lie outside.
+
+*Later on 2026-12-26:* the first three rows of the table are done. The Main PC's checks passed, and the owner has decided the
+two questions (D223, D224; [Main PC report](2026-12-26-papercopter-0.12.0-main-pc-deployment.md)).
 
 | Still to do | Where it is described |
 |---|---|

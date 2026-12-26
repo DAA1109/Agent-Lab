@@ -271,7 +271,12 @@ This adds the same skill. Gemini runs through your normal Antigravity CLI, so it
 
 Neither command installs other software, or changes your Claude Code settings, your `CLAUDE.md`, or PATH (the list of folders in which Windows looks for programs). To see first what a command would do, add `--dry-run`.
 
-Each command ends with a report. `incomplete` is common during initial setup: it means that something is left to do, not that the installation went wrong. If a component reports `failed`, check its `error` message or ask Claude to help you resolve it. You can then run the same command again; it only does what is still missing.
+Each command ends with a report. With `--setup`, the status `incomplete` can mean two things, and the exit code tells them apart:
+
+- **Exit code 3:** all components are in place, and some steps are left for you. This is common during initial setup.
+- **Exit code 1:** at least one component reports `failed`. Check its `error` message or ask Claude to help you resolve it.
+
+In PowerShell, `$LASTEXITCODE` shows the exit code of the last command. You can run the same command again at any time; it only does what is still missing.
 
 The report lists what is left under `next_steps`. Go through it in this order:
 

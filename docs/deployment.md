@@ -93,6 +93,8 @@ agy --version
 
 Install what is missing from the links above. The README has the [commands for both CLIs](../README.md#getting-started). OpenAI's installer adds its folder to your PATH, and offers to remove a copy of Codex from npm if it finds one. PaperCopter works with either answer.
 
+**OpenAI's installer and your PATH.** On 17 December 2026, on the computer PaperCopter is developed on, OpenAI's installer for Codex CLI 0.178.0 did more than add its folder. It rewrote the whole user PATH: a variable in it (`%LOCALAPPDATA%`) was replaced by the folder it stands for, and the type of the registry value changed from `REG_EXPAND_SZ` to `REG_SZ`. This is one observation, and other versions of that installer may behave differently. If your PATH contains variables that you want to keep, note its value first. PaperCopter's own installer does not change PATH.
+
 Afterwards, open a new terminal, and start Claude Code [afresh](#start-a-new-session).
 
 For Codex, Windows also has to offer the MXC sandbox, which came with the builds 26100.9278 and 26200.9278. As soon as `codex-lab` is there, you can [check it](#check-the-sandbox).
@@ -346,7 +348,7 @@ $env:CODEX_HOME = "$env:USERPROFILE\.codex-cli"     # for this window only
 powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
 ```
 
-In both cases, the installer adds its folder to your PATH if it is not there.
+In both cases, OpenAI's installer adds its folder to your PATH if it is not there. It may also rewrite the rest of the value, as described under [Check what you already have](#check-what-you-already-have).
 
 ### Update or replace codex-lab
 

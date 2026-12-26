@@ -3,13 +3,14 @@
 Status (2026-12-26): this repository holds the release candidate 0.12.0 with charter v10. It has no tag and is not a
 formal release. It is verified offline ([report](test-reports/2026-12-25-papercopter-0.12.0-candidate.md), D218), public
 since 2026-12-25 (`9f9203b`, D219), and validated on Razer, the second computer
-([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). The checks on the Main PC and the final review follow ([test plan](test-plan.md)). It consists of part 1
+([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220), and on the Main PC
+([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224). The final review follows ([test plan](test-plan.md)). It consists of part 1
 (D168–D172), the corrections after the maintainer review (D184–D190), the framework that no longer depends on one
 user's rules (D206, D207), the user's own shared rules (D208, D210) and, outside the skill, the `codex-lab` launcher
 (D194), the new installer (D196–D199) and the standard configuration of the dedicated Codex environment (D200–D203).
 Nothing here needs the DCGG LP Monitor or the material of its pilot, which is concluded (D204).
-The Main PC still uses 0.11.4 with charter v8 (tag `xagent-v0.11.4`), installed at user level (section 12, D166). Razer has
-had the candidate since 2026-12-25; 0.11.4 was there from 2026-12-22 (D167) until its environment was reset on
+The Main PC has used 0.12.0 with charter v10 since 2026-12-26, installed at user level (section 12, D224); before that it had
+0.11.4 with charter v8 (D166). Razer has had the candidate since 2026-12-25; 0.11.4 was there from 2026-12-22 (D167) until its environment was reset on
 2026-12-24. The development repository has had no installed copy of its own
 since Phase 4D (D159).
 The project's name is PaperCopter since 2026-12-24 (D212). Older passages and dated records call it Agent-Lab,
@@ -329,7 +330,7 @@ network; since 0.7.0 it is reserved by instruction and detection only, for Neon 
 
 ## 5. Governance: instruction, detection, limits
 
-**Instruction.** The charter (`config/charter.md`; version 8 in the installed 0.11.4, version 10 in the
+**Instruction.** The charter (`config/charter.md`; version 8 in 0.11.4, version 10 in the
 0.12.0 candidate) is placed before every brief. It sets out:
 - the roles: Claude's organisational duties, the agent's role as set in the brief, its own judgement,
   tools and subagents, and how disagreements are settled;
@@ -1151,6 +1152,8 @@ baseline and records were again unchanged. **On Razer**, the independent validat
 path replaced 0.11.3 with 0.11.4 on 2026-12-22, again after a verified backup; the installed copy
 verifies against the tag (D167,
 [test-reports/2026-12-22-xagent-0.11.4-razer-regression.md](test-reports/2026-12-22-xagent-0.11.4-razer-regression.md)).
+**0.12.0 replaced 0.11.4 on the Main PC on 2026-12-26,** by the new installer (commit `07bbc6f`, fingerprint
+`5f4149db…`; D224, [report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md)).
 
 - **Install:** `py -3.13 -I tools/install.py --user` copies the skill to
   `~/.claude/skills/external-agents/` with a manifest. `--uninstall` removes exactly those files. A dry
@@ -1209,8 +1212,9 @@ verifies against the tag (D167,
 
 ### The installer from 0.12.0 on
 
-Used once on a real installation: the first installation on Razer, 2026-12-25 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md)). An update of an installed
-version has been tested offline only (R-INS-01; the Main PC is to follow). Decisions D196 to D201; findings R-INS-01, R-INS-02, R-OPS-03 and
+Used on two real computers: the first installation on Razer, 2026-12-25 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md)), and the update from
+0.11.4 on the Main PC, 2026-12-26 ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md)). The rollback after a failure
+has been tested offline only. Decisions D196 to D201; findings R-INS-01, R-INS-02, R-OPS-03 and
 R-DEP-03. How to use it is in the [deployment guide](deployment.md); this section says how it works.
 
 | `py -3.13 -I tools/install.py` … | Looks after |

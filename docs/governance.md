@@ -6,8 +6,8 @@ candidate (§2.5), and made independent of any one user's rules there on 2026-12
 the user's own rules for every agent (§2.6, D208). It applies to Claude, to Neon, to Codex and to every
 future external agent, in every project. It is implemented in:
 
-- the operating charter (`src/external-agents/config/charter.md`): v8 in the installed release 0.11.4, v10
-  in the 0.12.0 candidate;
+- the operating charter (`src/external-agents/config/charter.md`): v8 in the release 0.11.4, v10
+  in the 0.12.0 candidate, which both of the owner's computers use;
 - xagent, in the same two versions;
 - the `external-agents` skill (`src/external-agents/SKILL.md`).
 
@@ -564,12 +564,13 @@ reinstall at 0.9.0, `policy status` with the installed adapter showed only the c
 global CLAUDE.md unchanged, `f62e75e35edb8d6f…`); recorded with `policy accept --review-note` on
 2026-12-18 at 01:18:25 UTC (charter `d0d3fa80acdff3e5…`); `policy status` then reported `consistent`.
 
-### 7.7 Charters v9 and v10 (0.12.0 candidate): adopted on Razer, not yet on the Main PC
+### 7.7 Charters v9 and v10 (0.12.0 candidate): adopted on Razer and on the Main PC
 
 *2026-12-26:* v10 was adopted on Razer on 2026-12-25, in a first review without personal files
 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). The owner's acceptance is recorded. The
 explanation before it had left out two points: equal operational permissions, and the same data rule for every provider
-(R-GOV-12). On the Main PC the review is still to come, and what is said below about the ArcGIS protection applies there.
+(R-GOV-12). On the Main PC the owner adopted v10 on 2026-12-26, in one review with their shared rules, which hold the complete
+ArcGIS protection ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224).
 
 v9 (D168) added one section, which only a consultation in Restricted Mode switches on (§2.5).
 
