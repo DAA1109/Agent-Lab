@@ -1,16 +1,16 @@
 # PaperCopter: architecture
 
-Status (2026-12-26): this repository holds the release candidate 0.12.0 with charter v10. It has no tag and is not a
-formal release. It is verified offline ([report](test-reports/2026-12-25-papercopter-0.12.0-candidate.md), D218), public
+Status (2026-12-26): this repository holds PaperCopter 0.12.0 with charter v10, the first formal release (tag
+`xagent-v0.12.0`, D226). It is verified offline ([report](test-reports/2026-12-25-papercopter-0.12.0-candidate.md), D218), public
 since 2026-12-25 (`9f9203b`, D219), and validated on Razer, the second computer
 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220), and on the Main PC
-([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224). The final review follows ([test plan](test-plan.md)). It consists of part 1
+([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224). It consists of part 1
 (D168–D172), the corrections after the maintainer review (D184–D190), the framework that no longer depends on one
 user's rules (D206, D207), the user's own shared rules (D208, D210) and, outside the skill, the `codex-lab` launcher
 (D194), the new installer (D196–D199) and the standard configuration of the dedicated Codex environment (D200–D203).
 Nothing here needs the DCGG LP Monitor or the material of its pilot, which is concluded (D204).
 The Main PC has used 0.12.0 with charter v10 since 2026-12-26, installed at user level (section 12, D224); before that it had
-0.11.4 with charter v8 (D166). Razer has had the candidate since 2026-12-25; 0.11.4 was there from 2026-12-22 (D167) until its environment was reset on
+0.11.4 with charter v8 (D166). Razer has had 0.12.0 since 2026-12-25; 0.11.4 was there from 2026-12-22 (D167) until its environment was reset on
 2026-12-24. The development repository has had no installed copy of its own
 since Phase 4D (D159).
 The project's name is PaperCopter since 2026-12-24 (D212). Older passages and dated records call it Agent-Lab,
@@ -204,10 +204,10 @@ and [test-reports/2026-12-17-codex-stage-3.md](test-reports/2026-12-17-codex-sta
 | Delegation skill | `src/external-agents/SKILL.md` + `reference/` | Recognise explicit requests, choose a collaboration pattern, write self-contained briefs, coordinate exchanges, resolve requirements and resume conversations, integrate, verify and report |
 | Invocation Adapter | `src/external-agents/scripts/xagent.py` (entry) and `scripts/xagent_lib/` | Reliable invocation, prompt handling, model and access selection, workspace parity, timeouts, JSON parsing, error, limitation, requirement and handover reporting, chain diagnostics, governance consistency check, data authorisations, run records |
 | Agent registry | `src/external-agents/config/agents.json` | Agent names, providers, drivers, executables, allowed models, access profiles, defaults, validated CLI versions, coordination thresholds |
-| Operating charter | `src/external-agents/config/charter.md` | The framework the user adopts for every agent: the common rules, roles, reserved responsibilities and the reply format, added to every task |
+| Operating charter | `src/external-agents/config/charter.md` | The framework the user adopts for every agent: the common rules, roles, reserved responsibilities and the reply format. It opens every new conversation with an external agent (section 5) |
 | Shared rules (0.12.0, optional) | `rules/papercopter-shared.md` in the Claude configuration folder: the user's own file, not part of the skill | The user's own rules for every agent, sent after the charter as they were reviewed ([governance.md](governance.md) §2.6) |
 | Policy configuration | `src/external-agents/config/policy.json` | Which files the governance check watches besides the charter: the user's global CLAUDE.md and shared rules, both optional, and their imports. It marks the shared rules as the only one that is sent; a change of this mark needs a review too (D210) |
-| Installer | `tools/install.py` (in the repository only, not part of the skill) | Copies the skill to a project or to user level, with a SHA-256 manifest; update and removal touch only what it installed. From 0.12.0 (candidate) a failed update is undone, and `--user --setup` also makes the dedicated Codex environment and deploys the launcher (§12) |
+| Installer | `tools/install.py` (in the repository only, not part of the skill) | Copies the skill to a project or to user level, with a SHA-256 manifest; update and removal touch only what it installed. From 0.12.0 a failed update is undone, and `--user --setup` also makes the dedicated Codex environment and deploys the launcher (§12) |
 | Standard Codex configuration | `examples/codex-cli/config.toml` (in the repository only, not part of the skill) | What the set-up puts into a dedicated Codex environment that has no `config.toml` (0.12.0, §10, §12) |
 | `codex-lab` launcher | `tools/codex-lab/` (in the repository only, not part of the skill) | The user's entry to the dedicated Codex environment in a terminal: interactive work and sign-in (§10). Built on each computer. It and xagent never start each other |
 | Pilot marker | `xagent.pilot.json` in the repository's folder (not part of the skill) | Makes every command of the source adapter use the repository's `.runtime`, apart from the records of the installed skill. Only its name comes from the pilot (D204) |
@@ -330,8 +330,19 @@ network; since 0.7.0 it is reserved by instruction and detection only, for Neon 
 
 ## 5. Governance: instruction, detection, limits
 
-**Instruction.** The charter (`config/charter.md`; version 8 in 0.11.4, version 10 in the
-0.12.0 candidate) is placed before every brief. It sets out:
+**Instruction.** The charter (`config/charter.md`; version 8 in 0.11.4, version 10 in
+0.12.0) applies throughout a conversation with an external agent. Its full text is not repeated with every message:
+- **A new conversation** opens with it, and the first brief follows. So does a `retry` that starts again outside a
+  conversation.
+- **An ordinary continuation**, and a `retry` within a conversation, begins with a short note instead: the charter from
+  the start of the conversation still applies, the reply sections included. A changed charter therefore reaches new
+  conversations; an open one keeps the text it began with.
+- **What changes for an open conversation** is stated in its next message: that Restricted Mode begins, with the
+  charter's section for it, or has ended (D207), and shared rules that are new, changed or withdrawn (D208). xagent
+  repeats this until a message that says so is known to have arrived.
+- **A diagnostic run** with `--no-charter` sends the brief alone.
+
+The charter sets out:
 - the roles: Claude's organisational duties, the agent's role as set in the brief, its own judgement,
   tools and subagents, and how disagreements are settled;
 - the common rules, which bind every agent, Claude included, and the project instruction files;
@@ -919,7 +930,7 @@ subscription quota consumption: providers meter those in ways xagent cannot see.
     unreadable or incomplete record makes unexplained changes `unknown`; unknown agy step types are
     kept as weak evidence (`possible`); unknown Codex event or item types are counted with a warning
     that the output format may have changed.
-  - **From 0.12.0** (candidate, D168; committed in `5a06856`, not released): the warning above is
+  - **From 0.12.0** (D168): the warning above is
     replaced by an assessment of the build in use before every launch, without a model call (identity,
     version, confirmed breaks, plain help, Codex's sign-in and catalog), a per-build evidence record
     under `<records>/compat/`, passive evidence from ordinary runs, and a four-line provider brief. A

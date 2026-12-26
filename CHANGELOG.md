@@ -2,7 +2,7 @@
 
 Until 2026-12-24 PaperCopter was called Agent-Lab, and its environment DCGG LP. Dated entries keep those names.
 
-## PaperCopter 0.12.0 (release candidate, not yet released)
+## PaperCopter 0.12.0 (2026-12-26, the first formal release)
 
 **What changes for users of 0.11.4:**
 
@@ -18,14 +18,14 @@ Until 2026-12-24 PaperCopter was called Agent-Lab, and its environment DCGG LP. 
   agent is available for Consultation Only.
 - **Documentation:** a new README, a [deployment guide](docs/deployment.md), two optional templates, and the MIT License.
 
-**The development record.** 2026-12-22 to 2026-12-25, on a local branch from `main` `ba7e871`; not installed, and without a
-tag. Part 1, CLI compatibility, the provider brief and executable identity, was committed in `5a06856` (D168–D172), the
+**The development record.** 2026-12-22 to 2026-12-25, on a local branch from `main` `ba7e871`; not installed then, and without
+a tag. Part 1, CLI compatibility, the provider brief and executable identity, was committed in `5a06856` (D168–D172), the
 corrections after the maintainer review in `b273b28` (D184–D190). The later parts have entries of their own at the end of
 this section: the `codex-lab` launcher in `12ffbaa` (D194, D195), the installer in `f8c32b5` (D196–D199), the dedicated
 Codex environment in `c31bbab` (D200–D203), the separation from the Monitor pilot in `b034c6f` (D204, D205), the portable
 governance in `49d3d6f` (D206, D207), the user's shared rules in `5f7b483` (D208), the review of what is shared in `e9f8297`
 (D210), and the documentation, name and licence (D211–D217). These numbers belong to the development history. The candidate
-reaches `main` as one combined commit, so they cannot be looked up in the public repository (D216).
+reached `main` as one combined commit, so they cannot be looked up in the public repository (D216).
 
 The owner's decisions for part 1 of 0.12.0 (D168): keep Codex CLI and agy unpinned; decide at each
 launch whether the build in use can be used, without a model call; show the result in a four-line
@@ -703,7 +703,7 @@ against the fake CLIs; B3 ran the authorised read-only queries of the real CLIs,
     the folder, the order of the remaining steps, what the first governance review should cover, and that Codex itself may
     write to its `config.toml`.
   - **Release sequence:** an additional real workload is no longer required. The update on the Main PC, its checks and the
-    final review are still to come.
+    final review were still to come then.
 - **In use on the Main PC (2026-12-26, D223, D224).** The package is unchanged.
   - **Update from 0.11.4** by the new set-up, with the owner's shared rules in place first and one governance review for
     charter v10. All checks planned for this computer passed, without a model call:
@@ -713,7 +713,10 @@ against the fake CLIs; B3 ran the authorised read-only queries of the real CLIs,
     dedicated Codex environment on a real computer, and the first sign-in to it.
   - **README:** it now tells the two meanings of the installer's `incomplete` apart by the exit code.
   - **Deployment guide:** what OpenAI's installer was once seen to do to `PATH`.
-  - **Still to come:** the final review, the tag and the GitHub Release.
+  - **Still to come then:** the final review and the tag.
+- **Released (2026-12-26, D226).** The final review found no blocker. The version has the tag
+  [`xagent-v0.12.0`](https://github.com/DAA1109/PaperCopter/releases/tag/xagent-v0.12.0). Its package is the one tested on both
+  computers. `docs/architecture.md` (section 5) now says correctly when an agent gets the full text of the charter.
 
 ## 0.11.4: requirement tags in inline code; what the denial warning says; the live render check's pass rules (2026-12-21, branch `xagent-0.11.4` from `main` `3ef2e96`, fast-forwarded into `main` (`e9d3705`) and installed at user level (D166); tag `xagent-v0.11.4` at `e9d3705`, pushed with `main` on 2026-12-21; installed and regression-tested on Razer on 2026-12-22 (D167))
 

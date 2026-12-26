@@ -1,13 +1,13 @@
 # PaperCopter: governance
 
 Status: adopted 2026-12-16 from the user's instructions, revised the same day for Phase 3, revised on
-2026-12-17 for operational permission parity (xagent 0.7.0), extended by Restricted Mode in the 0.12.0
-candidate (§2.5), and made independent of any one user's rules there on 2026-12-25 (D206), with a place for
+2026-12-17 for operational permission parity (xagent 0.7.0), extended by Restricted Mode in 0.12.0
+(§2.5), and made independent of any one user's rules there on 2026-12-25 (D206), with a place for
 the user's own rules for every agent (§2.6, D208). It applies to Claude, to Neon, to Codex and to every
 future external agent, in every project. It is implemented in:
 
 - the operating charter (`src/external-agents/config/charter.md`): v8 in the release 0.11.4, v10
-  in the 0.12.0 candidate, which both of the owner's computers use;
+  in 0.12.0, which both of the owner's computers use;
 - xagent, in the same two versions;
 - the `external-agents` skill (`src/external-agents/SKILL.md`).
 
@@ -224,7 +224,7 @@ without an approval it could not get headless. agy accepts the setting (checked 
 Razer with agy 1.6.1, Python then reached an HTTPS address from Neon's terminal, while PowerShell's
 `Invoke-WebRequest` failed on TLS trust for a reason not known (R-GOV-05).
 
-### 2.5 Restricted Mode (0.12.0 candidate, D169)
+### 2.5 Restricted Mode (0.12.0, D169)
 
 Restricted Mode is a temporary operating state, not a rule about an agent, so the test of §1.1 does not
 apply to it. It arises when a provider's read-only control has failed or cannot be verified and file changes
@@ -237,7 +237,7 @@ not isolated, and only the charter asks the agent not to use them. The acceptanc
 conversation and authorises nothing else. The full definition is in the
 [adapter reference](../src/external-agents/reference/adapter.md), "Control and monitoring".
 
-### 2.6 The user's shared rules (0.12.0 candidate, D208)
+### 2.6 The user's shared rules (0.12.0, D208)
 
 A user may have rules of their own that every agent should follow, such as the protection of an
 installation or a convention for documents. They go into one optional file, `rules/papercopter-shared.md` in
@@ -564,7 +564,7 @@ reinstall at 0.9.0, `policy status` with the installed adapter showed only the c
 global CLAUDE.md unchanged, `f62e75e35edb8d6f…`); recorded with `policy accept --review-note` on
 2026-12-18 at 01:18:25 UTC (charter `d0d3fa80acdff3e5…`); `policy status` then reported `consistent`.
 
-### 7.7 Charters v9 and v10 (0.12.0 candidate): adopted on Razer and on the Main PC
+### 7.7 Charters v9 and v10 (0.12.0): adopted on Razer and on the Main PC
 
 *2026-12-26:* v10 was adopted on Razer on 2026-12-25, in a first review without personal files
 ([report](test-reports/2026-12-26-papercopter-0.12.0-razer-validation.md), D220). The owner's acceptance is recorded. The

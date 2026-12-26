@@ -51,9 +51,10 @@ In D180, stage 7 is steps 2 and 3, stage 8 is steps 5 to 7, and stage 9 is steps
 Razer is brought together (step 7).
 *Later the same day:* the Main PC's part of step 6 is done too ([report](test-reports/2026-12-26-papercopter-0.12.0-main-pc-deployment.md), D224).
 
-**Still to do before the release:**
-
-- **Steps 8 and 9.** The owner has accepted the Main PC's results (D225), which completes step 7.
+**The release engineering is complete (2026-12-26, D226).** The owner accepted the Main PC's results (D225), which
+completed step 7. The final review (step 8) found no blocker, and the owner accepted it. For step 9, the released state is
+fixed by its commit and the tag `xagent-v0.12.0`. The owner publishes the GitHub Release for this tag personally. That
+changes nothing in the repository.
 
 **Accepted as limitations of 0.12.0 (D223), not tested and not outstanding:** installing Python 3.13 where it is absent,
 making a missing `.codex-cli` on a real computer, and the first sign-in to it. R-VER-07 and R-RUN-14 are in the backlog.

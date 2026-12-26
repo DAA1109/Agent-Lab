@@ -59,7 +59,7 @@ need is in the charter.
 - **Agreement:** the owner saw the exact text and agreed that it may be sent to OpenAI and Google when Codex or Gemini is
   involved. The file was made only after that, with exactly that text.
 - **Delivery:** the rules apply throughout a conversation with an external agent, but their text is not sent with every
-  message ([governance](../governance.md#26-the-users-shared-rules-0120-candidate-d208), section 2.6):
+  message ([governance](../governance.md#26-the-users-shared-rules-0120-d208), section 2.6):
   - A new conversation gets the full text once, after the charter.
   - A follow-up does not repeat it while the rules are the same and are known to have arrived.
   - New or changed rules are sent in full to an open conversation, with the note that they replace earlier ones. If the

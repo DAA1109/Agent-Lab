@@ -33,7 +33,7 @@ holds the owner's principles in full:
 | What was decided, by whom and why? | [docs/decisions.md](docs/decisions.md). New entries are short (D183) |
 | How do the parts work? | [docs/architecture.md](docs/architecture.md); the commands: [reference/adapter.md](src/external-agents/reference/adapter.md) |
 | Who may do what? | [docs/governance.md](docs/governance.md) |
-| What is open, and what comes next? | The two findings registers named in section 1, D180 with its later adjustments, and the [steps to the first release](docs/test-plan.md#from-the-candidate-to-the-first-formal-release-d214) |
+| What is open, and what comes next? | The two findings registers named in section 1. The first formal release, 0.12.0, is tagged, and the engineering programme behind it (D180) is complete (D226) |
 | What is tested, and what still needs a live check? | [docs/test-plan.md](docs/test-plan.md) |
 | How is it installed, updated and repaired? | [docs/deployment.md](docs/deployment.md) |
 | What changed in each version? | [CHANGELOG.md](CHANGELOG.md) |
@@ -51,9 +51,9 @@ Established practice, until 2026-12-25 in the README:
   own, committed separately from the source change.
 - **Git:** `main` is the public default branch. History is never rewritten, and tags are never moved. GitHub receives
   only what the owner has authorised, by explicit refs, and a push publishes. All work starts from
-  `main`, which has the candidate of 0.12.0 as one combined commit (`9f9203b`, D219). The development history before it
-  stays local: the branch `xagent-0.12.0` is closed, and no branch that contains that history is pushed or merged into
-  `main` (D216).
+  `main`, which has 0.12.0 as one combined commit (`9f9203b`, D219), followed by changes to the documents up to the tag
+  `xagent-v0.12.0` (D226). The development history before it stays local: the branch `xagent-0.12.0` is closed, and no
+  branch that contains that history is pushed or merged into `main` (D216).
 - **Personal paths** are checked before anything is committed or shared. In Git Bash:
   `n="$(basename "$HOME")"; git grep --untracked -n -I -i -F -e "$n" -e "${n// /-}"`, and in PowerShell:
   `$n = Split-Path $env:USERPROFILE -Leaf; git grep --untracked -n -I -i -F -e $n -e ($n -replace ' ','-')`. For what is
